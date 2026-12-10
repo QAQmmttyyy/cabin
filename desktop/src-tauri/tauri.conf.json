@@ -13,11 +13,13 @@
     "windows": [
       {
         "label": "main",
-        "title": "Cabin — 独立计算舱总控台",
-        "width": 1120,
-        "height": 760,
-        "minWidth": 900,
-        "minHeight": 620
+        "title": "Cabin",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 940,
+        "minHeight": 640,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {

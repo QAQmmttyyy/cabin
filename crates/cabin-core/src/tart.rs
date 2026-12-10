@@ -112,7 +112,16 @@ impl TartDriver {
     pub fn set_resources(&self, vm_name: &str, cpu: u32, memory_mb: u32) -> Result<()> {
         let cpu_s = cpu.to_string();
         let mem_s = memory_mb.to_string();
-        self.run_capture(&["set", vm_name, "--cpu", &cpu_s, "--memory", &mem_s])?;
+        self.run_capture(&[
+            "set",
+            vm_name,
+            "--cpu",
+            &cpu_s,
+            "--memory",
+            &mem_s,
+            "--display",
+            "1440x900",
+        ])?;
         Ok(())
     }
 

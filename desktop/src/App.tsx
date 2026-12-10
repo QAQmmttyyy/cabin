@@ -1,6 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import cabinIconUrl from "./cabin-icon.png";
 import { LiveDesktop } from "./LiveDesktop";
+import {
+  IconCamera,
+  IconClock,
+  IconCopy,
+  IconDisplay,
+  IconExpand,
+  IconExternal,
+  IconEye,
+  IconFolder,
+  IconPlay,
+  IconPlug,
+  IconPlus,
+  IconRefresh,
+  IconShield,
+  IconStop,
+  IconTerminal,
+  IconTrash,
+} from "./Icons";
 import type {
   CabinStatus,
   EmbeddedVncSession,
@@ -22,16 +41,23 @@ const MCP_SNIPPET = JSON.stringify(
   2
 );
 
-type ToastState = { kind: "ok" | "error"; text: string } | null;
+type NavSelection =
+  | { kind: "cabin"; name: string }
+  | { kind: "doctor" }
+  | { kind: "mcp" };
+
+type InspectorTab = "overview" | "snapshots" | "health" | "exec";
+type NoticeState = { kind: "ok" | "error"; text: string } | null;
 
 export function App() {
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [toast, setToast] = useState<ToastState>(null);
-  const [showDoctor, setShowDoctor] = useState(false);
+  const [notice, setNotice] = useState<NoticeState>(null);
+
+  const [selection, setSelection] = useState<NavSelection>({ kind: "doctor" });
+  const [tab, setTab] = useState<InspectorTab>("overview");
   const [showCreate, setShowCreate] = useState(false);
-  const [showMcp, setShowMcp] = useState(false);
 
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [liveTiles, setLiveTiles] = useState<Record<string, EmbeddedVncSession>>({});
@@ -41,59 +67,75 @@ export function App() {
     viewOnly: boolean;
     connStatus: "connecting" | "connected" | "disconnected";
   } | null>(null);
-  const [guestHealth, setGuestHealth] = useState<Record<string, GuestHealth>>(
-    {}
-  );
-  const [openDrawer, setOpenDrawer] = useState<
-    Record<string, "snapshots" | "health" | "exec" | null>
-  >({});
+
+  const [guestHealth, setGuestHealth] = useState<Record<string, GuestHealth>>({});
   const [snapInput, setSnapInput] = useState<Record<string, string>>({});
   const [execInput, setExecInput] = useState<Record<string, string>>({});
   const [execOutput, setExecOutput] = useState<Record<string, ExecOutput>>({});
 
-  // 新建弹窗状态
+  // 新建表单状态
   const [newName, setNewName] = useState("");
   const [newBlueprint, setNewBlueprint] = useState("macos-gui-audio");
   const [newBase, setNewBase] = useState("");
   const [newCpu, setNewCpu] = useState(2);
   const [newMemory, setNewMemory] = useState(4096);
-  const [newProject, setNewProject] = useState("");
   const [isolateAudio, setIsolateAudio] = useState(true);
   const [isolateClipboard, setIsolateClipboard] = useState(true);
 
   const flash = useCallback((kind: "ok" | "error", text: string) => {
-    setToast({ kind, text });
+    setNotice({ kind, text });
   }, []);
 
-  const refresh = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
-    try {
-      const data = await invoke<OverviewPayload>("get_overview");
-      setOverview(data);
-      const hasProblem = data.doctor.checks.some((c) => c.status !== "ok");
-      if (hasProblem) setShowDoctor(true);
+  const refresh = useCallback(
+    async (quiet = false, selectCabinName?: string) => {
+      if (!quiet) setLoading(true);
+      try {
+        const data = await invoke<OverviewPayload>("get_overview");
+        setOverview(data);
 
-      // 并发加载已有缓存缩略图
-      await Promise.all(
-        data.cabins.map(async (c) => {
-          try {
-            const url = await invoke<string | null>("read_cached_thumb", {
-              name: c.name,
-            });
-            if (url) {
-              setThumbs((prev) => ({ ...prev, [c.name]: url }));
-            }
-          } catch {
-            // 忽略单张预览读取失败
+        setSelection((prev) => {
+          if (selectCabinName) {
+            return { kind: "cabin", name: selectCabinName };
           }
-        })
-      );
-    } catch (e) {
-      flash("error", `加载状态失败：${String(e)}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [flash]);
+          if (prev.kind === "cabin") {
+            const exists = data.cabins.some((c) => c.name === prev.name);
+            if (exists) return prev;
+          }
+          if (prev.kind === "mcp") return prev;
+          // 首次打开时若有已创建的计算舱，默认直接聚焦第一个（优先运行中的舱）
+          if (data.cabins.length > 0 && prev.kind !== "doctor") {
+            const preferred = data.cabins.find((c) => c.running) ?? data.cabins[0];
+            return { kind: "cabin", name: preferred.name };
+          }
+          if (data.cabins.length > 0 && !quiet) {
+            const preferred = data.cabins.find((c) => c.running) ?? data.cabins[0];
+            return { kind: "cabin", name: preferred.name };
+          }
+          return prev;
+        });
+
+        await Promise.all(
+          data.cabins.map(async (c) => {
+            try {
+              const url = await invoke<string | null>("read_cached_thumb", {
+                name: c.name,
+              });
+              if (url) {
+                setThumbs((prev) => ({ ...prev, [c.name]: url }));
+              }
+            } catch {
+              // 忽略缓存图读取失败
+            }
+          })
+        );
+      } catch (e) {
+        flash("error", `读取状态失败：${String(e)}`);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [flash]
+  );
 
   useEffect(() => {
     void refresh();
@@ -120,7 +162,7 @@ export function App() {
   async function handleCreate() {
     const trimmed = newName.trim();
     if (!trimmed) {
-      flash("error", "请先输入计算舱名称（如 chatfly-dev）");
+      flash("error", "请输入计算舱名称（如 chatfly-dev）");
       return;
     }
     const created = await withBusy(
@@ -133,18 +175,18 @@ export function App() {
             base_image: newBase || null,
             cpu: newCpu,
             memory_mb: newMemory,
-            project: newProject.trim() || null,
+            project: trimmed,
             isolate_audio: isolateAudio,
             isolate_clipboard: isolateClipboard,
           },
         }),
-      `已创建隔离计算舱「${trimmed}」，默认键鼠/音频/剪贴板全隔离`
+      `已创建独立计算舱「${trimmed}」`
     );
     if (created) {
       setShowCreate(false);
       setNewName("");
-      setNewProject("");
-      await refresh(true);
+      setTab("overview");
+      await refresh(true, created.name);
     }
   }
 
@@ -156,10 +198,10 @@ export function App() {
           name: cabin.name,
           autoSwitch,
         }),
-      `计算舱「${cabin.name}」已在后台静默就绪，零鼠标/声音打扰`
+      `「${cabin.name}」已在后台静默启动，零鼠键与音频打扰`
     );
     if (res) {
-      await refresh(true);
+      await refresh(true, cabin.name);
       void handleCaptureThumb(cabin.name, true);
     }
   }
@@ -170,22 +212,20 @@ export function App() {
       delete next[cabin.name];
       return next;
     });
-    if (takeover?.cabin.name === cabin.name) {
-      setTakeover(null);
-    }
+    if (takeover?.cabin.name === cabin.name) setTakeover(null);
     void invoke("close_embedded_vnc", { name: cabin.name }).catch(() => {});
+
     const res = await withBusy(
       `stop:${cabin.name}`,
       () => invoke<CabinStatus>("stop_cabin", { name: cabin.name }),
-      `计算舱「${cabin.name}」已优雅停止，宿主机内存已释放`
+      `「${cabin.name}」已停止，宿主机内存已释放`
     );
-    if (res) await refresh(true);
+    if (res) await refresh(true, cabin.name);
   }
 
   async function handleOpenEmbedded(cabin: CabinStatus, viewOnly = false) {
-    const session = await withBusy(
-      `vnc:${cabin.name}`,
-      () => invoke<EmbeddedVncSession>("open_embedded_vnc", { name: cabin.name })
+    const session = await withBusy(`vnc:${cabin.name}`, () =>
+      invoke<EmbeddedVncSession>("open_embedded_vnc", { name: cabin.name })
     );
     if (session) {
       setTakeover({
@@ -206,9 +246,8 @@ export function App() {
       });
       return;
     }
-    const session = await withBusy(
-      `live:${cabin.name}`,
-      () => invoke<EmbeddedVncSession>("open_embedded_vnc", { name: cabin.name })
+    const session = await withBusy(`live:${cabin.name}`, () =>
+      invoke<EmbeddedVncSession>("open_embedded_vnc", { name: cabin.name })
     );
     if (session) {
       setLiveTiles((prev) => ({ ...prev, [cabin.name]: session }));
@@ -219,7 +258,7 @@ export function App() {
     await withBusy(
       `open:${cabin.name}`,
       () => invoke<string>("open_cabin_desktop", { name: cabin.name }),
-      `已呼出「${cabin.name}」系统屏幕共享窗口`
+      `已通过系统屏幕共享打开「${cabin.name}」`
     );
   }
 
@@ -227,7 +266,7 @@ export function App() {
     const url = await withBusy(
       `thumb:${name}`,
       () => invoke<string>("capture_cabin_thumb", { name }),
-      quiet ? undefined : `已无感刷新「${name}」桌面画面（未抢宿主机焦点）`
+      quiet ? undefined : `已刷新「${name}」桌面静态画面`
     );
     if (url) {
       setThumbs((prev) => ({ ...prev, [name]: url }));
@@ -235,7 +274,7 @@ export function App() {
   }
 
   async function handleProbeHealth(name: string) {
-    setOpenDrawer((prev) => ({ ...prev, [name]: "health" }));
+    setTab("health");
     const res = await withBusy(`health:${name}`, () =>
       invoke<GuestHealth>("probe_guest_health", { name })
     );
@@ -245,22 +284,23 @@ export function App() {
   }
 
   async function handleSnapshot(name: string) {
-    const tag = (snapInput[name] || "").trim() || `snap-${Math.floor(Date.now() / 1000)}`;
+    const tag =
+      (snapInput[name] || "").trim() || `snap-${Math.floor(Date.now() / 1000)}`;
     const res = await withBusy(
       `snap:${name}`,
       () => invoke("snapshot_cabin", { name, tag, note: null }),
-      `已为「${name}」创建秒级 APFS 快照「${tag}」`
+      `已创建 APFS 快照「${tag}」`
     );
     if (res) {
       setSnapInput((prev) => ({ ...prev, [name]: "" }));
-      await refresh(true);
+      await refresh(true, name);
     }
   }
 
   async function handleRollback(name: string, tag: string) {
     if (
       !window.confirm(
-        `确定将计算舱「${name}」回滚到快照「${tag}」？当前未快照的更改将被还原。`
+        `确定将「${name}」秒级回滚到快照「${tag}」？未快照的更改将被还原。`
       )
     ) {
       return;
@@ -268,25 +308,26 @@ export function App() {
     const res = await withBusy(
       `rollback:${name}`,
       () => invoke("rollback_cabin", { name, tag }),
-      `计算舱「${name}」已秒级回滚到快照「${tag}」`
+      `「${name}」已回滚到「${tag}」`
     );
-    if (res) await refresh(true);
+    if (res) await refresh(true, name);
   }
 
   async function handleDelete(name: string) {
     if (
-      !window.confirm(
-        `确定彻底删除计算舱「${name}」及其全部快照？此操作不可恢复。`
-      )
+      !window.confirm(`确定彻底删除计算舱「${name}」及其全部快照？此操作不可撤销。`)
     ) {
       return;
     }
     const res = await withBusy(
       `delete:${name}`,
       () => invoke("delete_cabin", { name }),
-      `已删除计算舱「${name}」并回收磁盘`
+      `已删除「${name}」并回收磁盘`
     );
-    if (res !== null) await refresh(true);
+    if (res !== null) {
+      setSelection({ kind: "doctor" });
+      await refresh(true);
+    }
   }
 
   async function handleExec(name: string) {
@@ -310,474 +351,815 @@ export function App() {
     );
   }
 
-  function toggleDrawer(
-    name: string,
-    target: "snapshots" | "health" | "exec"
-  ) {
-    setOpenDrawer((prev) => ({
-      ...prev,
-      [name]: prev[name] === target ? null : target,
-    }));
+  function openCreateSheet() {
+    if (overview?.doctor.available_bases.length && !newBase) {
+      setNewBase(overview.doctor.available_bases[0]);
+    }
+    setShowCreate(true);
   }
 
   const doctor = overview?.doctor;
   const cabins = overview?.cabins ?? [];
+  const activeCount = doctor?.running_vms.length ?? 0;
+  const maxActive = doctor?.max_active_cabins ?? 1;
   const okChecks = doctor?.checks.filter((c) => c.status === "ok").length ?? 0;
   const totalChecks = doctor?.checks.length ?? 0;
-  const activeCount = doctor?.running_vms.length ?? 0;
+  const allChecksOk = totalChecks > 0 && okChecks === totalChecks;
+
+  const selectedCabin =
+    selection.kind === "cabin"
+      ? cabins.find((c) => c.name === selection.name) ?? null
+      : null;
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">C</div>
-          <div>
-            <h1>Cabin</h1>
-            <p className="brand-sub">
-              AI Agent 独立计算舱总控台 · 硬件四隔离，绝不打扰宿主机
-            </p>
+    <div className="mac-shell">
+      {/* ================= Left Native Sidebar ================= */}
+      <aside className="sidebar">
+        <div className="sidebar-drag-header" data-tauri-drag-region>
+          <div className="sidebar-brand" data-tauri-drag-region>
+            <img src={cabinIconUrl} alt="Cabin" className="sidebar-logo" />
+            <span className="sidebar-brand-title">Cabin</span>
+          </div>
+          <div style={{ display: "flex", gap: 2 }}>
+            <button
+              className="icon-btn"
+              title="刷新状态"
+              disabled={loading || busyKey !== null}
+              onClick={() => void refresh(true)}
+            >
+              <IconRefresh size={15} />
+            </button>
+            <button
+              className="icon-btn"
+              title="新建计算舱"
+              disabled={busyKey !== null}
+              onClick={openCreateSheet}
+            >
+              <IconPlus size={16} />
+            </button>
           </div>
         </div>
-        <div className="topbar-actions">
-          <button
-            className="btn"
-            onClick={() => setShowMcp(true)}
-            disabled={busyKey !== null}
-          >
-            MCP 接入
-          </button>
-          <button
-            className="btn"
-            onClick={() => void refresh()}
-            disabled={loading || busyKey !== null}
-          >
-            {loading ? "刷新中…" : "刷新状态"}
-          </button>
-          <button
-            className="btn primary"
-            onClick={() => {
-              if (doctor?.available_bases.length && !newBase) {
-                setNewBase(doctor.available_bases[0]);
-              }
-              setShowCreate(true);
-            }}
-            disabled={busyKey !== null}
-          >
-            + 新建计算舱
-          </button>
-        </div>
-      </header>
 
-      <main className="content">
-        {toast && (
-          <div className={`toast ${toast.kind}`} role="status">
-            <span>{toast.text}</span>
-            <button className="btn" onClick={() => setToast(null)}>
-              关闭
-            </button>
+        <div className="sidebar-scroll">
+          <div className="nav-section">
+            <div className="nav-section-label">
+              <span>计算舱</span>
+              <span>{cabins.length}</span>
+            </div>
+
+            {cabins.length === 0 ? (
+              <div className="nav-empty-hint">
+                点击右上角 + 创建你的第一个隔离计算舱
+              </div>
+            ) : (
+              cabins.map((c) => {
+                const isSelected =
+                  selection.kind === "cabin" && selection.name === c.name;
+                const isStreaming = Boolean(c.running && liveTiles[c.name]);
+                return (
+                  <button
+                    key={c.name}
+                    className={`nav-row ${isSelected ? "active" : ""}`}
+                    onClick={() => {
+                      setSelection({ kind: "cabin", name: c.name });
+                      setTab("overview");
+                    }}
+                  >
+                    <span className="nav-row-left">
+                      <span
+                        className={`dot ${c.running ? "running" : "stopped"}`}
+                      />
+                      <span className="nav-row-text">
+                        <span className="nav-row-name">{c.name}</span>
+                        <span className="nav-row-sub">
+                          {c.cpu}C · {(c.memory_mb / 1024).toFixed(0)}G
+                          {c.ip ? ` · ${c.ip}` : ""}
+                        </span>
+                      </span>
+                    </span>
+                    {isStreaming && <span className="pill ok">Live</span>}
+                  </button>
+                );
+              })
+            )}
           </div>
-        )}
+        </div>
 
-        {doctor && (
-          <section className="stats-bar">
-            <div className="stat-pill">
-              <span className="stat-label">活跃计算舱 / 宿主机配额</span>
-              <span className="stat-value">
-                {activeCount} / {doctor.max_active_cabins} 台
+        <div className="sidebar-footer">
+          <button
+            className={`nav-row ${selection.kind === "doctor" ? "active" : ""}`}
+            onClick={() => setSelection({ kind: "doctor" })}
+          >
+            <span className="nav-row-left">
+              <IconShield size={15} />
+              <span>环境与依赖</span>
+            </span>
+            {doctor && (
+              <span className={`pill ${allChecksOk ? "ok" : "warn"}`}>
+                {okChecks}/{totalChecks}
               </span>
-            </div>
-            <div className="stat-pill">
-              <span className="stat-label">宿主机硬件资源</span>
-              <span className="stat-value">
-                {doctor.host_arch} · {doctor.host_memory_gb} GB 内存 · 磁盘剩{" "}
-                {doctor.disk_free_gb} GB
-              </span>
-            </div>
-            <div className="stat-pill">
-              <span className="stat-label">Tart 虚拟化底座</span>
-              <span className="stat-value">
-                v{doctor.tart_version} · {doctor.available_bases.length} 个黄金镜像
-              </span>
-            </div>
-            <button
-              type="button"
-              className="stat-pill clickable"
-              onClick={() => setShowDoctor((v) => !v)}
-              style={{ textAlign: "left" }}
-            >
-              <span className="stat-label">
-                环境与依赖体检（点击{showDoctor ? "收起" : "展开"}）
-              </span>
-              <span className="stat-value">
-                {okChecks} / {totalChecks} 项通过
-              </span>
-            </button>
-          </section>
-        )}
+            )}
+          </button>
 
-        {doctor && showDoctor && (
-          <section className="panel">
-            <div className="panel-header">
-              <h2 className="panel-title">宿主机关联程序与环境依赖体检</h2>
-              <button className="btn" onClick={() => setShowDoctor(false)}>
-                收起
-              </button>
-            </div>
-            <div className="checks-grid">
-              {doctor.checks.map((c) => (
-                <div key={c.id} className={`check-item ${c.status}`}>
-                  <div className="check-head">
-                    <span className={`dot ${c.status}`} />
-                    <span>{c.label}</span>
-                  </div>
-                  <div className="check-detail">{c.detail}</div>
-                  {c.hint && <div className="check-hint">建议：{c.hint}</div>}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
+          <button
+            className={`nav-row ${selection.kind === "mcp" ? "active" : ""}`}
+            onClick={() => setSelection({ kind: "mcp" })}
+          >
+            <span className="nav-row-left">
+              <IconPlug size={15} />
+              <span>Agent / MCP 接入</span>
+            </span>
+          </button>
 
-        {cabins.length === 0 && !loading ? (
-          <section className="empty-state">
-            <h2>还没有创建任何独立计算舱</h2>
-            <p>
-              点击右上角「+ 新建计算舱」，即可基于本机黄金底座秒级 APFS 克隆出一台独立
-              macOS 电脑（默认隔离键鼠、屏幕、音频与剪贴板），让 Agent
-              在里面安心开发和跑端到端测试，绝不抢你的鼠标。
-            </p>
-            <button
-              className="btn primary"
-              onClick={() => {
-                if (doctor?.available_bases.length && !newBase) {
-                  setNewBase(doctor.available_bases[0]);
-                }
-                setShowCreate(true);
-              }}
-            >
-              + 立即创建第一个计算舱
-            </button>
-          </section>
-        ) : (
-          <section className="cabin-grid">
-            {cabins.map((cabin) => {
-              const drawer = openDrawer[cabin.name] ?? null;
-              const health = guestHealth[cabin.name];
-              const execRes = execOutput[cabin.name];
-              const thumb = thumbs[cabin.name];
-              const liveTile = cabin.running ? liveTiles[cabin.name] : undefined;
-              const cardBusy =
-                busyKey !== null && busyKey.endsWith(`:${cabin.name}`);
-              const needSwitch =
-                !cabin.running &&
-                doctor !== undefined &&
-                activeCount >= doctor.max_active_cabins;
+          {doctor && (
+            <div className="host-meter">
+              <div className="host-meter-row">
+                <span>活跃配额</span>
+                <strong>
+                  {activeCount} / {maxActive} 台
+                </strong>
+              </div>
+              <div className="meter-track">
+                <div
+                  className={`meter-fill ${activeCount >= maxActive ? "full" : ""}`}
+                  style={{
+                    width: `${Math.min(100, (activeCount / Math.max(1, maxActive)) * 100)}%`,
+                  }}
+                />
+              </div>
+              <div className="host-meter-row">
+                <span>宿主机 {doctor.host_memory_gb} GB</span>
+                <span>磁盘剩 {doctor.disk_free_gb} GB</span>
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
 
-              return (
-                <article
-                  key={cabin.name}
-                  className={`cabin-card ${cabin.running ? "running" : ""}`}
+      {/* ================= Right Main Workspace ================= */}
+      <main className="main-pane">
+        {selectedCabin ? (
+          <>
+            <header className="toolbar" data-tauri-drag-region>
+              <div className="toolbar-title-group" data-tauri-drag-region>
+                <h1 className="toolbar-title">
+                  <span>{selectedCabin.name}</span>
+                  <span
+                    className={`pill ${selectedCabin.running ? "ok" : "neutral"}`}
+                  >
+                    <span
+                      className={`dot ${selectedCabin.running ? "running" : "stopped"}`}
+                    />
+                    {selectedCabin.running ? "运行中" : "已停止"}
+                  </span>
+                </h1>
+                <span className="toolbar-sub">
+                  {selectedCabin.blueprint} · 底座 {selectedCabin.base_image} ·{" "}
+                  {selectedCabin.isolate_audio ? "音频已隔离" : "音频共享"} ·{" "}
+                  {selectedCabin.isolate_clipboard ? "剪贴板已隔离" : "剪贴板共享"}
+                </span>
+              </div>
+
+              <div className="toolbar-actions">
+                {selectedCabin.running ? (
+                  <>
+                    <button
+                      className="btn primary"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleOpenEmbedded(selectedCabin, false)}
+                    >
+                      <IconExpand size={14} />
+                      {busyKey === `vnc:${selectedCabin.name}`
+                        ? "连接中…"
+                        : "接管桌面"}
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleStop(selectedCabin)}
+                    >
+                      <IconStop size={13} />
+                      {busyKey === `stop:${selectedCabin.name}` ? "停止中…" : "停止"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="btn primary"
+                    disabled={busyKey !== null}
+                    onClick={() =>
+                      void handleStart(
+                        selectedCabin,
+                        activeCount >= maxActive
+                      )
+                    }
+                  >
+                    <IconPlay size={13} />
+                    {busyKey === `start:${selectedCabin.name}`
+                      ? "启动中…"
+                      : activeCount >= maxActive
+                        ? "切换启动"
+                        : "静默启动"}
+                  </button>
+                )}
+
+                <button
+                  className="btn subtle"
+                  title="打开产物收件箱"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleOpenArtifacts(selectedCabin.name)}
                 >
-                  <div className="preview-box">
-                    {liveTile ? (
-                      <LiveDesktop
-                        session={liveTile}
-                        viewOnly={true}
-                        onDoubleClick={() => void handleOpenEmbedded(cabin, false)}
-                      />
-                    ) : thumb ? (
-                      <img
-                        src={thumb}
-                        alt={`${cabin.name} 桌面预览`}
-                        onClick={() => {
-                          if (cabin.running) void handleOpenEmbedded(cabin, false);
-                        }}
-                      />
-                    ) : (
-                      <div className="preview-placeholder">
-                        <strong>
-                          {cabin.running ? "后台静默运行中" : "已停止 · 零内存占用"}
-                        </strong>
-                        <span style={{ fontSize: 12 }}>
-                          {cabin.running
-                            ? "点击右上角「实时画面」在卡片内动态监控，或点「内嵌接管桌面」直接操控"
-                            : "硬件四隔离配置就绪：屏幕无窗 · 音频屏蔽 · 剪贴板屏蔽"}
+                  <IconFolder size={14} />
+                  收件箱
+                </button>
+                <button
+                  className="btn subtle"
+                  title="删除计算舱"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleDelete(selectedCabin.name)}
+                >
+                  <IconTrash size={14} />
+                </button>
+              </div>
+            </header>
+
+            <div className="stage-scroll">
+              {notice && (
+                <div className={`notice-banner ${notice.kind}`} role="status">
+                  <span>{notice.text}</span>
+                  <button className="btn subtle" onClick={() => setNotice(null)}>
+                    关闭
+                  </button>
+                </div>
+              )}
+
+              {/* Hero Live Viewport */}
+              <section className="hero-viewport">
+                {selectedCabin.running && liveTiles[selectedCabin.name] ? (
+                  <LiveDesktop
+                    session={liveTiles[selectedCabin.name]}
+                    viewOnly={true}
+                    onDoubleClick={() =>
+                      void handleOpenEmbedded(selectedCabin, false)
+                    }
+                  />
+                ) : thumbs[selectedCabin.name] ? (
+                  <img
+                    src={thumbs[selectedCabin.name]}
+                    alt={`${selectedCabin.name} 桌面画面`}
+                    onClick={() => {
+                      if (selectedCabin.running) {
+                        void handleOpenEmbedded(selectedCabin, false);
+                      }
+                    }}
+                  />
+                ) : (
+                  <div className="viewport-standby">
+                    <div className="viewport-standby-icon">
+                      <IconDisplay size={26} />
+                    </div>
+                    <h3>
+                      {selectedCabin.running
+                        ? "隔离桌面正在后台静默运行"
+                        : "计算舱处于休眠停止状态"}
+                    </h3>
+                    <p>
+                      {selectedCabin.running
+                        ? "屏幕、键鼠、音频与剪贴板已与宿主机完全隔离。开启实时画面可直接在窗口内观看，或一键接管键鼠。"
+                        : `${selectedCabin.cpu} 核 / ${(selectedCabin.memory_mb / 1024).toFixed(0)} GB 内存配额 · 当前占用 0 MB 宿主机内存`}
+                    </p>
+                    {!selectedCabin.running && (
+                      <button
+                        className="btn primary"
+                        disabled={busyKey !== null}
+                        onClick={() =>
+                          void handleStart(
+                            selectedCabin,
+                            activeCount >= maxActive
+                          )
+                        }
+                      >
+                        <IconPlay size={13} />
+                        {busyKey === `start:${selectedCabin.name}`
+                          ? "启动并等待就绪…"
+                          : activeCount >= maxActive
+                            ? "切换并静默启动"
+                            : "静默启动计算舱"}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {selectedCabin.running && (
+                  <div
+                    className={`viewport-hud ${
+                      !thumbs[selectedCabin.name] && !liveTiles[selectedCabin.name]
+                        ? "pinned"
+                        : ""
+                    }`}
+                  >
+                    <button
+                      className={`hud-btn ${liveTiles[selectedCabin.name] ? "active" : ""}`}
+                      disabled={busyKey !== null}
+                      onClick={() => void handleToggleLiveTile(selectedCabin)}
+                    >
+                      <IconEye size={14} />
+                      {busyKey === `live:${selectedCabin.name}`
+                        ? "连接实时流…"
+                        : liveTiles[selectedCabin.name]
+                          ? "实时监控中"
+                          : "开启实时画面"}
+                    </button>
+                    <button
+                      className="hud-btn"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleCaptureThumb(selectedCabin.name)}
+                    >
+                      <IconCamera size={14} />
+                      {busyKey === `thumb:${selectedCabin.name}`
+                        ? "抓屏中…"
+                        : "抓静态图"}
+                    </button>
+                    <button
+                      className="hud-btn primary"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleOpenEmbedded(selectedCabin, false)}
+                    >
+                      <IconExpand size={14} />
+                      全窗键鼠接管
+                    </button>
+                    <button
+                      className="hud-btn"
+                      title="使用 macOS 原生屏幕共享打开"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleOpenSystemDesktop(selectedCabin)}
+                    >
+                      <IconExternal size={14} />
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {/* Segmented Inspector */}
+              <div className="segmented-bar">
+                <div className="segmented" role="tablist">
+                  <button
+                    className={`seg-item ${tab === "overview" ? "active" : ""}`}
+                    onClick={() => setTab("overview")}
+                  >
+                    <IconDisplay size={13} /> 概览
+                  </button>
+                  <button
+                    className={`seg-item ${tab === "snapshots" ? "active" : ""}`}
+                    onClick={() => setTab("snapshots")}
+                  >
+                    <IconClock size={13} /> 快照回滚 ({selectedCabin.snapshots.length})
+                  </button>
+                  <button
+                    className={`seg-item ${tab === "health" ? "active" : ""}`}
+                    onClick={() => {
+                      setTab("health");
+                      if (
+                        selectedCabin.running &&
+                        !guestHealth[selectedCabin.name]
+                      ) {
+                        void handleProbeHealth(selectedCabin.name);
+                      }
+                    }}
+                  >
+                    <IconShield size={13} /> 舱内体检
+                  </button>
+                  <button
+                    className={`seg-item ${tab === "exec" ? "active" : ""}`}
+                    onClick={() => setTab("exec")}
+                  >
+                    <IconTerminal size={13} /> 终端命令
+                  </button>
+                </div>
+
+                {tab === "health" && selectedCabin.running && (
+                  <button
+                    className="btn subtle"
+                    disabled={busyKey !== null}
+                    onClick={() => void handleProbeHealth(selectedCabin.name)}
+                  >
+                    <IconRefresh size={13} />
+                    {busyKey === `health:${selectedCabin.name}`
+                      ? "检测中…"
+                      : "重新体检"}
+                  </button>
+                )}
+              </div>
+
+              {/* Tab 1: Overview */}
+              {tab === "overview" && (
+                <section className="grouped-card">
+                  <div className="grouped-row">
+                    <span className="row-key">虚拟实例标识</span>
+                    <span className="row-val mono selectable">
+                      {selectedCabin.vm_name}
+                    </span>
+                  </div>
+                  <div className="grouped-row">
+                    <span className="row-key">资源配额与磁盘</span>
+                    <span className="row-val">
+                      {selectedCabin.cpu} 核 CPU ·{" "}
+                      {(selectedCabin.memory_mb / 1024).toFixed(1)} GB 内存 · 磁盘{" "}
+                      {selectedCabin.disk_size_gb} GB
+                    </span>
+                  </div>
+                  <div className="grouped-row">
+                    <span className="row-key">内网地址与远程桌面</span>
+                    <span className="row-val mono selectable">
+                      {selectedCabin.ip ?? "未运行"}
+                    </span>
+                  </div>
+                  <div className="grouped-row">
+                    <span className="row-key">硬件隔离边界</span>
+                    <span className="row-val">
+                      后台无窗 · {selectedCabin.isolate_audio ? "音频已屏蔽" : "音频共享"} ·{" "}
+                      {selectedCabin.isolate_clipboard ? "剪贴板已隔离" : "剪贴板共享"}
+                    </span>
+                  </div>
+                  <div className="grouped-row">
+                    <span className="row-key">宿主机产物收件箱</span>
+                    <span className="row-val">
+                      <span className="mono selectable">
+                        {selectedCabin.artifacts_dir}
+                      </span>
+                      <button
+                        className="btn subtle"
+                        onClick={() =>
+                          void handleOpenArtifacts(selectedCabin.name)
+                        }
+                      >
+                        在访达中显示
+                      </button>
+                    </span>
+                  </div>
+                </section>
+              )}
+
+              {/* Tab 2: Snapshots */}
+              {tab === "snapshots" && (
+                <section className="grouped-card">
+                  <div className="inline-bar">
+                    <input
+                      className="input"
+                      placeholder="输入快照标签（如 before-refactor），基于 APFS 秒级克隆"
+                      value={snapInput[selectedCabin.name] ?? ""}
+                      onChange={(e) =>
+                        setSnapInput((prev) => ({
+                          ...prev,
+                          [selectedCabin.name]: e.target.value,
+                        }))
+                      }
+                    />
+                    <button
+                      className="btn primary"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleSnapshot(selectedCabin.name)}
+                    >
+                      {busyKey === `snap:${selectedCabin.name}`
+                        ? "创建快照中…"
+                        : "创建快照"}
+                    </button>
+                  </div>
+                  {selectedCabin.snapshots.length === 0 ? (
+                    <div className="grouped-row">
+                      <span className="row-val" style={{ textAlign: "left" }}>
+                        还没有快照。让 Agent 执行大改或系统配置前，建议先打一个安全点。
+                      </span>
+                    </div>
+                  ) : (
+                    selectedCabin.snapshots.map((s) => (
+                      <div key={s.tag} className="grouped-row">
+                        <div>
+                          <div className="row-key">{s.tag}</div>
+                          <div className="row-sub">
+                            {new Date(s.created_at * 1000).toLocaleString()}
+                            {s.note ? ` · ${s.note}` : ""}
+                          </div>
+                        </div>
+                        <button
+                          className="btn"
+                          disabled={busyKey !== null}
+                          onClick={() =>
+                            void handleRollback(selectedCabin.name, s.tag)
+                          }
+                        >
+                          回滚到此快照
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </section>
+              )}
+
+              {/* Tab 3: Guest Health */}
+              {tab === "health" && (
+                <section className="grouped-card">
+                  {!selectedCabin.running ? (
+                    <div className="grouped-row">
+                      <span className="row-val" style={{ textAlign: "left" }}>
+                        请先启动「{selectedCabin.name}」后再进行舱内依赖体检。
+                      </span>
+                    </div>
+                  ) : !guestHealth[selectedCabin.name] ? (
+                    <div className="grouped-row">
+                      <span className="row-val" style={{ textAlign: "left" }}>
+                        {busyKey === `health:${selectedCabin.name}`
+                          ? "正在检测舱内 VNC、Git、Node、Rust、Pi 与 BlackHole 声卡…"
+                          : "点击右上角「重新体检」扫描舱内全部工具链。"}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grouped-row">
+                        <span className="row-key">舱内 macOS 版本</span>
+                        <span className="row-val mono">
+                          macOS {guestHealth[selectedCabin.name].macos_version}
                         </span>
                       </div>
-                    )}
-
-                    <div className="preview-overlay">
-                      <span
-                        className={`badge ${cabin.running ? "running" : "stopped"}`}
-                      >
-                        <span
-                          className={`dot ${cabin.running ? "running" : "stopped"}`}
-                        />
-                        {cabin.running
-                          ? liveTile
-                            ? "实时监控中（双击接管）"
-                            : "运行中"
-                          : cabin.state}
-                      </span>
-                      {cabin.running && (
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <button
-                            className="btn ghost-dark"
-                            disabled={busyKey !== null}
-                            onClick={() => void handleToggleLiveTile(cabin)}
-                          >
-                            {busyKey === `live:${cabin.name}`
-                              ? "连接中…"
-                              : liveTile
-                                ? "关闭实时流"
-                                : "实时画面"}
-                          </button>
-                          {!liveTile && (
-                            <button
-                              className="btn ghost-dark"
-                              disabled={busyKey !== null}
-                              onClick={() => void handleCaptureThumb(cabin.name)}
-                            >
-                              {busyKey === `thumb:${cabin.name}`
-                                ? "抓屏中…"
-                                : "抓静态图"}
-                            </button>
+                      {guestHealth[selectedCabin.name].checks.map((c) => (
+                        <div key={c.id} className="grouped-row">
+                          <span className="row-key">
+                            <span className={`dot ${c.status}`} />
+                            {c.label}
+                          </span>
+                          <span className="row-val">{c.detail}</span>
+                          {c.hint && (
+                            <span className="row-sub mono">
+                              安装建议：{c.hint}
+                            </span>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </div>
+                      ))}
+                    </>
+                  )}
+                </section>
+              )}
 
-                  <div className="card-body">
-                    <div className="card-title-row">
-                      <h3>{cabin.name}</h3>
-                      <span style={{ fontSize: 12, color: "var(--text-soft)" }}>
-                        {cabin.blueprint} · 底座 {cabin.base_image}
-                      </span>
-                    </div>
-
-                    <div className="meta-list">
-                      <span className="badge subtle">
-                        {cabin.cpu} 核 / {(cabin.memory_mb / 1024).toFixed(1)} GB
-                      </span>
-                      <span className="badge subtle">
-                        磁盘 {cabin.disk_size_gb} GB
-                      </span>
-                      {cabin.ip && (
-                        <span className="badge subtle">IP {cabin.ip}</span>
-                      )}
-                      <span className="badge subtle">
-                        {cabin.isolate_audio ? "音频已隔离" : "音频共享"} ·{" "}
-                        {cabin.isolate_clipboard ? "剪贴板已隔离" : "剪贴板共享"}
-                      </span>
-                      <span className="badge subtle">
-                        快照 {cabin.snapshots.length} 个
+              {/* Tab 4: Quick Exec */}
+              {tab === "exec" && (
+                <section className="grouped-card">
+                  {!selectedCabin.running ? (
+                    <div className="grouped-row">
+                      <span className="row-val" style={{ textAlign: "left" }}>
+                        计算舱未运行，启动后可在此直接向舱内发送命令。
                       </span>
                     </div>
-
-                    <div className="card-actions">
-                      {cabin.running ? (
-                        <>
-                          <button
-                            className="btn primary"
-                            disabled={busyKey !== null}
-                            onClick={() => void handleOpenEmbedded(cabin, false)}
-                          >
-                            {busyKey === `vnc:${cabin.name}`
-                              ? "连接桌面中…"
-                              : "内嵌接管桌面"}
-                          </button>
-                          <button
-                            className="btn"
-                            disabled={busyKey !== null}
-                            onClick={() => void handleStop(cabin)}
-                          >
-                            {busyKey === `stop:${cabin.name}` ? "停止中…" : "停止"}
-                          </button>
-                          <button
-                            className="btn"
-                            disabled={busyKey !== null}
-                            onClick={() => void handleProbeHealth(cabin.name)}
-                          >
-                            {busyKey === `health:${cabin.name}`
-                              ? "体检中…"
-                              : "舱内体检"}
-                          </button>
-                          <button
-                            className="btn"
-                            disabled={busyKey !== null}
-                            onClick={() => toggleDrawer(cabin.name, "exec")}
-                          >
-                            快捷命令
-                          </button>
-                        </>
-                      ) : (
+                  ) : (
+                    <>
+                      <div className="inline-bar">
+                        <input
+                          className="input mono"
+                          placeholder="输入舱内 Shell 命令，如 sw_vers 或 ls -la ~"
+                          value={execInput[selectedCabin.name] ?? ""}
+                          onChange={(e) =>
+                            setExecInput((prev) => ({
+                              ...prev,
+                              [selectedCabin.name]: e.target.value,
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              void handleExec(selectedCabin.name);
+                            }
+                          }}
+                        />
                         <button
                           className="btn primary"
                           disabled={busyKey !== null}
-                          onClick={() => void handleStart(cabin, needSwitch)}
+                          onClick={() => void handleExec(selectedCabin.name)}
                         >
-                          {busyKey === `start:${cabin.name}`
-                            ? "启动中（等 SSH）…"
-                            : needSwitch
-                              ? "切换启动（自动停旧舱）"
-                              : "静默启动"}
+                          {busyKey === `exec:${selectedCabin.name}`
+                            ? "运行中…"
+                            : "执行"}
                         </button>
+                      </div>
+                      {execOutput[selectedCabin.name] && (
+                        <pre className="terminal-out">
+                          {`$ exit=${execOutput[selectedCabin.name].exit_code}\n${execOutput[selectedCabin.name].stdout}${
+                            execOutput[selectedCabin.name].stderr
+                              ? `\n[stderr]\n${execOutput[selectedCabin.name].stderr}`
+                              : ""
+                          }`}
+                        </pre>
                       )}
+                    </>
+                  )}
+                </section>
+              )}
+            </div>
+          </>
+        ) : selection.kind === "mcp" ? (
+          <>
+            <header className="toolbar" data-tauri-drag-region>
+              <div className="toolbar-title-group" data-tauri-drag-region>
+                <h1 className="toolbar-title">Agent 与 MCP 接入</h1>
+                <span className="toolbar-sub">
+                  独立于任意框架，Pi / FlyAgent / Claude Code / Cursor 均可直接控制全部隔离计算舱
+                </span>
+              </div>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  void navigator.clipboard.writeText(MCP_SNIPPET);
+                  flash("ok", "已复制 MCP 配置 JSON");
+                }}
+              >
+                <IconCopy size={14} /> 复制 MCP 配置
+              </button>
+            </header>
 
-                      <button
-                        className="btn"
-                        disabled={busyKey !== null}
-                        onClick={() => toggleDrawer(cabin.name, "snapshots")}
-                      >
-                        快照与回滚
-                      </button>
-                      <button
-                        className="btn"
-                        disabled={busyKey !== null}
-                        onClick={() => void handleOpenArtifacts(cabin.name)}
-                      >
-                        收件箱
-                      </button>
-                      <button
-                        className="btn danger"
-                        disabled={busyKey !== null}
-                        onClick={() => void handleDelete(cabin.name)}
-                      >
-                        {cardBusy && busyKey === `delete:${cabin.name}`
-                          ? "删除中…"
-                          : "删除"}
-                      </button>
-                    </div>
+            <div className="stage-scroll">
+              {notice && (
+                <div className={`notice-banner ${notice.kind}`}>
+                  <span>{notice.text}</span>
+                  <button className="btn subtle" onClick={() => setNotice(null)}>
+                    关闭
+                  </button>
+                </div>
+              )}
 
-                    {drawer === "snapshots" && (
-                      <div className="sub-drawer">
-                        <div className="inline-form">
-                          <input
-                            className="input"
-                            placeholder="新快照标签，如 before-refactor"
-                            value={snapInput[cabin.name] ?? ""}
-                            onChange={(e) =>
-                              setSnapInput((prev) => ({
-                                ...prev,
-                                [cabin.name]: e.target.value,
-                              }))
-                            }
-                          />
-                          <button
-                            className="btn primary"
-                            disabled={busyKey !== null}
-                            onClick={() => void handleSnapshot(cabin.name)}
-                          >
-                            {busyKey === `snap:${cabin.name}`
-                              ? "创建中…"
-                              : "打 APFS 快照"}
-                          </button>
-                        </div>
-                        {cabin.snapshots.length === 0 ? (
-                          <div className="field-hint">
-                            暂无快照。高风险改动前建议打一个秒级快照。
-                          </div>
-                        ) : (
-                          cabin.snapshots.map((s) => (
-                            <div key={s.tag} className="snap-row">
-                              <div>
-                                <strong>{s.tag}</strong>
-                                <div className="field-hint">
-                                  {new Date(s.created_at * 1000).toLocaleString()}
-                                  {s.note ? ` · ${s.note}` : ""}
-                                </div>
-                              </div>
-                              <button
-                                className="btn"
-                                disabled={busyKey !== null}
-                                onClick={() =>
-                                  void handleRollback(cabin.name, s.tag)
-                                }
-                              >
-                                回滚到此快照
-                              </button>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    )}
+              <section className="grouped-card">
+                <div className="grouped-row">
+                  <span className="row-key">标准 stdio MCP Server（14 个工具）</span>
+                  <span className="pill ok">开箱即用</span>
+                </div>
+                <pre className="terminal-out">{MCP_SNIPPET}</pre>
+              </section>
 
-                    {drawer === "health" && health && (
-                      <div className="sub-drawer">
-                        <div className="field-hint">
-                          舱内系统：macOS {health.macos_version}
-                        </div>
-                        <div className="checks-grid">
-                          {health.checks.map((c) => (
-                            <div key={c.id} className={`check-item ${c.status}`}>
-                              <div className="check-head">
-                                <span className={`dot ${c.status}`} />
-                                <span>{c.label}</span>
-                              </div>
-                              <div className="check-detail">{c.detail}</div>
-                              {c.hint && (
-                                <div className="check-hint">
-                                  安装建议：{c.hint}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+              <section className="grouped-card">
+                <div className="grouped-row">
+                  <span className="row-key">本机 CLI 路径</span>
+                  <span className="row-val mono selectable">
+                    ~/.local/bin/cabin
+                  </span>
+                </div>
+                <div className="grouped-row">
+                  <span className="row-key">Pi Skill 自动加载路径</span>
+                  <span className="row-val mono selectable">
+                    ~/.pi/agent/skills/cabin/SKILL.md
+                  </span>
+                </div>
+                <div className="grouped-row">
+                  <span className="row-key">常用调度命令</span>
+                  <span className="row-val mono selectable">
+                    cabin start &lt;name&gt; --switch · cabin snapshot · cabin pull
+                  </span>
+                </div>
+              </section>
+            </div>
+          </>
+        ) : (
+          <>
+            <header className="toolbar" data-tauri-drag-region>
+              <div className="toolbar-title-group" data-tauri-drag-region>
+                <h1 className="toolbar-title">宿主机环境与依赖体检</h1>
+                <span className="toolbar-sub">
+                  实时校验虚拟化引擎、远程接管组件、黄金底座镜像与磁盘空间
+                </span>
+              </div>
+              <div className="toolbar-actions">
+                <button
+                  className="btn"
+                  disabled={loading}
+                  onClick={() => void refresh()}
+                >
+                  <IconRefresh size={14} /> 重新检查
+                </button>
+                <button className="btn primary" onClick={openCreateSheet}>
+                  <IconPlus size={14} /> 新建计算舱
+                </button>
+              </div>
+            </header>
 
-                    {drawer === "exec" && cabin.running && (
-                      <div className="sub-drawer">
-                        <div className="inline-form">
-                          <input
-                            className="input"
-                            placeholder="在舱内执行命令，如 uname -a 或 ls -la ~"
-                            value={execInput[cabin.name] ?? ""}
-                            onChange={(e) =>
-                              setExecInput((prev) => ({
-                                ...prev,
-                                [cabin.name]: e.target.value,
-                              }))
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                void handleExec(cabin.name);
-                              }
-                            }}
-                          />
-                          <button
-                            className="btn primary"
-                            disabled={busyKey !== null}
-                            onClick={() => void handleExec(cabin.name)}
-                          >
-                            {busyKey === `exec:${cabin.name}` ? "执行中…" : "运行"}
-                          </button>
-                        </div>
-                        {execRes && (
-                          <pre className="code-block">
-                            {`exit=${execRes.exit_code}\n${execRes.stdout}${execRes.stderr ? `\n[stderr]\n${execRes.stderr}` : ""}`}
-                          </pre>
-                        )}
-                      </div>
-                    )}
+            <div className="stage-scroll">
+              {notice && (
+                <div className={`notice-banner ${notice.kind}`}>
+                  <span>{notice.text}</span>
+                  <button className="btn subtle" onClick={() => setNotice(null)}>
+                    关闭
+                  </button>
+                </div>
+              )}
+
+              {cabins.length === 0 && !loading && (
+                <section className="grouped-card">
+                  <div className="welcome-stage">
+                    <img
+                      src={cabinIconUrl}
+                      alt="Cabin"
+                      className="welcome-logo"
+                    />
+                    <h2>给每个 AI 项目一间独立计算舱</h2>
+                    <p>
+                      将键鼠、屏幕、音频、剪贴板与编译环境彻底隔离。Agent
+                      在舱内全真操作桌面和跑测试时，绝不打扰宿主机面前的你。
+                    </p>
+                    <button className="btn primary" onClick={openCreateSheet}>
+                      <IconPlus size={14} /> 创建第一个计算舱
+                    </button>
                   </div>
-                </article>
-              );
-            })}
-          </section>
+                </section>
+              )}
+
+              {doctor && (
+                <section className="grouped-card">
+                  {doctor.checks.map((c) => (
+                    <div key={c.id} className="grouped-row">
+                      <span className="row-key">
+                        <span className={`dot ${c.status}`} />
+                        {c.label}
+                      </span>
+                      <span className="row-val">{c.detail}</span>
+                      {c.hint && <span className="row-sub">建议：{c.hint}</span>}
+                    </div>
+                  ))}
+                </section>
+              )}
+            </div>
+          </>
         )}
       </main>
 
+      {/* ================= Full-Window Embedded Takeover ================= */}
+      {takeover && (
+        <div className="takeover-shell">
+          <div className="takeover-bar" data-tauri-drag-region>
+            <div className="takeover-meta">
+              <span
+                className={`dot ${takeover.connStatus === "connected" ? "running" : "warn"}`}
+              />
+              <strong>{takeover.cabin.name}</strong>
+              <span style={{ color: "rgba(255,255,255,0.52)" }}>
+                {takeover.session.ip}
+              </span>
+            </div>
+
+            <div className="takeover-segmented">
+              <button
+                className={`takeover-seg-btn ${takeover.viewOnly ? "active" : ""}`}
+                onClick={() =>
+                  setTakeover((p) => (p ? { ...p, viewOnly: true } : null))
+                }
+              >
+                仅观看
+              </button>
+              <button
+                className={`takeover-seg-btn ${!takeover.viewOnly ? "active" : ""}`}
+                onClick={() =>
+                  setTakeover((p) => (p ? { ...p, viewOnly: false } : null))
+                }
+              >
+                键鼠接管
+              </button>
+            </div>
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                className="hud-btn"
+                onClick={() => void handleOpenSystemDesktop(takeover.cabin)}
+              >
+                <IconExternal size={14} /> 系统屏幕共享
+              </button>
+              <button
+                className="hud-btn primary"
+                onClick={() => setTakeover(null)}
+              >
+                完成
+              </button>
+            </div>
+          </div>
+
+          <div className="takeover-stage">
+            <LiveDesktop
+              session={takeover.session}
+              viewOnly={takeover.viewOnly}
+              onStatusChange={(s) =>
+                setTakeover((p) => (p ? { ...p, connStatus: s } : null))
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ================= macOS Create Sheet ================= */}
       {showCreate && (
         <div
-          className="modal-backdrop"
+          className="sheet-backdrop"
           onClick={() => {
             if (busyKey === null) setShowCreate(false);
           }}
         >
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>新建硬件隔离计算舱</h2>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-header">
+              <h2>新建独立计算舱</h2>
+              <p>
+                基于 APFS 写时复制秒级克隆，默认隔离屏幕、键鼠、音频与剪贴板。
+              </p>
+            </div>
 
             <div className="field">
               <label>计算舱名称</label>
@@ -788,9 +1170,6 @@ export function App() {
                 onChange={(e) => setNewName(e.target.value)}
                 autoFocus
               />
-              <span className="field-hint">
-                仅允许字母、数字、-、_，建舱采用 APFS 写时复制，几秒完成且零重复磁盘占用。
-              </span>
             </div>
 
             <div className="field">
@@ -832,53 +1211,53 @@ export function App() {
               </select>
             </div>
 
-            <div className="inline-form">
-              <div className="field" style={{ flex: 1 }}>
+            <div className="field-grid-2">
+              <div className="field">
                 <label>CPU 核数</label>
                 <select
                   className="select"
                   value={newCpu}
                   onChange={(e) => setNewCpu(Number(e.target.value))}
                 >
-                  <option value={2}>2 核（轻量 / E2E 推荐）</option>
-                  <option value={4}>4 核（舱内编译推荐）</option>
+                  <option value={2}>2 核（轻量 / E2E）</option>
+                  <option value={4}>4 核（舱内编译）</option>
                 </select>
               </div>
-              <div className="field" style={{ flex: 1 }}>
+              <div className="field">
                 <label>内存配额</label>
                 <select
                   className="select"
                   value={newMemory}
                   onChange={(e) => setNewMemory(Number(e.target.value))}
                 >
-                  <option value={4096}>4 GB（16GB 宿主机最省心）</option>
-                  <option value={6144}>6 GB（平衡编译与流畅）</option>
-                  <option value={8192}>8 GB（重编译单舱）</option>
+                  <option value={4096}>4 GB（16G 宿主机推荐）</option>
+                  <option value={6144}>6 GB（平衡）</option>
+                  <option value={8192}>8 GB（重编译）</option>
                 </select>
               </div>
             </div>
 
             <div className="field">
-              <label>硬件隔离选项（默认全开）</label>
-              <label className="checkbox-row">
+              <label>硬件隔离</label>
+              <label className="switch-row">
+                <span>屏蔽舱内音频透传到宿主机</span>
                 <input
                   type="checkbox"
                   checked={isolateAudio}
                   onChange={(e) => setIsolateAudio(e.target.checked)}
                 />
-                屏蔽舱内音频透传到宿主机扬声器（强烈推荐开启）
               </label>
-              <label className="checkbox-row">
+              <label className="switch-row">
+                <span>屏蔽宿主机与舱内剪贴板串扰</span>
                 <input
                   type="checkbox"
                   checked={isolateClipboard}
                   onChange={(e) => setIsolateClipboard(e.target.checked)}
                 />
-                屏蔽宿主机与舱内剪贴板串扰（防止 Agent 覆盖你复制的内容）
               </label>
             </div>
 
-            <div className="modal-footer">
+            <div className="sheet-footer">
               <button
                 className="btn"
                 disabled={busyKey !== null}
@@ -891,93 +1270,7 @@ export function App() {
                 disabled={busyKey !== null}
                 onClick={() => void handleCreate()}
               >
-                {busyKey === "create" ? "克隆底座中…" : "确认创建"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {takeover && (
-        <div className="takeover-shell">
-          <div className="takeover-bar">
-            <div className="takeover-meta">
-              <span className={`badge ${takeover.connStatus === "connected" ? "running" : "stopped"}`}>
-                <span className={`dot ${takeover.connStatus === "connected" ? "running" : "warn"}`} />
-                {takeover.connStatus === "connected"
-                  ? takeover.viewOnly
-                    ? "实时监控（只看不误触）"
-                    : "键鼠已接管"
-                  : takeover.connStatus === "connecting"
-                    ? "正在直连舱内桌面…"
-                    : "连接已断开"}
-              </span>
-              <strong>{takeover.cabin.name}</strong>
-              <span style={{ fontSize: 12, color: "#94a3b8" }}>
-                IP {takeover.session.ip} · 免密内嵌直连（退出后舱继续在后台运行）
-              </span>
-            </div>
-            <div className="takeover-actions">
-              <button
-                className="btn ghost-dark"
-                onClick={() =>
-                  setTakeover((prev) =>
-                    prev ? { ...prev, viewOnly: !prev.viewOnly } : null
-                  )
-                }
-              >
-                {takeover.viewOnly ? "切为键鼠接管" : "切为仅观看"}
-              </button>
-              <button
-                className="btn ghost-dark"
-                onClick={() => void handleOpenSystemDesktop(takeover.cabin)}
-              >
-                用系统屏幕共享打开
-              </button>
-              <button
-                className="btn primary"
-                onClick={() => setTakeover(null)}
-              >
-                退出接管（回总控台）
-              </button>
-            </div>
-          </div>
-          <div className="takeover-stage">
-            <LiveDesktop
-              session={takeover.session}
-              viewOnly={takeover.viewOnly}
-              onStatusChange={(s) =>
-                setTakeover((prev) => (prev ? { ...prev, connStatus: s } : null))
-              }
-            />
-          </div>
-        </div>
-      )}
-
-      {showMcp && (
-        <div className="modal-backdrop" onClick={() => setShowMcp(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>接入任意 AI Agent（MCP / Skill）</h2>
-            <p className="field-hint">
-              Cabin 不绑定任何 Agent 框架。FlyAgent、Pi、Claude Code、Cursor
-              只需添加以下标准 MCP 配置即可获得全部 14 个隔离计算舱控制工具：
-            </p>
-            <pre className="code-block">{MCP_SNIPPET}</pre>
-            <div className="modal-footer">
-              <button
-                className="btn"
-                onClick={() => {
-                  void navigator.clipboard.writeText(MCP_SNIPPET);
-                  flash("ok", "已复制 MCP 配置 JSON");
-                }}
-              >
-                复制配置
-              </button>
-              <button
-                className="btn primary"
-                onClick={() => setShowMcp(false)}
-              >
-                完成
+                {busyKey === "create" ? "克隆中…" : "创建计算舱"}
               </button>
             </div>
           </div>
