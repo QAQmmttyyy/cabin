@@ -68,6 +68,10 @@ impl CabinPaths {
     pub fn cabin_preview(&self, name: &str) -> PathBuf {
         self.previews_dir().join(format!("{name}.png"))
     }
+
+    pub fn cabin_thumb(&self, name: &str) -> PathBuf {
+        self.previews_dir().join(format!("{name}.jpg"))
+    }
 }
 
 fn default_home_dir() -> Result<PathBuf> {
@@ -283,7 +287,7 @@ pub fn snapshot_vm_name(cabin: &str, tag: &str) -> String {
     format!("cabin-snap-{cabin}--{tag}")
 }
 
-fn detect_host_memory_gb() -> Option<u64> {
+pub fn detect_host_memory_gb() -> Option<u64> {
     let out = std::process::Command::new("sysctl")
         .args(["-n", "hw.memsize"])
         .output()
@@ -293,6 +297,21 @@ fn detect_host_memory_gb() -> Option<u64> {
     }
     let bytes: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
     Some(bytes / (1024 * 1024 * 1024))
+}
+
+pub fn detect_disk_free_gb(path: &Path) -> Option<u64> {
+    let out = std::process::Command::new("df")
+        .arg("-k")
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().nth(1)?;
+    let avail_kb: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
+    Some(avail_kb / (1024 * 1024))
 }
 
 #[cfg(test)]

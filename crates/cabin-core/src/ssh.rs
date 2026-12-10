@@ -110,7 +110,7 @@ impl SshTarget {
         Ok(())
     }
 
-    /// 零打扰抓取舱内桌面 PNG 截图（用于监控缩略图或 Agent 视觉排查，绝不抢宿主机焦点）
+    /// 零打扰抓取舱内桌面 PNG 截图（全分辨率，供 CLI / Agent 视觉排障）
     pub fn capture_screen(&self, local_png: &Path) -> Result<()> {
         let remote_tmp = "/tmp/cabin_preview.png";
         let res = self.exec(&format!("screencapture -x -t png {remote_tmp}"))?;
@@ -122,6 +122,22 @@ impl SshTarget {
             });
         }
         self.pull(remote_tmp, local_png)
+    }
+
+    /// 轻量 JPEG 缩略图抓取（宽度压缩到 960px，~60KB，专供桌面监控 UI 秒级刷新）
+    pub fn capture_thumb(&self, local_jpg: &Path) -> Result<()> {
+        let remote_tmp = "/tmp/cabin_thumb.jpg";
+        let res = self.exec(&format!(
+            "screencapture -x -t jpg {remote_tmp} && sips -Z 960 {remote_tmp} >/dev/null 2>&1"
+        ))?;
+        if res.exit_code != 0 {
+            return Err(CabinError::CommandFailed {
+                cmd: "screencapture thumb (guest)".into(),
+                code: Some(res.exit_code),
+                stderr: res.stderr.trim().to_string(),
+            });
+        }
+        self.pull(remote_tmp, local_jpg)
     }
 }
 

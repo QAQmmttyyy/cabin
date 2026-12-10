@@ -18,6 +18,7 @@ fn print_help() {
   blueprints                               列出内置计算舱配方
   list                                     列出所有计算舱
   status <name>                            查看单个计算舱详情
+  check <name>                             体检运行中计算舱内的环境依赖（VNC/Git/Node/Rust/Pi/声卡）
   create <name> [--blueprint <id>]         按配方创建隔离计算舱
                 [--base <vm>] [--cpu N] [--memory MB] [--project <p>]
                 [--ssh-user U] [--ssh-key K] [--mount tag:/path[:ro]]
@@ -114,6 +115,38 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                         report.available_bases.join(", ")
                     }
                 );
+                println!("\n环境与依赖检查:");
+                for c in &report.checks {
+                    let icon = match c.status.as_str() {
+                        "ok" => "✅",
+                        "warn" => "⚠️",
+                        _ => "❌",
+                    };
+                    println!("  {icon} {:<22} {}", c.label, c.detail);
+                    if let Some(h) = &c.hint {
+                        println!("     建议: {h}");
+                    }
+                }
+            }
+        }
+        "check" => {
+            let name = req_pos(rest, 0, "check <name>")?;
+            let health = mgr.probe_guest(name).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&health)?;
+            } else {
+                println!("计算舱 '{}' 内部体检 (macOS {}):", health.name, health.macos_version);
+                for c in &health.checks {
+                    let icon = match c.status.as_str() {
+                        "ok" => "✅",
+                        "warn" => "⚠️",
+                        _ => "❌",
+                    };
+                    println!("  {icon} {:<22} {}", c.label, c.detail);
+                    if let Some(h) = &c.hint {
+                        println!("     安装建议: {h}");
+                    }
+                }
             }
         }
         "blueprints" => {

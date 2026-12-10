@@ -212,6 +212,15 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "cabin_check",
+            "description": "检测运行中计算舱内部的全部依赖环境（屏幕共享 VNC、Git、Node、Rust、pi Agent、BlackHole 虚拟声卡等）。",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": { "name": { "type": "string" } }
+            }
+        },
+        {
             "name": "cabin_delete",
             "description": "删除计算舱及其全部快照，彻底回收磁盘空间。",
             "inputSchema": {
@@ -341,6 +350,11 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
             let name = req_str(&args, "name")?;
             let url = manager.open_desktop(&name).map_err(|e| e.to_string())?;
             json!({ "opened": url })
+        }
+        "cabin_check" => {
+            let name = req_str(&args, "name")?;
+            serde_json::to_value(manager.probe_guest(&name).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?
         }
         "cabin_delete" => {
             let name = req_str(&args, "name")?;

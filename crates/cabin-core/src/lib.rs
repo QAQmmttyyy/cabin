@@ -7,5 +7,7 @@ pub mod tart;
 
 pub use config::{BlueprintSpec, CabinPaths, CabinRecord, GlobalConfig, Registry, SnapshotRecord};
 pub use error::{CabinError, Result};
-pub use manager::{CabinManager, CabinStatus, CreateCabinRequest, DoctorReport};
+pub use manager::{
+    CabinManager, CabinStatus, CreateCabinRequest, DoctorReport, EnvCheck, GuestHealth,
+};
 pub use ssh::ExecOutput;

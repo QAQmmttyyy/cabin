@@ -1,6 +1,7 @@
 use crate::config::{
-    builtin_blueprints, cabin_vm_name, find_blueprint, now_unix, snapshot_vm_name, validate_name,
-    BlueprintSpec, CabinPaths, CabinRecord, GlobalConfig, Registry, SnapshotRecord,
+    builtin_blueprints, cabin_vm_name, detect_disk_free_gb, detect_host_memory_gb, find_blueprint,
+    now_unix, snapshot_vm_name, validate_name, BlueprintSpec, CabinPaths, CabinRecord,
+    GlobalConfig, Registry, SnapshotRecord,
 };
 use crate::error::{CabinError, Result};
 use crate::ssh::{shell_quote, ExecOutput, SshTarget};
@@ -48,14 +49,35 @@ pub struct CabinStatus {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct EnvCheck {
+    pub id: String,
+    pub label: String,
+    /// "ok" | "warn" | "error"
+    pub status: String,
+    pub detail: String,
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GuestHealth {
+    pub name: String,
+    pub macos_version: String,
+    pub checks: Vec<EnvCheck>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct DoctorReport {
     pub cabin_home: String,
+    pub host_arch: String,
+    pub host_memory_gb: u64,
+    pub disk_free_gb: u64,
     pub tart_bin: String,
     pub tart_version: String,
     pub max_active_cabins: usize,
     pub running_vms: Vec<String>,
     pub available_bases: Vec<String>,
     pub registered_cabins: usize,
+    pub checks: Vec<EnvCheck>,
 }
 
 pub struct CabinManager {
@@ -88,25 +110,281 @@ impl CabinManager {
     pub fn doctor(&self) -> Result<DoctorReport> {
         let vms = self.tart.list()?;
         let reg = Registry::load(&self.paths)?;
-        let running_vms = vms
+        let running_vms: Vec<String> = vms
             .iter()
             .filter(|v| v.running)
             .map(|v| v.name.clone())
             .collect();
-        let available_bases = vms
+        let available_bases: Vec<String> = vms
             .iter()
             .filter(|v| !v.name.starts_with("cabin-"))
             .map(|v| v.name.clone())
             .collect();
+
+        let host_arch = std::env::consts::ARCH.to_string();
+        let host_memory_gb = detect_host_memory_gb().unwrap_or(0);
+        let disk_free_gb = detect_disk_free_gb(&self.paths.root).unwrap_or(0);
+        let tart_version = self.tart.version()?;
+        let tart_bin = self.tart.bin_path().to_string_lossy().to_string();
+
+        let mut checks = Vec::new();
+
+        checks.push(EnvCheck {
+            id: "arch".into(),
+            label: "Apple Silicon 虚拟化".into(),
+            status: if host_arch == "aarch64" { "ok" } else { "error" }.into(),
+            detail: format!("架构 {host_arch} · 宿主机内存 {host_memory_gb} GB"),
+            hint: if host_arch == "aarch64" {
+                None
+            } else {
+                Some("macOS 原生 Virtualization.framework 仅支持 Apple Silicon (M 系列芯片)".into())
+            },
+        });
+
+        checks.push(EnvCheck {
+            id: "tart".into(),
+            label: "Tart 虚拟化底座".into(),
+            status: "ok".into(),
+            detail: format!("v{tart_version} ({tart_bin})"),
+            hint: None,
+        });
+
+        let ssh_ok = command_ok("ssh", &["-V"]);
+        let scp_ok = which_exists("scp");
+        checks.push(EnvCheck {
+            id: "ssh_scp".into(),
+            label: "SSH / SCP 通信通道".into(),
+            status: if ssh_ok && scp_ok { "ok" } else { "error" }.into(),
+            detail: if ssh_ok && scp_ok {
+                "系统 ssh 与 scp 均可用".into()
+            } else {
+                "缺少 ssh 或 scp 命令".into()
+            },
+            hint: if ssh_ok && scp_ok {
+                None
+            } else {
+                Some("请安装 Xcode Command Line Tools (`xcode-select --install`)".into())
+            },
+        });
+
+        let key_path = self.config.default_ssh_key.as_deref();
+        let key_exists = key_path.map(|p| Path::new(p).exists()).unwrap_or(false);
+        checks.push(EnvCheck {
+            id: "ssh_key".into(),
+            label: "默认免密登录私钥".into(),
+            status: if key_exists { "ok" } else { "warn" }.into(),
+            detail: match key_path {
+                Some(p) if key_exists => p.to_string(),
+                Some(p) => format!("配置的私钥不存在: {p}"),
+                None => "未配置默认私钥（创建舱时可手动指定 --ssh-key）".into(),
+            },
+            hint: if key_exists {
+                None
+            } else {
+                Some("建议生成专用 ed25519 私钥并写入 ~/.cabin/config.json 的 default_ssh_key".into())
+            },
+        });
+
+        let screen_sharing_app =
+            Path::new("/System/Applications/Utilities/Screen Sharing.app").exists()
+                || Path::new("/System/Library/CoreServices/Applications/Screen Sharing.app")
+                    .exists();
+        checks.push(EnvCheck {
+            id: "screen_sharing".into(),
+            label: "原生屏幕共享（人工接管）".into(),
+            status: if screen_sharing_app { "ok" } else { "warn" }.into(),
+            detail: if screen_sharing_app {
+                "macOS Screen Sharing.app 就绪（支持 vnc:// 一键接管）".into()
+            } else {
+                "未检测到系统 Screen Sharing.app".into()
+            },
+            hint: None,
+        });
+
+        checks.push(EnvCheck {
+            id: "base_images".into(),
+            label: "本地黄金底座镜像".into(),
+            status: if available_bases.is_empty() {
+                "error"
+            } else {
+                "ok"
+            }
+            .into(),
+            detail: if available_bases.is_empty() {
+                "尚未拉取任何 macOS 底座镜像".into()
+            } else {
+                format!("已就绪 {} 个：{}", available_bases.len(), available_bases.join(", "))
+            },
+            hint: if available_bases.is_empty() {
+                Some("执行 `tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest` 拉取官方底座".into())
+            } else {
+                None
+            },
+        });
+
+        checks.push(EnvCheck {
+            id: "disk_space".into(),
+            label: "宿主机可用磁盘空间".into(),
+            status: if disk_free_gb >= 20 {
+                "ok"
+            } else if disk_free_gb >= 10 {
+                "warn"
+            } else {
+                "error"
+            }
+            .into(),
+            detail: format!("剩余 {disk_free_gb} GB（APFS 克隆零重复占用，但运行期仍需增量空间）"),
+            hint: if disk_free_gb < 20 {
+                Some("建议保持至少 20 GB 空闲空间以保障快照与构建流畅".into())
+            } else {
+                None
+            },
+        });
+
+        let cli_installed = std::env::var("HOME")
+            .ok()
+            .map(|h| PathBuf::from(h).join(".local/bin/cabin").exists())
+            .unwrap_or(false)
+            || which_exists("cabin");
+        checks.push(EnvCheck {
+            id: "cabin_cli".into(),
+            label: "CLI & MCP 服务入口".into(),
+            status: if cli_installed { "ok" } else { "warn" }.into(),
+            detail: if cli_installed {
+                "cabin 命令就绪，支持 `cabin mcp` 供任意 Agent 接入".into()
+            } else {
+                "未在 PATH / ~/.local/bin 中找到 cabin CLI".into()
+            },
+            hint: if cli_installed {
+                None
+            } else {
+                Some("可将 target/release/cabin 拷贝到 ~/.local/bin/cabin 供 Pi / FlyAgent 接入".into())
+            },
+        });
+
         Ok(DoctorReport {
             cabin_home: self.paths.root.to_string_lossy().to_string(),
-            tart_bin: self.tart.bin_path().to_string_lossy().to_string(),
-            tart_version: self.tart.version()?,
+            host_arch,
+            host_memory_gb,
+            disk_free_gb,
+            tart_bin,
+            tart_version,
             max_active_cabins: self.config.max_active_cabins,
             running_vms,
             available_bases,
             registered_cabins: reg.cabins.len(),
+            checks,
         })
+    }
+
+    /// 一次性体检运行中计算舱内部的全部依赖环境（VNC/Git/Node/Rust/Pi/BlackHole）
+    pub fn probe_guest(&self, name: &str) -> Result<GuestHealth> {
+        let target = self.ssh_target(name, false)?;
+        let script = r#"
+echo "OS=$(sw_vers -productVersion 2>/dev/null || echo unknown)"
+nc -z -w 1 127.0.0.1 5900 >/dev/null 2>&1 && echo "VNC=ok" || echo "VNC=missing"
+command -v git >/dev/null 2>&1 && echo "GIT=$(git --version | awk '{print $3}')" || echo "GIT=missing"
+command -v node >/dev/null 2>&1 && echo "NODE=$(node -v)" || echo "NODE=missing"
+command -v rustc >/dev/null 2>&1 && echo "RUST=$(rustc --version | awk '{print $2}')" || echo "RUST=missing"
+command -v pi >/dev/null 2>&1 && echo "PI=$(pi --version 2>/dev/null | head -n 1)" || echo "PI=missing"
+command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUDIO_CTL=missing"
+(SwitchAudioSource -a 2>/dev/null | grep -qi "BlackHole") && echo "BLACKHOLE=ok" || echo "BLACKHOLE=missing"
+"#;
+        let out = target.exec(script)?;
+        let mut kv = std::collections::BTreeMap::<String, String>::new();
+        for line in out.stdout.lines() {
+            if let Some((k, v)) = line.split_once('=') {
+                kv.insert(k.trim().to_string(), v.trim().to_string());
+            }
+        }
+        let get = |k: &str| kv.get(k).cloned().unwrap_or_else(|| "missing".into());
+        let macos_version = get("OS");
+
+        let mk_check = |id: &str, label: &str, val: String, required: bool, hint: &str| {
+            let ok = val != "missing" && !val.is_empty();
+            EnvCheck {
+                id: id.into(),
+                label: label.into(),
+                status: if ok {
+                    "ok"
+                } else if required {
+                    "error"
+                } else {
+                    "warn"
+                }
+                .into(),
+                detail: if ok {
+                    if val == "ok" {
+                        "已就绪".into()
+                    } else {
+                        val
+                    }
+                } else {
+                    "未安装".into()
+                },
+                hint: if ok { None } else { Some(hint.into()) },
+            }
+        };
+
+        let checks = vec![
+            mk_check(
+                "vnc",
+                "屏幕共享 (VNC 5900)",
+                get("VNC"),
+                true,
+                "在舱内系统设置开启「屏幕共享」后即可支持一键桌面接管",
+            ),
+            mk_check("git", "Git", get("GIT"), false, "xcode-select --install"),
+            mk_check(
+                "node",
+                "Node.js",
+                get("NODE"),
+                false,
+                "brew install node",
+            ),
+            mk_check(
+                "rust",
+                "Rust 工具链",
+                get("RUST"),
+                false,
+                "curl https://sh.rustup.rs -sSf | sh",
+            ),
+            mk_check(
+                "pi",
+                "舱内 Agent (pi)",
+                get("PI"),
+                false,
+                "npm i -g @earendil-works/pi-coding-agent",
+            ),
+            mk_check(
+                "blackhole",
+                "BlackHole 2ch 虚拟声卡",
+                get("BLACKHOLE"),
+                false,
+                "brew install blackhole-2ch switchaudio-osx",
+            ),
+            mk_check(
+                "audio_ctl",
+                "SwitchAudioSource",
+                get("AUDIO_CTL"),
+                false,
+                "brew install switchaudio-osx",
+            ),
+        ];
+
+        Ok(GuestHealth {
+            name: name.to_string(),
+            macos_version,
+            checks,
+        })
+    }
+
+    /// 抓轻量 JPEG 缩略图（给桌面监控 UI 秒级展示）
+    pub fn screen_thumb(&self, name: &str) -> Result<PathBuf> {
+        let target = self.ssh_target(name, false)?;
+        let dest = self.paths.cabin_thumb(name);
+        target.capture_thumb(&dest)?;
+        Ok(dest)
     }
 
     pub fn create(&self, req: CreateCabinRequest) -> Result<CabinStatus> {
@@ -539,10 +817,15 @@ impl CabinManager {
         let vnc_url = ip
             .as_ref()
             .map(|addr| format!("vnc://{}@{}:5900", rec.ssh_user, addr));
+        let thumb = self.paths.cabin_thumb(&rec.name);
         let preview = self.paths.cabin_preview(&rec.name);
-        let preview_path = preview
-            .exists()
-            .then(|| preview.to_string_lossy().to_string());
+        let preview_path = if thumb.exists() {
+            Some(thumb.to_string_lossy().to_string())
+        } else if preview.exists() {
+            Some(preview.to_string_lossy().to_string())
+        } else {
+            None
+        };
 
         CabinStatus {
             name: rec.name.clone(),
@@ -599,6 +882,22 @@ pub fn resolve_base_image(
             .cloned()
             .unwrap_or_else(|| "macos-base".into()),
     ))
+}
+
+fn command_ok(bin: &str, args: &[&str]) -> bool {
+    Command::new(bin)
+        .args(args)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn which_exists(bin: &str) -> bool {
+    Command::new("which")
+        .arg(bin)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

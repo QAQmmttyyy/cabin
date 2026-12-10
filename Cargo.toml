@@ -4,6 +4,7 @@ members = [
   "crates/cabin-core",
   "crates/cabin-cli",
 ]
+exclude = ["desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
