@@ -1,0 +1,38 @@
+# Cabin 架构设计
+
+> **把“虚拟机”重新做成 AI Agent 时代的独立隔离计算舱**：每个项目住进一台拥有独立键鼠、屏幕、音频、剪贴板和系统环境的完整小电脑；宿主机保持绝对干净，只做总控监控、人工随时接管与最终用户视角验收。
+
+## 1. 核心原则
+
+1. **硬件四隔离默认开启**：后台无窗启动（`--no-graphics`）+ 音频屏蔽（`--no-audio`）+ 剪贴板屏蔽（`--no-clipboard`）。舱内做任何 GUI 点击、桌面 E2E、音频播放都不会抢宿主机的鼠标、键盘、焦点和扬声器。
+2. **独立于任意 Agent 框架**：不绑定 Pi、不绑定 FlyAgent、不绑定 Claude Code。对外统一暴露 **单二进制 CLI**、**标准 stdio MCP Server（`cabin mcp`）** 与 **Skill**；UI（M2）只做极简状态监控与一键人工接管。
+3. **资源守卫与防搞坏护栏**：
+   - 宿主机活跃配额守卫（16 GB 宿主机默认同时活跃 1 台，32 GB+ 默认 2 台），配合 `--switch` 一键停旧拉新，避免 OOM，并为未来分时调度排队预留扩展点；
+   - 秒级 APFS CoW 快照与回滚（高风险改动前先快照，玩崩 3 秒还原）。
+4. **凭据与产物边界清晰**：
+   - 宿主机私钥不裸拷进舱，通过 SSH Agent 转发按需授权；
+   - 构建产物（`.dmg` / 报告 / 截图）通过 `cabin pull` 投递到 `~/.cabin/artifacts/<name>/` 收件箱。
+
+## 2. 分层结构
+
+```text
+  [宿主 Agent: Pi / FlyAgent / Claude Code]      [人类: 极简监控 & 随时接管]
+                     │                                      │
+          CLI / `cabin mcp` / Skill                 M2 Tauri 2 Cockpit UI
+                     └──────────────┬───────────────────────┘
+                                    ▼
+                        crates/cabin-core (Rust)
+             • config.rs   ~/.cabin 注册表、配方、宿主机资源守卫
+             • tart.rs     Tart / Virtualization.framework 适配层
+             • ssh.rs      SSH 执行、Agent 转发、SCP、零打扰截屏
+             • manager.rs  生命周期、APFS 快照/回滚、派活、拉取产物、VNC 接管
+             • mcp.rs      标准 JSON-RPC 2.0 stdio MCP Server
+                                    ▼
+             Apple Virtualization.framework (via Tart) + APFS CoW
+```
+
+## 3. 演进里程碑
+
+- **M1（当前）**：纯 Rust 核心 + 单二进制 CLI (`cabin`) + 内置 stdio MCP (`cabin mcp`) + Agent Skill + 真实隔离 VM 端到端自测闭环。
+- **M2（下一阶段）**：Tauri 2 菜单栏 + 极简总控 UI（直接链接 `cabin-core` crate）：卡片列表、定时低耗桌面缩略图、一键启停/切换/快照回滚/弹出原生桌面接管/打开产物收件箱，并打成轻量 Developer ID 签名 `.dmg`。
+- **M3（演进）**：多舱分时任务队列（Time-Sharing Scheduler）、自定义 YAML 配方导入与凭据网关。

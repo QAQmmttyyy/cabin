@@ -1,0 +1,196 @@
+use crate::error::{CabinError, Result};
+use serde::{Deserialize, Serialize};
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Debug, Clone)]
+pub struct TartDriver {
+    bin: PathBuf,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TartListItem {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Source", default)]
+    pub source: String,
+    #[serde(rename = "State", default)]
+    pub state: String,
+    #[serde(rename = "Running", default)]
+    pub running: bool,
+    #[serde(rename = "Disk", default)]
+    pub disk_gb: u64,
+    #[serde(rename = "Size", default)]
+    pub size_gb: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TartVmInfo {
+    #[serde(rename = "CPU", default)]
+    pub cpu: u32,
+    #[serde(rename = "Memory", default)]
+    pub memory_mb: u32,
+    #[serde(rename = "Disk", default)]
+    pub disk_gb: u64,
+    #[serde(rename = "Size", default)]
+    pub size_gb: String,
+    #[serde(rename = "State", default)]
+    pub state: String,
+    #[serde(rename = "Running", default)]
+    pub running: bool,
+    #[serde(rename = "Display", default)]
+    pub display: String,
+    #[serde(rename = "OS", default)]
+    pub os: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct StartOptions {
+    pub isolate_audio: bool,
+    pub isolate_clipboard: bool,
+    pub mounts: Vec<String>,
+    pub log_file: PathBuf,
+}
+
+impl TartDriver {
+    pub fn resolve(override_bin: Option<&str>) -> Result<Self> {
+        if let Some(p) = override_bin {
+            let pb = PathBuf::from(p);
+            if pb.exists() {
+                return Ok(Self { bin: pb });
+            }
+        }
+        let mut candidates = vec![PathBuf::from("tart")];
+        if let Ok(home) = std::env::var("HOME") {
+            candidates.push(PathBuf::from(home).join(".local/bin/tart"));
+        }
+        candidates.push(PathBuf::from("/opt/homebrew/bin/tart"));
+        candidates.push(PathBuf::from("/usr/local/bin/tart"));
+
+        for cand in candidates {
+            if cand.is_absolute() && !cand.exists() {
+                continue;
+            }
+            if let Ok(out) = Command::new(&cand).arg("--version").output() {
+                if out.status.success() {
+                    return Ok(Self { bin: cand });
+                }
+            }
+        }
+        Err(CabinError::BinaryNotFound("tart".to_string()))
+    }
+
+    pub fn version(&self) -> Result<String> {
+        let out = self.run_capture(&["--version"])?;
+        Ok(out.trim().to_string())
+    }
+
+    pub fn list(&self) -> Result<Vec<TartListItem>> {
+        let out = self.run_capture(&["list", "--format", "json"])?;
+        if out.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        Ok(serde_json::from_str(&out)?)
+    }
+
+    pub fn get(&self, vm_name: &str) -> Result<TartVmInfo> {
+        let out = self.run_capture(&["get", vm_name, "--format", "json"])?;
+        Ok(serde_json::from_str(&out)?)
+    }
+
+    pub fn exists(&self, vm_name: &str) -> Result<bool> {
+        let items = self.list()?;
+        Ok(items.iter().any(|i| i.name == vm_name))
+    }
+
+    pub fn clone_vm(&self, src: &str, dst: &str) -> Result<()> {
+        self.run_capture(&["clone", src, dst])?;
+        Ok(())
+    }
+
+    pub fn set_resources(&self, vm_name: &str, cpu: u32, memory_mb: u32) -> Result<()> {
+        let cpu_s = cpu.to_string();
+        let mem_s = memory_mb.to_string();
+        self.run_capture(&["set", vm_name, "--cpu", &cpu_s, "--memory", &mem_s])?;
+        Ok(())
+    }
+
+    /// 硬件四隔离后台启动：无窗口（绝不抢鼠键）、可选屏蔽音频与剪贴板透传
+    pub fn spawn_isolated(&self, vm_name: &str, opts: &StartOptions) -> Result<u32> {
+        let mut args: Vec<String> = vec!["run".into(), "--no-graphics".into()];
+        if opts.isolate_audio {
+            args.push("--no-audio".into());
+        }
+        if opts.isolate_clipboard {
+            args.push("--no-clipboard".into());
+        }
+        for m in &opts.mounts {
+            args.push(format!("--dir={m}"));
+        }
+        args.push(vm_name.to_string());
+
+        if let Some(parent) = opts.log_file.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let log_out = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&opts.log_file)?;
+        let log_err = log_out.try_clone()?;
+
+        let child = Command::new(&self.bin)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log_out))
+            .stderr(Stdio::from(log_err))
+            .spawn()?;
+
+        Ok(child.id())
+    }
+
+    pub fn ip(&self, vm_name: &str) -> Result<Option<String>> {
+        let out = Command::new(&self.bin).args(["ip", vm_name]).output()?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if s.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(s))
+        }
+    }
+
+    pub fn stop(&self, vm_name: &str) -> Result<()> {
+        self.run_capture(&["stop", vm_name])?;
+        Ok(())
+    }
+
+    pub fn delete(&self, vm_name: &str) -> Result<()> {
+        self.run_capture(&["delete", vm_name])?;
+        Ok(())
+    }
+
+    pub fn rename(&self, old_name: &str, new_name: &str) -> Result<()> {
+        self.run_capture(&["rename", old_name, new_name])?;
+        Ok(())
+    }
+
+    pub fn bin_path(&self) -> &Path {
+        &self.bin
+    }
+
+    fn run_capture(&self, args: &[&str]) -> Result<String> {
+        let out = Command::new(&self.bin).args(args).output()?;
+        if !out.status.success() {
+            return Err(CabinError::CommandFailed {
+                cmd: format!("tart {}", args.join(" ")),
+                code: out.status.code(),
+                stderr: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            });
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).to_string())
+    }
+}

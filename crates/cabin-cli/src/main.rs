@@ -1,0 +1,510 @@
+use cabin_core::mcp;
+use cabin_core::{CabinManager, CabinStatus, CreateCabinRequest};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn print_help() {
+    println!(
+        r#"Cabin v{VERSION} — 给 AI Agent 的独立隔离计算舱
+默认硬件四隔离（后台无窗 / 音频屏蔽 / 剪贴板屏蔽 / 独立系统），绝不抢宿主机键鼠与声音。
+
+用法:
+  cabin [--json] <子命令> [参数...]
+
+子命令:
+  doctor                                   检查宿主机虚拟化底座、活跃配额与黄金镜像
+  blueprints                               列出内置计算舱配方
+  list                                     列出所有计算舱
+  status <name>                            查看单个计算舱详情
+  create <name> [--blueprint <id>]         按配方创建隔离计算舱
+                [--base <vm>] [--cpu N] [--memory MB] [--project <p>]
+                [--ssh-user U] [--ssh-key K] [--mount tag:/path[:ro]]
+                [--share-audio] [--share-clipboard]
+  start <name> [--switch] [--wait SEC]     后台静默启动（--switch 自动停旧拉新）
+  stop <name>                              优雅停止计算舱，释放宿主机内存
+  snapshot <name> <tag> [--note TEXT]      创建秒级 APFS 写时复制快照
+  rollback <name> <tag>                    秒级回滚到指定快照
+  exec <name> [-A|--forward-agent] -- CMD  在舱内执行 shell 命令
+  dispatch <name> <prompt>                 向舱内 Agent（默认 pi -p）派发任务
+                [--workdir DIR] [--agent-cmd CMD]
+  push <name> <local> <remote>             推送文件/目录到舱内
+  pull <name> <remote> [--out PATH]        提取舱内产物到 ~/.cabin/artifacts/<name>/
+  screen <name> [--out PATH]               零打扰抓取舱内桌面 PNG 预览图
+  open <name>                              一键呼出 macOS 原生屏幕共享人工接管桌面
+  delete <name>                            彻底删除计算舱及其全部快照
+  mcp                                      启动标准 stdio MCP Server（供任意 Agent 挂载）"#
+    );
+}
+
+fn main() -> ExitCode {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    match run(&raw) {
+        Ok(code) => code,
+        Err(msg) => {
+            eprintln!("❌ {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(raw: &[String]) -> Result<ExitCode, String> {
+    if raw.is_empty() {
+        print_help();
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let mut as_json = false;
+    let mut args: Vec<String> = Vec::with_capacity(raw.len());
+    let mut after_sep = false;
+    for a in raw {
+        if !after_sep && a == "--" {
+            after_sep = true;
+            args.push(a.clone());
+            continue;
+        }
+        if !after_sep && a == "--json" {
+            as_json = true;
+            continue;
+        }
+        args.push(a.clone());
+    }
+
+    let Some(cmd) = args.first().map(|s| s.as_str()) else {
+        print_help();
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    if matches!(cmd, "-h" | "--help" | "help") {
+        print_help();
+        return Ok(ExitCode::SUCCESS);
+    }
+    if matches!(cmd, "-V" | "--version") {
+        println!("cabin {VERSION}");
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let rest = &args[1..];
+    let mgr = CabinManager::open().map_err(|e| e.to_string())?;
+
+    match cmd {
+        "doctor" => {
+            let report = mgr.doctor().map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&report)?;
+            } else {
+                println!("Cabin Home  : {}", report.cabin_home);
+                println!("Tart        : {} ({})", report.tart_version, report.tart_bin);
+                println!("活跃配额上限: {} 台", report.max_active_cabins);
+                println!("已登记计算舱: {} 台", report.registered_cabins);
+                println!(
+                    "当前运行中  : {}",
+                    if report.running_vms.is_empty() {
+                        "无".to_string()
+                    } else {
+                        report.running_vms.join(", ")
+                    }
+                );
+                println!(
+                    "可用黄金底座: {}",
+                    if report.available_bases.is_empty() {
+                        "无".to_string()
+                    } else {
+                        report.available_bases.join(", ")
+                    }
+                );
+            }
+        }
+        "blueprints" => {
+            let bps = mgr.blueprints();
+            if as_json {
+                print_json(&bps)?;
+            } else {
+                for bp in bps {
+                    println!(
+                        "{:<18} ({}c / {}MB)  {}",
+                        bp.id, bp.default_cpu, bp.default_memory_mb, bp.description
+                    );
+                }
+            }
+        }
+        "list" | "ls" => {
+            let items = mgr.list().map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&items)?;
+            } else if items.is_empty() {
+                println!("暂无计算舱。使用 `cabin create <name>` 创建一个硬件隔离计算舱。");
+            } else {
+                println!(
+                    "{:<18} {:<10} {:<16} {:<14} {:<8} IP",
+                    "NAME", "STATE", "BLUEPRINT", "RESOURCES", "SNAPS"
+                );
+                for st in items {
+                    print_status_row(&st);
+                }
+            }
+        }
+        "status" => {
+            let name = req_pos(rest, 0, "status <name>")?;
+            let st = mgr.status(name).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&st)?;
+            } else {
+                print_status_detail(&st);
+            }
+        }
+        "create" => {
+            let req = parse_create(rest)?;
+            let st = mgr.create(req).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&st)?;
+            } else {
+                println!(
+                    "✅ 已创建隔离计算舱 '{}'（底座 {}，{}c / {}MB，键鼠/音频/剪贴板默认全隔离）",
+                    st.name, st.base_image, st.cpu, st.memory_mb
+                );
+                println!("   启动命令: cabin start {}", st.name);
+            }
+        }
+        "start" => {
+            let name = req_pos(rest, 0, "start <name>")?.to_string();
+            let mut switch = false;
+            let mut wait: u64 = 90;
+            let mut i = 1;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--switch" => switch = true,
+                    "--wait" => {
+                        wait = next_val(rest, &mut i, "--wait")?
+                            .parse()
+                            .map_err(|_| "--wait 必须是整数秒".to_string())?;
+                    }
+                    other => return Err(format!("未知参数: {other}")),
+                }
+                i += 1;
+            }
+            let st = mgr.start(&name, switch, wait).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&st)?;
+            } else {
+                println!(
+                    "✅ 计算舱 '{}' 已在后台静默就绪（IP={}，零鼠键/音频干扰）",
+                    st.name,
+                    st.ip.as_deref().unwrap_or("-")
+                );
+                if let Some(vnc) = &st.vnc_url {
+                    println!("   随时人工接管桌面: cabin open {}  ({})", st.name, vnc);
+                }
+            }
+        }
+        "stop" => {
+            let name = req_pos(rest, 0, "stop <name>")?;
+            let st = mgr.stop(name).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&st)?;
+            } else {
+                println!("✅ 计算舱 '{}' 已停止，宿主机内存已释放", st.name);
+            }
+        }
+        "snapshot" => {
+            let name = req_pos(rest, 0, "snapshot <name> <tag>")?;
+            let tag = req_pos(rest, 1, "snapshot <name> <tag>")?;
+            let mut note = None;
+            let mut i = 2;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--note" => note = Some(next_val(rest, &mut i, "--note")?.to_string()),
+                    other => return Err(format!("未知参数: {other}")),
+                }
+                i += 1;
+            }
+            let snap = mgr.snapshot(name, tag, note).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&snap)?;
+            } else {
+                println!(
+                    "✅ 已为 '{}' 创建 APFS 快照 '{}' ({})",
+                    name, snap.tag, snap.vm_name
+                );
+            }
+        }
+        "rollback" => {
+            let name = req_pos(rest, 0, "rollback <name> <tag>")?;
+            let tag = req_pos(rest, 1, "rollback <name> <tag>")?;
+            let st = mgr.rollback(name, tag).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&st)?;
+            } else {
+                println!("✅ 计算舱 '{}' 已秒级回滚到快照 '{}'", st.name, tag);
+            }
+        }
+        "exec" => {
+            let name = req_pos(rest, 0, "exec <name> [-A] -- <cmd...>")?.to_string();
+            let mut forward_agent = false;
+            let mut i = 1;
+            let mut cmd_parts: Vec<String> = Vec::new();
+            while i < rest.len() {
+                let s = rest[i].as_str();
+                if s == "--" {
+                    cmd_parts.extend(rest[i + 1..].iter().cloned());
+                    break;
+                } else if cmd_parts.is_empty() && (s == "-A" || s == "--forward-agent") {
+                    forward_agent = true;
+                } else {
+                    cmd_parts.push(rest[i].clone());
+                }
+                i += 1;
+            }
+            if cmd_parts.is_empty() {
+                return Err("用法: cabin exec <name> [-A] -- <command>".into());
+            }
+            let out = mgr
+                .exec(&name, &cmd_parts.join(" "), forward_agent)
+                .map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&out)?;
+            } else {
+                if !out.stdout.is_empty() {
+                    print!("{}", out.stdout);
+                }
+                if !out.stderr.is_empty() {
+                    eprint!("{}", out.stderr);
+                }
+            }
+            if out.exit_code != 0 {
+                return Ok(ExitCode::from(u8::try_from(out.exit_code).unwrap_or(1)));
+            }
+        }
+        "dispatch" => {
+            let name = req_pos(rest, 0, "dispatch <name> <prompt>")?;
+            let prompt = req_pos(rest, 1, "dispatch <name> <prompt>")?;
+            let mut workdir = None;
+            let mut agent_cmd = None;
+            let mut i = 2;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--workdir" => workdir = Some(next_val(rest, &mut i, "--workdir")?.to_string()),
+                    "--agent-cmd" => {
+                        agent_cmd = Some(next_val(rest, &mut i, "--agent-cmd")?.to_string())
+                    }
+                    other => return Err(format!("未知参数: {other}")),
+                }
+                i += 1;
+            }
+            let out = mgr
+                .dispatch(name, prompt, workdir.as_deref(), agent_cmd.as_deref())
+                .map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&out)?;
+            } else {
+                if !out.stdout.is_empty() {
+                    print!("{}", out.stdout);
+                }
+                if !out.stderr.is_empty() {
+                    eprint!("{}", out.stderr);
+                }
+            }
+            if out.exit_code != 0 {
+                return Ok(ExitCode::from(u8::try_from(out.exit_code).unwrap_or(1)));
+            }
+        }
+        "push" => {
+            let name = req_pos(rest, 0, "push <name> <local_path> <remote_path>")?;
+            let local_path = PathBuf::from(req_pos(
+                rest,
+                1,
+                "push <name> <local_path> <remote_path>",
+            )?);
+            let remote_path = req_pos(rest, 2, "push <name> <local_path> <remote_path>")?;
+            mgr.push(name, &local_path, remote_path)
+                .map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&serde_json::json!({ "pushed": remote_path }))?;
+            } else {
+                println!(
+                    "✅ 已推送 {} -> {}:{}",
+                    local_path.display(),
+                    name,
+                    remote_path
+                );
+            }
+        }
+        "pull" => {
+            let name = req_pos(rest, 0, "pull <name> <remote_path> [--out PATH]")?;
+            let remote_path = req_pos(rest, 1, "pull <name> <remote_path> [--out PATH]")?;
+            let mut out = None;
+            let mut i = 2;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--out" => out = Some(PathBuf::from(next_val(rest, &mut i, "--out")?)),
+                    other => return Err(format!("未知参数: {other}")),
+                }
+                i += 1;
+            }
+            let dest = mgr
+                .pull(name, remote_path, out.as_deref())
+                .map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&serde_json::json!({ "local_path": dest }))?;
+            } else {
+                println!("✅ 已拉取产物到宿主机收件箱: {}", dest.display());
+            }
+        }
+        "screen" => {
+            let name = req_pos(rest, 0, "screen <name> [--out PATH]")?;
+            let mut out = None;
+            let mut i = 1;
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--out" => out = Some(PathBuf::from(next_val(rest, &mut i, "--out")?)),
+                    other => return Err(format!("未知参数: {other}")),
+                }
+                i += 1;
+            }
+            let dest = mgr.screen(name, out.as_deref()).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&serde_json::json!({ "preview_path": dest }))?;
+            } else {
+                println!("✅ 已无感抓取舱内桌面截图: {}", dest.display());
+            }
+        }
+        "open" => {
+            let name = req_pos(rest, 0, "open <name>")?;
+            let url = mgr.open_desktop(name).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&serde_json::json!({ "opened": url }))?;
+            } else {
+                println!("🖥️ 已打开桌面接管窗口: {url}");
+            }
+        }
+        "delete" | "rm" => {
+            let name = req_pos(rest, 0, "delete <name>")?;
+            mgr.delete(name).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&serde_json::json!({ "deleted": name }))?;
+            } else {
+                println!("🗑️ 已彻底删除计算舱 '{name}' 及其全部快照");
+            }
+        }
+        "mcp" => {
+            mcp::serve_stdio(&mgr).map_err(|e| e.to_string())?;
+        }
+        other => {
+            return Err(format!("未知子命令 '{other}'，运行 `cabin --help` 查看帮助"));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn parse_create(rest: &[String]) -> Result<CreateCabinRequest, String> {
+    let name = req_pos(rest, 0, "create <name> [options]")?.to_string();
+    let mut req = CreateCabinRequest {
+        name,
+        blueprint: "macos-gui-audio".to_string(),
+        base_image: None,
+        cpu: None,
+        memory_mb: None,
+        ssh_user: None,
+        ssh_key: None,
+        project: None,
+        mounts: vec![],
+        isolate_audio: true,
+        isolate_clipboard: true,
+    };
+    let mut i = 1;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--blueprint" => req.blueprint = next_val(rest, &mut i, "--blueprint")?.to_string(),
+            "--base" => req.base_image = Some(next_val(rest, &mut i, "--base")?.to_string()),
+            "--cpu" => {
+                req.cpu = Some(
+                    next_val(rest, &mut i, "--cpu")?
+                        .parse()
+                        .map_err(|_| "--cpu 必须是正整数".to_string())?,
+                )
+            }
+            "--memory" => {
+                req.memory_mb = Some(
+                    next_val(rest, &mut i, "--memory")?
+                        .parse()
+                        .map_err(|_| "--memory 必须是整数 MB".to_string())?,
+                )
+            }
+            "--project" => req.project = Some(next_val(rest, &mut i, "--project")?.to_string()),
+            "--ssh-user" => req.ssh_user = Some(next_val(rest, &mut i, "--ssh-user")?.to_string()),
+            "--ssh-key" => req.ssh_key = Some(next_val(rest, &mut i, "--ssh-key")?.to_string()),
+            "--mount" => req
+                .mounts
+                .push(next_val(rest, &mut i, "--mount")?.to_string()),
+            "--share-audio" => req.isolate_audio = false,
+            "--share-clipboard" => req.isolate_clipboard = false,
+            other => return Err(format!("未知参数: {other}")),
+        }
+        i += 1;
+    }
+    Ok(req)
+}
+
+fn req_pos<'a>(args: &'a [String], idx: usize, usage: &str) -> Result<&'a str, String> {
+    args.get(idx)
+        .filter(|s| !s.starts_with('-'))
+        .map(|s| s.as_str())
+        .ok_or_else(|| format!("缺少参数，用法: cabin {usage}"))
+}
+
+fn next_val<'a>(args: &'a [String], i: &mut usize, flag: &str) -> Result<&'a str, String> {
+    *i += 1;
+    args.get(*i)
+        .map(|s| s.as_str())
+        .ok_or_else(|| format!("参数 {flag} 缺少值"))
+}
+
+fn print_json<T: serde::Serialize>(val: &T) -> Result<(), String> {
+    let s = serde_json::to_string_pretty(val).map_err(|e| e.to_string())?;
+    println!("{s}");
+    Ok(())
+}
+
+fn print_status_row(st: &CabinStatus) {
+    let icon = if st.running { "● running" } else { &st.state };
+    println!(
+        "{:<18} {:<10} {:<16} {:<14} {:<8} {}",
+        st.name,
+        icon,
+        st.blueprint,
+        format!("{}c/{}MB", st.cpu, st.memory_mb),
+        st.snapshots.len(),
+        st.ip.as_deref().unwrap_or("-")
+    );
+}
+
+fn print_status_detail(st: &CabinStatus) {
+    println!("Name       : {} (vm: {})", st.name, st.vm_name);
+    println!("State      : {}", st.state);
+    println!("Blueprint  : {} (base: {})", st.blueprint, st.base_image);
+    println!(
+        "Resources  : {} CPU / {} MB RAM / {} GB disk",
+        st.cpu, st.memory_mb, st.disk_size_gb
+    );
+    println!(
+        "Isolation  : 屏幕=后台无窗  音频={}  剪贴板={}",
+        if st.isolate_audio { "已隔离" } else { "共享" },
+        if st.isolate_clipboard {
+            "已隔离"
+        } else {
+            "共享"
+        }
+    );
+    if let Some(ip) = &st.ip {
+        println!("IP         : {ip}");
+    }
+    if let Some(vnc) = &st.vnc_url {
+        println!("Desktop    : {vnc}  (执行 `cabin open {}` 一键接管)", st.name);
+    }
+    println!("Artifacts  : {}", st.artifacts_dir);
+    if !st.snapshots.is_empty() {
+        let tags: Vec<&str> = st.snapshots.iter().map(|s| s.tag.as_str()).collect();
+        println!("Snapshots  : {}", tags.join(", "));
+    }
+}

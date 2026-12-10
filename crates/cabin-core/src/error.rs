@@ -1,0 +1,50 @@
+use thiserror::Error;
+
+pub type Result<T> = std::result::Result<T, CabinError>;
+
+#[derive(Debug, Error)]
+pub enum CabinError {
+    #[error("名称不合法 '{0}'：仅允许字母、数字、'-'、'_'，长度 1~48 且以字母或数字开头")]
+    InvalidName(String),
+
+    #[error("计算舱 '{0}' 不存在")]
+    NotFound(String),
+
+    #[error("计算舱 '{0}' 已存在")]
+    AlreadyExists(String),
+
+    #[error("快照 '{1}' 在计算舱 '{0}' 中不存在")]
+    SnapshotNotFound(String, String),
+
+    #[error("基础底座镜像 '{0}' 不存在（请先通过 `tart list` 检查可用底座或指定 --base）")]
+    BaseImageNotFound(String),
+
+    #[error("活跃计算舱配额已满（当前运行 {active}/{limit}：{running}）。请先停止其他舱，或使用 --switch 自动切换")]
+    ActiveLimitReached {
+        active: usize,
+        limit: usize,
+        running: String,
+    },
+
+    #[error("计算舱 '{0}' 未运行，请先执行 `cabin start {0}`")]
+    NotRunning(String),
+
+    #[error("计算舱 '{0}' 网络或 SSH 超时未就绪")]
+    BootTimeout(String),
+
+    #[error("找不到可执行文件 '{0}'，请确认已安装并在 PATH 中")]
+    BinaryNotFound(String),
+
+    #[error("外部命令失败（{cmd}，退出码 {code:?}）：{stderr}")]
+    CommandFailed {
+        cmd: String,
+        code: Option<i32>,
+        stderr: String,
+    },
+
+    #[error("IO 错误：{0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("JSON 解析错误：{0}")]
+    Json(#[from] serde_json::Error),
+}
