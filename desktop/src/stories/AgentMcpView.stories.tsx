@@ -7,10 +7,12 @@ import {
   MOCK_MCP_CLIENTS,
   MOCK_MCP_PROBE_ERR,
   MOCK_MCP_PROBE_OK,
+  MOCK_SKILL_TARGETS,
 } from "./fixtures";
 
 function McpFrame(props: AgentMcpViewProps) {
   const [clients, setClients] = useState(props.clients);
+  const [skills, setSkills] = useState(props.skillTargets);
   const [probe, setProbe] = useState(props.probe);
   const [banner, setBanner] = useState(props.banner);
 
@@ -35,6 +37,7 @@ function McpFrame(props: AgentMcpViewProps) {
         <AgentMcpView
           {...props}
           clients={clients}
+          skillTargets={skills}
           probe={probe}
           banner={banner}
           onDismissBanner={() => setBanner(null)}
@@ -58,7 +61,20 @@ function McpFrame(props: AgentMcpViewProps) {
                 : `已为 ${target.name} 写入 Cabin MCP 配置`,
             });
           }}
-          onCopyJson={() => setBanner({ kind: "ok", text: "已复制通用 MCP JSON 配置" })}
+          onInstallSkill={(targetId) => {
+            setSkills((prev) =>
+              prev.map((s) =>
+                targetId === "all" || s.id === targetId
+                  ? { ...s, installed: true, up_to_date: true }
+                  : s
+              )
+            );
+            setBanner({ kind: "ok", text: "已安装最新 Cabin Skill" });
+          }}
+          onCopyText={(_text, label) => setBanner({ kind: "ok", text: label })}
+          onCopySkillMarkdown={() =>
+            setBanner({ kind: "ok", text: "已复制完整 SKILL.md 原文" })
+          }
         />
       </main>
     </div>
@@ -71,20 +87,23 @@ const meta: Meta<typeof McpFrame> = {
   args: {
     cabinBin: "/Users/tianyu/.local/bin/cabin",
     clients: MOCK_MCP_CLIENTS,
+    skillTargets: MOCK_SKILL_TARGETS,
     probe: null,
     busyKey: null,
     banner: null,
     onDismissBanner: () => {},
     onTestMcp: () => {},
     onToggleClient: () => {},
-    onCopyJson: () => {},
+    onInstallSkill: () => {},
+    onCopyText: () => {},
+    onCopySkillMarkdown: () => {},
   },
 };
 
 export default meta;
 type Story = StoryObj<typeof McpFrame>;
 
-export const 未验证_混合客户端状态: Story = {};
+export const 默认态_MCP与Skill与Prompt一键复制: Story = {};
 
 export const 握手已通过_生产态: Story = {
   args: {
@@ -96,6 +115,9 @@ export const 握手已通过_生产态: Story = {
 export const 握手异常报错态: Story = {
   args: {
     probe: MOCK_MCP_PROBE_ERR,
-    banner: { kind: "err", text: "无法启动 MCP 进程：未找到可执行文件 ~/.local/bin/cabin" },
+    banner: {
+      kind: "err",
+      text: "无法启动 MCP 进程：未找到可执行文件 ~/.local/bin/cabin",
+    },
   },
 };

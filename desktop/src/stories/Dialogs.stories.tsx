@@ -9,7 +9,7 @@ const meta: Meta = {
 
 export default meta;
 
-export const 新建计算舱_正常填写: StoryObj = {
+export const 新建计算舱_极简场景卡片: StoryObj = {
   render: () => (
     <div style={{ height: "100vh", background: "#f6f6f7" }}>
       <CreateCabinModal
@@ -28,12 +28,13 @@ export const 新建计算舱_正常填写: StoryObj = {
   ),
 };
 
-export const 新建计算舱_重名校验与超长镜像名零溢出: StoryObj = {
+export const 新建计算舱_展开高级设置与自研下拉框: StoryObj = {
   render: () => (
     <div style={{ height: "100vh", background: "#f6f6f7" }}>
       <CreateCabinModal
         open
         initialName="chatfly-dev"
+        initialAdvancedOpen
         blueprints={MOCK_BLUEPRINTS}
         availableBases={[
           "chatfly-e2e-gold",
@@ -47,7 +48,7 @@ export const 新建计算舱_重名校验与超长镜像名零溢出: StoryObj =
   ),
 };
 
-export const 新建计算舱_无底座镜像引导态: StoryObj = {
+export const 新建计算舱_无系统镜像引导态: StoryObj = {
   render: () => (
     <div style={{ height: "100vh", background: "#f6f6f7" }}>
       <CreateCabinModal

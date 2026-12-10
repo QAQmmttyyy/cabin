@@ -13,36 +13,26 @@ export interface CabinStatus {
   project?: string | null;
   state: string;
   running: boolean;
-  ip?: string | null;
   cpu: number;
   memory_mb: number;
-  size_gb: string;
+  disk_size_gb: string;
+  disk_quota_gb: number;
+  ssh_user: string;
+  ip?: string | null;
+  vnc_url?: string | null;
   isolate_audio: boolean;
   isolate_clipboard: boolean;
-  artifacts_dir: string;
   snapshots: SnapshotRecord[];
+  artifacts_dir: string;
+  preview_path?: string | null;
 }
 
 export interface EnvCheck {
   id: string;
   label: string;
-  status: "ok" | "warn" | "error" | string;
+  status: "ok" | "warn" | "error";
   detail: string;
   hint?: string | null;
-}
-
-export interface DoctorReport {
-  cabin_home: string;
-  host_arch: string;
-  host_memory_gb?: number | null;
-  disk_free_gb?: number | null;
-  tart_bin: string;
-  tart_version?: string | null;
-  max_active_cabins: number;
-  running_vms: string[];
-  available_bases: string[];
-  registered_cabins: number;
-  checks: EnvCheck[];
 }
 
 export interface GuestHealth {
@@ -53,7 +43,7 @@ export interface GuestHealth {
 
 export interface NetworkState {
   cabin: string;
-  mode: "bridged" | "direct" | "degraded" | "stopped" | string;
+  mode: "bridged" | "direct" | "degraded" | "stopped";
   online: boolean;
   host_proxy_port?: number | null;
   summary: string;
@@ -91,6 +81,41 @@ export interface McpProbeResult {
   error?: string | null;
 }
 
+export interface SkillTargetStatus {
+  id: string;
+  name: string;
+  path: string;
+  installed: boolean;
+  up_to_date: boolean;
+  detail: string;
+}
+
+export interface BootstrapStep {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface BootstrapReport {
+  ok: boolean;
+  steps: BootstrapStep[];
+}
+
+export interface DoctorReport {
+  cabin_home: string;
+  host_arch: string;
+  host_memory_gb: number;
+  disk_free_gb: number;
+  tart_bin: string;
+  tart_version: string;
+  max_active_cabins: number;
+  running_vms: string[];
+  available_bases: string[];
+  registered_cabins: number;
+  checks: EnvCheck[];
+}
+
 export interface BlueprintSpec {
   id: string;
   description: string;
@@ -112,6 +137,8 @@ export interface ExecOutput {
   exit_code: number;
   stdout: string;
   stderr: string;
+  cwd?: string;
+  duration_ms?: number;
 }
 
 export interface EmbeddedVncSession {

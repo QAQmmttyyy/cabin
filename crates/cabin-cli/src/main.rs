@@ -1,5 +1,7 @@
-use cabin_core::mcp;
-use cabin_core::{CabinManager, CabinStatus, CreateCabinRequest};
+use cabin_core::{
+    bootstrap_host_env, embedded_skill_markdown, install_cabin_skill, install_cabin_skill_to_dir,
+    mcp, CabinManager, CabinStatus, CreateCabinRequest,
+};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -14,8 +16,10 @@ fn print_help() {
   cabin [--json] <子命令> [参数...]
 
 子命令:
-  doctor                                   检查宿主机虚拟化底座、活跃配额与黄金镜像
-  blueprints                               列出内置计算舱配方
+  setup                                    一键初始化本机目录、免密 SSH 密钥与通用 Agent Skill
+  skill <show|install> [--dir PATH]        查看或一键安装 Cabin Agent Skill（SKILL.md）
+  doctor                                   检查宿主机虚拟化底座、活跃配额与系统镜像
+  blueprints                               列出内置使用场景模板
   list                                     列出所有计算舱
   status <name>                            查看单个计算舱详情
   check <name>                             体检运行中计算舱内的环境依赖（外网/VNC/Git/Node/Rust/Pi/声卡）
@@ -88,6 +92,60 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
     }
 
     let rest = &args[1..];
+
+    // setup / skill 不依赖 Tart 已安装，可在全新机器首次自举时直接运行
+    if cmd == "setup" {
+        let report = bootstrap_host_env().map_err(|e| e.to_string())?;
+        if as_json {
+            print_json(&report)?;
+        } else {
+            for s in &report.steps {
+                let mark = if s.ok { "✅" } else { "⚠️" };
+                println!("{mark} {} — {}", s.label, s.detail);
+            }
+        }
+        return Ok(if report.ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    if cmd == "skill" {
+        let sub = rest.first().map(|s| s.as_str()).unwrap_or("show");
+        match sub {
+            "show" => {
+                print!("{}", embedded_skill_markdown());
+                return Ok(ExitCode::SUCCESS);
+            }
+            "install" => {
+                let custom_dir = rest[1..]
+                    .windows(2)
+                    .find(|w| w[0] == "--dir")
+                    .map(|w| w[1].clone());
+                if let Some(dir) = custom_dir {
+                    let dest =
+                        install_cabin_skill_to_dir(&PathBuf::from(dir)).map_err(|e| e.to_string())?;
+                    if as_json {
+                        print_json(&serde_json::json!({ "installed": dest }))?;
+                    } else {
+                        println!("✅ 已安装 Cabin Skill 到 {}", dest.display());
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+                let list = install_cabin_skill("all").map_err(|e| e.to_string())?;
+                if as_json {
+                    print_json(&list)?;
+                } else {
+                    for item in &list {
+                        println!("✅ {} -> {}", item.name, item.path);
+                    }
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            other => return Err(format!("未知 skill 子命令: {other}（支持 show / install）")),
+        }
+    }
+
     let mgr = CabinManager::open().map_err(|e| e.to_string())?;
 
     match cmd {

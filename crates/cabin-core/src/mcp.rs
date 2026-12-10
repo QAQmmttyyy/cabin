@@ -131,17 +131,17 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "cabin_create",
-            "description": "按配方创建一个硬件四隔离（键鼠/屏幕/音频/剪贴板均与宿主机隔离）的独立 macOS 计算舱。",
+            "description": "创建一个硬件四隔离（键鼠/屏幕/音频/剪贴板均与宿主机隔离）的独立 macOS 计算舱。若省略 blueprint 和 base_image，系统会自动选择最佳场景模板与可用 macOS 镜像。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
                 "properties": {
-                    "name": { "type": "string", "description": "计算舱名称，如 chatfly-dev" },
-                    "blueprint": { "type": "string", "description": "配方：macos-gui-audio 或 macos-dev", "default": "macos-gui-audio" },
-                    "base_image": { "type": "string", "description": "可选：显式指定基础底座镜像名" },
-                    "cpu": { "type": "integer", "description": "CPU 核数" },
-                    "memory_mb": { "type": "integer", "description": "内存 MB（如 4096）" },
-                    "project": { "type": "string", "description": "关联项目名" }
+                    "name": { "type": "string", "description": "计算舱名称，仅支持字母/数字/连字符/下划线，如 chatfly-dev" },
+                    "blueprint": { "type": "string", "description": "场景模板（可选，默认 macos-gui-audio）：macos-gui-audio=桌面应用与音频测试(2C/4GB)；macos-dev=通用代码研发(4C/6GB)", "default": "macos-gui-audio" },
+                    "base_image": { "type": "string", "description": "可选：显式指定系统镜像名（通常留空自动匹配最佳可用镜像；可先读 cabin://blueprints 查看本机镜像）" },
+                    "cpu": { "type": "integer", "description": "CPU 核数（可选，默认随场景模板）" },
+                    "memory_mb": { "type": "integer", "description": "内存 MB（可选，如 4096）" },
+                    "project": { "type": "string", "description": "关联项目名（可选）" }
                 }
             }
         },
@@ -302,7 +302,13 @@ fn resource_definitions(manager: &CabinManager) -> Value {
         json!({
             "uri": "cabin://cabins",
             "name": "所有计算舱实时列表",
-            "description": "返回宿主机注册的全部隔离计算舱及其运行态、IP、资源配额与快照清单",
+            "description": "返回宿主机注册的全部隔离计算舱及其运行态、IP、资源配额、磁盘占用与快照清单",
+            "mimeType": "application/json"
+        }),
+        json!({
+            "uri": "cabin://blueprints",
+            "name": "场景模板与可用系统镜像",
+            "description": "返回所有内置场景模板（macos-gui-audio / macos-dev）的用途说明、默认资源配额，以及本机已就绪的系统镜像列表",
             "mimeType": "application/json"
         }),
         json!({
@@ -351,6 +357,16 @@ fn handle_resource_read(manager: &CabinManager, params: &Value) -> std::result::
     let payload: Value = if uri == "cabin://cabins" {
         serde_json::to_value(manager.list().map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?
+    } else if uri == "cabin://blueprints" {
+        let bases = manager
+            .doctor()
+            .map(|d| d.available_bases)
+            .unwrap_or_default();
+        json!({
+            "blueprints": manager.blueprints(),
+            "available_images": bases,
+            "tip": "调用 cabin_create 时通常只需传入 name，blueprint 与 base_image 留空将自动选择最佳配置"
+        })
     } else if uri == "cabin://events" {
         serde_json::to_value(manager.list_events(None, 50)).map_err(|e| e.to_string())?
     } else if let Some(rest) = uri.strip_prefix("cabin://cabin/") {

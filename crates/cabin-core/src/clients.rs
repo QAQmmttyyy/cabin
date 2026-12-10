@@ -1,3 +1,4 @@
+use crate::config::CabinPaths;
 use crate::error::{CabinError, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -6,6 +7,32 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
+
+pub const EMBEDDED_SKILL_MD: &str = include_str!("../../../skills/cabin/SKILL.md");
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SkillTargetStatus {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub installed: bool,
+    pub up_to_date: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BootstrapStep {
+    pub id: String,
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BootstrapReport {
+    pub ok: bool,
+    pub steps: Vec<BootstrapStep>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct McpClientStatus {
@@ -400,6 +427,200 @@ pub fn test_mcp_stdio() -> McpProbeResult {
             Some("MCP 握手响应不完整，请确认 cabin CLI 已更新到最新版本".into())
         },
     }
+}
+
+pub fn embedded_skill_markdown() -> &'static str {
+    EMBEDDED_SKILL_MD
+}
+
+fn inspect_skill_file(path: &Path) -> (bool, bool) {
+    let Ok(existing) = fs::read_to_string(path) else {
+        return (false, false);
+    };
+    (true, existing.trim() == EMBEDDED_SKILL_MD.trim())
+}
+
+/// 扫描常见 Agent Skill 目录中的 Cabin Skill 安装与同步状态
+pub fn detect_skill_targets() -> Result<Vec<SkillTargetStatus>> {
+    let home = home_dir()?;
+    let specs = [
+        (
+            "agents-standard",
+            "通用 Agent Skills 目录",
+            home.join(".agents/skills/cabin/SKILL.md"),
+            "Open Agent Skills 通用路径（Claude Code / Codex / OpenCode / Pi 等跨工具共享）",
+        ),
+        (
+            "claude-skills",
+            "Claude Code Skills",
+            home.join(".claude/skills/cabin/SKILL.md"),
+            "Claude Code 用户级自定义技能目录",
+        ),
+        (
+            "pi-skills",
+            "Pi Agent Skills",
+            home.join(".pi/agent/skills/cabin/SKILL.md"),
+            "Pi 编码代理本地技能目录",
+        ),
+    ];
+
+    Ok(specs
+        .into_iter()
+        .map(|(id, name, path, detail)| {
+            let (installed, up_to_date) = inspect_skill_file(&path);
+            SkillTargetStatus {
+                id: id.into(),
+                name: name.into(),
+                path: path.to_string_lossy().to_string(),
+                installed,
+                up_to_date,
+                detail: detail.into(),
+            }
+        })
+        .collect())
+}
+
+fn write_skill_to_file(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("md.tmp");
+    fs::write(&tmp, EMBEDDED_SKILL_MD)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// 将内嵌的最新 Cabin SKILL.md 安装到指定目标（target_id = "all" 或具体目录 id）
+pub fn install_cabin_skill(target_id: &str) -> Result<Vec<SkillTargetStatus>> {
+    let targets = detect_skill_targets()?;
+    if target_id == "all" {
+        for t in &targets {
+            write_skill_to_file(Path::new(&t.path))?;
+        }
+        return detect_skill_targets();
+    }
+    let Some(found) = targets.iter().find(|t| t.id == target_id) else {
+        return Err(CabinError::InvalidArgument(format!(
+            "未知的 Skill 安装目标: {target_id}"
+        )));
+    };
+    write_skill_to_file(Path::new(&found.path))?;
+    detect_skill_targets()
+}
+
+pub fn install_cabin_skill_to_dir(dir: &Path) -> Result<PathBuf> {
+    let dest = dir.join("SKILL.md");
+    write_skill_to_file(&dest)?;
+    Ok(dest)
+}
+
+/// 新机器一键初装自举：准备 ~/.cabin 目录、安装通用 Skill、缺失时生成独立免密 SSH 私钥
+pub fn bootstrap_host_env() -> Result<BootstrapReport> {
+    let mut steps = Vec::new();
+    let paths = CabinPaths::resolve()?;
+    match paths.ensure_dirs() {
+        Ok(()) => steps.push(BootstrapStep {
+            id: "home_dirs".into(),
+            label: "初始化 Cabin 本地数据与收件箱目录".into(),
+            ok: true,
+            detail: paths.root.to_string_lossy().to_string(),
+        }),
+        Err(e) => steps.push(BootstrapStep {
+            id: "home_dirs".into(),
+            label: "初始化 Cabin 本地数据与收件箱目录".into(),
+            ok: false,
+            detail: e.to_string(),
+        }),
+    }
+
+    // 2. 免密 SSH 私钥（优先复用本机已有，缺失时自动生成 ~/.cabin/id_ed25519）
+    let home = home_dir()?;
+    let existing_keys = [
+        home.join(".ssh/chatfly_e2e_ed25519"),
+        paths.root.join("id_ed25519"),
+        home.join(".ssh/id_ed25519"),
+    ];
+    if let Some(found) = existing_keys.iter().find(|p| p.exists()) {
+        steps.push(BootstrapStep {
+            id: "ssh_key".into(),
+            label: "免密 SSH 私钥".into(),
+            ok: true,
+            detail: format!("已就绪（{}）", found.display()),
+        });
+    } else {
+        let key_path = paths.root.join("id_ed25519");
+        let gen = Command::new("ssh-keygen")
+            .args([
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                "cabin-local",
+                "-f",
+                &key_path.to_string_lossy(),
+            ])
+            .output();
+        match gen {
+            Ok(out) if out.status.success() => steps.push(BootstrapStep {
+                id: "ssh_key".into(),
+                label: "免密 SSH 私钥".into(),
+                ok: true,
+                detail: format!("已自动生成（{}）", key_path.display()),
+            }),
+            Ok(out) => steps.push(BootstrapStep {
+                id: "ssh_key".into(),
+                label: "免密 SSH 私钥".into(),
+                ok: false,
+                detail: String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            }),
+            Err(e) => steps.push(BootstrapStep {
+                id: "ssh_key".into(),
+                label: "免密 SSH 私钥".into(),
+                ok: false,
+                detail: e.to_string(),
+            }),
+        }
+    }
+
+    // 3. 安装通用 Agent Skill（~/.agents/skills/cabin/SKILL.md）以及已存在的 ~/.pi/agent/skills
+    let standard_skill = home.join(".agents/skills/cabin/SKILL.md");
+    match write_skill_to_file(&standard_skill) {
+        Ok(()) => {
+            if home.join(".pi/agent").exists() {
+                let _ = write_skill_to_file(&home.join(".pi/agent/skills/cabin/SKILL.md"));
+            }
+            steps.push(BootstrapStep {
+                id: "skill".into(),
+                label: "安装通用 Cabin Agent Skill".into(),
+                ok: true,
+                detail: standard_skill.to_string_lossy().to_string(),
+            });
+        }
+        Err(e) => steps.push(BootstrapStep {
+            id: "skill".into(),
+            label: "安装通用 Cabin Agent Skill".into(),
+            ok: false,
+            detail: e.to_string(),
+        }),
+    }
+
+    // 4. 校验 CLI 二进制
+    let bin = resolve_cabin_bin();
+    let cli_ok = Path::new(&bin).exists() || cmd_exists("cabin");
+    steps.push(BootstrapStep {
+        id: "cli".into(),
+        label: "CLI 与本地 MCP 服务入口".into(),
+        ok: cli_ok,
+        detail: if cli_ok {
+            format!("已就绪（{bin}）")
+        } else {
+            "未检测到 ~/.local/bin/cabin，请先执行安装脚本或 cargo install".into()
+        },
+    });
+
+    let all_ok = steps.iter().all(|s| s.ok);
+    Ok(BootstrapReport { ok: all_ok, steps })
 }
 
 #[cfg(test)]

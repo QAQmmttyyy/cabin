@@ -144,3 +144,26 @@ export const IconCheck = (p: IconProps) => (
     <path d="M5 13l4 4L19 7" />
   </Base>
 );
+
+export const IconCheckCircle = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="m8.5 12.2 2.4 2.4 4.8-5" />
+  </Base>
+);
+
+export const IconServer = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="3" y="4" width="18" height="6.5" rx="2" />
+    <rect x="3" y="13.5" width="18" height="6.5" rx="2" />
+    <circle cx="7" cy="7.25" r="0.8" fill="currentColor" stroke="none" />
+    <circle cx="7" cy="16.75" r="0.8" fill="currentColor" stroke="none" />
+  </Base>
+);
+
+export const IconSparkles = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3Z" />
+    <path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" />
+  </Base>
+);

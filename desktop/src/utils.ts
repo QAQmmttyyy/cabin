@@ -1,36 +1,101 @@
-/** 校验计算舱或快照名称（与 cabin-core::config::validate_name 规则保持完全一致） */
-export function validateCabinName(raw: string, existingNames: string[] = []): string | null {
+/** 校验计算舱名称是否符合核心层规范 */
+export function validateCabinName(raw: string, existingNames: string[]): string | null {
   const name = raw.trim();
   if (!name) return null;
   if (name.length > 48) return "名称最长 48 个字符";
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name)) {
-    return "仅支持字母、数字、连字符 (-) 和下划线 (_)，且须以字母或数字开头";
-  }
-  if (existingNames.includes(name)) {
-    return `已存在名为 "${name}" 的计算舱`;
-  }
+  if (!/^[a-zA-Z0-9]/.test(name)) return "必须以字母或数字开头";
+  if (!/^[a-zA-Z0-9_-]+$/.test(name)) return "仅支持字母、数字、连字符 (-) 与下划线 (_)";
+  if (existingNames.includes(name)) return `计算舱 "${name}" 已存在`;
   return null;
 }
 
-/** 缩短冗长 OCI 镜像名以保证下拉框与标签可读，完整名仍保留为值与 title */
-export function formatBaseImageLabel(name: string): string {
-  const atIdx = name.indexOf("@sha256:");
-  if (atIdx !== -1) {
-    const repo = name.slice(0, atIdx);
-    const shortHash = name.slice(atIdx + 8, atIdx + 16);
-    const tail = repo.split("/").pop() || repo;
-    return `${tail} (${shortHash})`;
-  }
-  if (name.includes("/")) {
-    const parts = name.split("/");
-    return parts[parts.length - 1] || name;
-  }
-  return name;
+/** 格式化系统镜像展示名，避免超长 OCI digest 撑破布局 */
+export function formatBaseImageLabel(raw: string): string {
+  if (!raw) return "";
+  const noDigest = raw.includes("@sha256:")
+    ? `${raw.split("@sha256:")[0]} (${raw.split("@sha256:")[1].slice(0, 8)})`
+    : raw;
+  const parts = noDigest.split("/");
+  return parts.length > 2 ? parts[parts.length - 1] : noDigest;
 }
 
-export function formatTime(epochSecs: number): string {
-  if (!epochSecs) return "—";
-  return new Date(epochSecs * 1000).toLocaleString("zh-CN", {
+/** 将后端磁盘占用与配额格式化为清晰可读的容量展示 */
+export function formatDiskUsage(diskSizeGb?: string | null, diskQuotaGb?: number | null): string {
+  const num = Number.parseFloat((diskSizeGb || "").trim());
+  const hasUsed = Number.isFinite(num) && num > 0;
+  const usedStr = hasUsed ? (num % 1 === 0 ? `${num.toFixed(0)}` : `${num.toFixed(1)}`) : null;
+  if (usedStr && diskQuotaGb && diskQuotaGb > 0) {
+    return `${usedStr} / ${diskQuotaGb} GB`;
+  }
+  if (usedStr) return `${usedStr} GB`;
+  if (diskQuotaGb && diskQuotaGb > 0) return `配额 ${diskQuotaGb} GB`;
+  return "计算中";
+}
+
+/** 将内部模板 ID 映射为人类一眼能懂的场景标题与说明 */
+export function getScenarioDisplay(blueprintId: string): {
+  title: string;
+  badge?: string;
+  summary: string;
+} {
+  if (blueprintId === "macos-gui-audio") {
+    return {
+      title: "桌面应用与音频测试",
+      badge: "推荐",
+      summary: "2 核 · 4 GB · 内置虚拟声卡，适合桌面 App、GUI 与全真音频 E2E",
+    };
+  }
+  if (blueprintId === "macos-dev") {
+    return {
+      title: "通用代码研发",
+      summary: "4 核 · 6 GB · 适合后端编译、脚本实验与高风险依赖测试",
+    };
+  }
+  return {
+    title: blueprintId,
+    summary: "独立隔离 macOS 计算环境",
+  };
+}
+
+/** 生成「一键复制给任意外部 AI Agent 自动配置 Cabin MCP + Skill」的引导 Prompt */
+export function buildAgentSetupPrompt(cabinBin: string): string {
+  return [
+    "请帮我把本机的 Cabin（独立隔离 macOS 计算舱引擎）接入你的 MCP 工具并安装 Cabin Skill：",
+    "",
+    "1. 将以下本地 stdio MCP Server 写入你的 MCP 配置文件（保留原有其他 MCP 配置）：",
+    "```json",
+    JSON.stringify(
+      {
+        mcpServers: {
+          cabin: {
+            command: cabinBin,
+            args: ["mcp"],
+          },
+        },
+      },
+      null,
+      2
+    ),
+    "```",
+    `2. 在终端执行 \`${cabinBin} skill install\`，将 Cabin 使用指南（SKILL.md）安装到你的 Skills 目录（或执行 \`${cabinBin} skill show\` 直接学习规范）。`,
+    `3. 执行 \`${cabinBin} doctor\` 或调用 MCP 工具 \`cabin_doctor\` / \`cabin_list\` 验证通信畅通，并向我汇报当前可用的隔离计算舱状态。`,
+  ].join("\n");
+}
+
+/** 生成专门用于安装/学习 Cabin Skill 的 Prompt（适合支持 Agent Skills 的任意 Agent） */
+export function buildSkillSetupPrompt(cabinBin: string): string {
+  return [
+    "请为当前环境安装并启用本机的 Cabin Agent Skill：",
+    `1. 运行命令：\`${cabinBin} skill install\`（如需安装到自定义技能目录，可追加 \`--dir <你的技能目录>/cabin\`）。`,
+    `2. 如无法执行命令，请读取 \`~/.agents/skills/cabin/SKILL.md\` 或执行 \`${cabinBin} skill show\` 获取完整操作手册。`,
+    "3. 今后当我要求「建隔离舱」「在隔离环境跑测试」「别抢我鼠标/音频」「快照回滚」时，优先按该 Skill 调用 Cabin MCP 或 CLI 完成。",
+  ].join("\n");
+}
+
+/** 格式化 Unix 秒时间戳为简洁中文时间 */
+export function formatTime(unixSec: number): string {
+  if (!unixSec) return "";
+  return new Date(unixSec * 1000).toLocaleString("zh-CN", {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -39,6 +104,7 @@ export function formatTime(epochSecs: number): string {
   });
 }
 
+/** 审计通道调用方可读标签 */
 export function callerLabel(caller: string): string {
   switch (caller) {
     case "mcp":
@@ -54,7 +120,8 @@ export function callerLabel(caller: string): string {
   }
 }
 
+/** 计算活跃配额进度条百分比（0~100 钳位） */
 export function computeQuotaPct(activeCount: number, maxActive: number): number {
-  const safeMax = Math.max(1, maxActive);
-  return Math.max(0, Math.min(100, Math.round((activeCount / safeMax) * 100)));
+  if (maxActive <= 0) return 100;
+  return Math.max(0, Math.min(100, Math.round((activeCount / maxActive) * 100)));
 }

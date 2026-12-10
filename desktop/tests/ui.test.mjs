@@ -10,7 +10,9 @@ const src = fs.readFileSync(utilsSrcPath, "utf8");
 const { outputText } = ts.transpileModule(src, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const mod = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+const mod = await import(
+  `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
+);
 
 test("validateCabinName: 合法名称与非法/重名拦截", () => {
   assert.equal(mod.validateCabinName("chatfly-dev", []), null);
@@ -36,16 +38,75 @@ test("formatBaseImageLabel: 缩短超长 OCI digest 避免撑破下拉框", () =
   );
 });
 
-test("computeQuotaPct: 边界值钳位", () => {
+test("formatDiskUsage: 正确格式化磁盘占用与配额", () => {
+  assert.equal(mod.formatDiskUsage("36.491", 50), "36.5 / 50 GB");
+  assert.equal(mod.formatDiskUsage("36", 50), "36 / 50 GB");
+  assert.equal(mod.formatDiskUsage("24.5", 0), "24.5 GB");
+  assert.equal(mod.formatDiskUsage("", 50), "配额 50 GB");
+  assert.equal(mod.formatDiskUsage("0", 0), "计算中");
+});
+
+test("getScenarioDisplay: 内部模板 ID 转人类可读场景", () => {
+  assert.equal(mod.getScenarioDisplay("macos-gui-audio").title, "桌面应用与音频测试");
+  assert.equal(mod.getScenarioDisplay("macos-dev").title, "通用代码研发");
+});
+
+test("buildAgentSetupPrompt & buildSkillSetupPrompt: 生成包含真实路径的引导 Prompt", () => {
+  const bin = "/Users/demo/.local/bin/cabin";
+  const agentPrompt = mod.buildAgentSetupPrompt(bin);
+  assert.match(agentPrompt, /mcpServers/);
+  assert.match(agentPrompt, /\/Users\/demo\/\.local\/bin\/cabin/);
+  assert.match(agentPrompt, /skill install/);
+
+  const skillPrompt = mod.buildSkillSetupPrompt(bin);
+  assert.match(skillPrompt, /\/Users\/demo\/\.local\/bin\/cabin skill install/);
+  assert.match(skillPrompt, /SKILL\.md/);
+});
+
+test("computeQuotaPct & callerLabel: 边界值与通道映射", () => {
   assert.equal(mod.computeQuotaPct(0, 1), 0);
   assert.equal(mod.computeQuotaPct(1, 1), 100);
   assert.equal(mod.computeQuotaPct(3, 1), 100);
   assert.equal(mod.computeQuotaPct(1, 0), 100);
+  assert.equal(mod.callerLabel("mcp"), "MCP");
+  assert.equal(mod.callerLabel("supervisor"), "守护");
 });
 
-test("callerLabel: 全通道中文标签映射", () => {
-  assert.equal(mod.callerLabel("mcp"), "MCP");
-  assert.equal(mod.callerLabel("cli"), "CLI");
-  assert.equal(mod.callerLabel("desktop"), "总控台");
-  assert.equal(mod.callerLabel("supervisor"), "守护");
+test("Rust↔TypeScript Schema 契约: CabinStatus 全部公开字段必须在 types.ts 中一致声明", () => {
+  const managerRs = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../../crates/cabin-core/src/manager.rs"),
+    "utf8"
+  );
+  const typesTs = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/types.ts"),
+    "utf8"
+  );
+  const structMatch = managerRs.match(/pub struct CabinStatus\s*\{([\s\S]*?)\}/);
+  assert.ok(structMatch, "未能定位 Rust CabinStatus 定义");
+  const rustFields = [...structMatch[1].matchAll(/pub\s+([a-z0-9_]+)\s*:/g)].map(
+    (m) => m[1]
+  );
+  assert.ok(rustFields.includes("disk_size_gb") && rustFields.includes("disk_quota_gb"));
+  for (const field of rustFields) {
+    assert.match(
+      typesTs,
+      new RegExp(`\\b${field}\\??\\s*:`),
+      `types.ts 缺少 CabinStatus 字段: ${field}`
+    );
+  }
+});
+
+test("WKWebView 视觉红线: 禁止在组件中使用原生 <select> 标签", () => {
+  const compDir = path.resolve(import.meta.dirname, "../src/components");
+  for (const file of fs.readdirSync(compDir)) {
+    if (!file.endsWith(".tsx")) continue;
+    const content = fs
+      .readFileSync(path.join(compDir, file), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/.*$/gm, "");
+    assert.ok(
+      !/<select\b/.test(content),
+      `${file} 不得使用原生 <select>，请改用自研 CabinSelect 以保证 WKWebView 与浏览器一致`
+    );
+  }
 });

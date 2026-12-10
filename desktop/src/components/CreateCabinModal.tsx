@@ -1,16 +1,21 @@
 import { useEffect, useState } from "react";
 import type { BlueprintSpec } from "../types";
-import { formatBaseImageLabel, validateCabinName } from "../utils";
+import {
+  formatBaseImageLabel,
+  getScenarioDisplay,
+  validateCabinName,
+} from "../utils";
+import { CabinSelect } from "./CabinSelect";
 
 export interface CreateCabinFormValues {
   name: string;
   blueprint: string;
-  base_image: string | null;
+  baseImage: string;
   cpu: number;
-  memory_mb: number;
-  project: string | null;
-  isolate_audio: boolean;
-  isolate_clipboard: boolean;
+  memoryMb: number;
+  project: string;
+  isolateAudio: boolean;
+  isolateClipboard: boolean;
 }
 
 export interface CreateCabinModalProps {
@@ -18,8 +23,9 @@ export interface CreateCabinModalProps {
   blueprints: BlueprintSpec[];
   availableBases: string[];
   existingNames: string[];
-  busy?: boolean;
   initialName?: string;
+  initialAdvancedOpen?: boolean;
+  submitting?: boolean;
   onClose: () => void;
   onSubmit: (values: CreateCabinFormValues) => void;
 }
@@ -29,193 +35,270 @@ export function CreateCabinModal({
   blueprints,
   availableBases,
   existingNames,
-  busy = false,
   initialName = "",
+  initialAdvancedOpen = false,
+  submitting = false,
   onClose,
   onSubmit,
 }: CreateCabinModalProps) {
-  const defaultBp = blueprints[0];
   const [name, setName] = useState(initialName);
-  const [blueprint, setBlueprint] = useState(defaultBp?.id ?? "macos-gui-audio");
+  const [blueprint, setBlueprint] = useState("macos-gui-audio");
   const [baseImage, setBaseImage] = useState("");
-  const [cpu, setCpu] = useState(String(defaultBp?.default_cpu ?? 2));
-  const [mem, setMem] = useState(String(defaultBp?.default_memory_mb ?? 4096));
+  const [cpu, setCpu] = useState(2);
+  const [memoryMb, setMemoryMb] = useState(4096);
   const [project, setProject] = useState("");
-  const [isoAudio, setIsoAudio] = useState(true);
-  const [isoClipboard, setIsoClipboard] = useState(true);
+  const [isolateAudio, setIsolateAudio] = useState(true);
+  const [isolateClipboard, setIsolateClipboard] = useState(true);
+  const [showAdvanced, setShowAdvanced] = useState(initialAdvancedOpen);
 
   useEffect(() => {
     if (open) {
       setName(initialName);
+      setBlueprint("macos-gui-audio");
+      setBaseImage("");
+      setCpu(2);
+      setMemoryMb(4096);
+      setProject("");
+      setIsolateAudio(true);
+      setIsolateClipboard(true);
+      setShowAdvanced(initialAdvancedOpen);
     }
-  }, [open, initialName]);
+  }, [open, initialName, initialAdvancedOpen]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !submitting) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, submitting, onClose]);
 
   if (!open) return null;
 
   const nameError = validateCabinName(name, existingNames);
-  const noBaseAvailable = availableBases.length === 0;
-  const canSubmit = !busy && !!name.trim() && !nameError && !noBaseAvailable;
+  const noBases = availableBases.length === 0;
+  const canSubmit = !submitting && !!name.trim() && !nameError && !noBases;
 
-  function handleBlueprintChange(nextId: string) {
-    setBlueprint(nextId);
-    const spec = blueprints.find((b) => b.id === nextId);
-    if (spec) {
-      setCpu(String(spec.default_cpu));
-      setMem(String(spec.default_memory_mb));
+  const baseOptions = [
+    {
+      value: "",
+      label: "自动匹配最佳系统镜像（推荐）",
+      description: availableBases[0]
+        ? `当前将优先使用 ${formatBaseImageLabel(availableBases[0])}`
+        : undefined,
+    },
+    ...availableBases.map((b) => ({
+      value: b,
+      label: formatBaseImageLabel(b),
+      description: b !== formatBaseImageLabel(b) ? b : undefined,
+    })),
+  ];
+
+  const handleSelectScenario = (id: string) => {
+    setBlueprint(id);
+    const bp = blueprints.find((b) => b.id === id);
+    if (bp) {
+      setCpu(bp.default_cpu);
+      setMemoryMb(bp.default_memory_mb);
     }
-  }
+  };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="modal-backdrop"
+      onClick={() => !submitting && onClose()}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="create-cabin-title"
+    >
+      <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2>新建隔离计算舱</h2>
-          <p>基于 APFS 写时复制秒级克隆，默认 1440×900 与硬件全隔离</p>
+          <div className="modal-title" id="create-cabin-title">
+            新建隔离计算舱
+          </div>
+          <div className="modal-sub">
+            秒级克隆独立 macOS 系统，键鼠、屏幕、音频与剪贴板默认与宿主机完全隔离
+          </div>
         </div>
 
         <div className="modal-body">
-          {noBaseAvailable && (
-            <div
-              style={{
-                padding: "10px 12px",
-                borderRadius: 8,
-                background: "#fffbeb",
-                border: "1px solid rgba(180, 83, 9, 0.24)",
-                color: "#92400e",
-                fontSize: 12,
-              }}
-            >
-              宿主机尚无可用底座镜像。请先在终端拉取官方镜像：
-              <div className="mono" style={{ marginTop: 4 }}>
-                tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest
-              </div>
+          {noBases && (
+            <div className="modal-warn">
+              当前宿主机还没有可用的 macOS 系统镜像。请先在终端执行{" "}
+              <code>tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest</code> 拉取官方镜像后再创建。
             </div>
           )}
 
           <div className="field">
-            <label>名称</label>
+            <label>计算舱名称</label>
             <input
-              className="input"
+              className={`input ${nameError ? "input-error" : ""}`}
               placeholder="例如 flyagent-dev 或 traybox-qa"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              autoFocus
             />
             {nameError ? (
-              <span className="field-error">{nameError}</span>
+              <div className="field-error">{nameError}</div>
             ) : (
-              <span className="field-hint">
-                字母或数字开头，支持连字符与下划线
-              </span>
+              <div className="field-hint">字母或数字开头，支持连字符 (-) 与下划线 (_)</div>
             )}
           </div>
 
-          <div className="field-grid">
-            <div className="field">
-              <label>配方</label>
-              <select
-                className="input"
-                value={blueprint}
-                onChange={(e) => handleBlueprintChange(e.target.value)}
-              >
-                {blueprints.map((bp) => (
-                  <option key={bp.id} value={bp.id}>
-                    {bp.id}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>底座镜像（留空自动匹配）</label>
-              <select
-                className="input"
-                value={baseImage}
-                onChange={(e) => setBaseImage(e.target.value)}
-                disabled={noBaseAvailable}
-              >
-                <option value="">自动匹配推荐底座</option>
-                {availableBases.map((b) => (
-                  <option key={b} value={b} title={b}>
-                    {formatBaseImageLabel(b)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="field-grid">
-            <div className="field">
-              <label>CPU 核数</label>
-              <input
-                className="input"
-                type="number"
-                min={1}
-                max={8}
-                value={cpu}
-                onChange={(e) => setCpu(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label>内存 (MB)</label>
-              <input
-                className="input"
-                type="number"
-                min={2048}
-                step={1024}
-                value={mem}
-                onChange={(e) => setMem(e.target.value)}
-              />
-            </div>
-          </div>
-
           <div className="field">
-            <label>关联项目（可选）</label>
-            <input
-              className="input"
-              placeholder="例如 chatfly / flyagent"
-              value={project}
-              onChange={(e) => setProject(e.target.value)}
-            />
+            <label>使用场景</label>
+            <div className="scenario-grid">
+              {blueprints.map((b) => {
+                const info = getScenarioDisplay(b.id);
+                const selected = blueprint === b.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={`scenario-card ${selected ? "selected" : ""}`}
+                    onClick={() => handleSelectScenario(b.id)}
+                  >
+                    <div className="scenario-head">
+                      <span className="scenario-title">{info.title}</span>
+                      {info.badge && <span className="scenario-badge">{info.badge}</span>}
+                    </div>
+                    <div className="scenario-desc">{info.summary}</div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={isoAudio}
-              onChange={(e) => setIsoAudio(e.target.checked)}
-            />
-            隔离音频（舱内声音与虚拟声卡不干扰宿主机）
-          </label>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={isoClipboard}
-              onChange={(e) => setIsoClipboard(e.target.checked)}
-            />
-            隔离剪贴板（舱内复制粘贴不污染宿主机剪贴板）
-          </label>
+          <button
+            type="button"
+            className="advanced-toggle"
+            onClick={() => setShowAdvanced((v) => !v)}
+            aria-expanded={showAdvanced}
+          >
+            <span>高级设置（系统镜像、CPU/内存、硬件隔离）</span>
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 16 16"
+              fill="none"
+              style={{
+                transform: showAdvanced ? "rotate(180deg)" : "none",
+                transition: "transform 160ms ease",
+              }}
+            >
+              <path
+                d="M4.2 6.2 8 10l3.8-3.8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+
+          {showAdvanced && (
+            <div className="advanced-panel">
+              <div className="field">
+                <label>系统镜像</label>
+                <CabinSelect
+                  value={baseImage}
+                  options={baseOptions}
+                  disabled={noBases}
+                  onChange={setBaseImage}
+                />
+                <div className="field-hint">
+                  通常保持自动匹配即可；仅在需要指定特定黄金快照时手动切换
+                </div>
+              </div>
+
+              <div className="field-grid">
+                <div className="field">
+                  <label>CPU 核数</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={1}
+                    max={8}
+                    value={cpu}
+                    onChange={(e) => setCpu(Number(e.target.value) || 2)}
+                  />
+                </div>
+                <div className="field">
+                  <label>内存 (MB)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={2048}
+                    max={12288}
+                    step={512}
+                    value={memoryMb}
+                    onChange={(e) => setMemoryMb(Number(e.target.value) || 4096)}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label>关联项目备注（可选）</label>
+                <input
+                  className="input"
+                  placeholder="例如 chatfly / flyagent"
+                  value={project}
+                  onChange={(e) => setProject(e.target.value)}
+                />
+              </div>
+
+              <label className="check-line">
+                <input
+                  type="checkbox"
+                  checked={isolateAudio}
+                  onChange={(e) => setIsolateAudio(e.target.checked)}
+                />
+                <span>隔离音频（舱内声音与虚拟声卡不干扰宿主机）</span>
+              </label>
+              <label className="check-line">
+                <input
+                  type="checkbox"
+                  checked={isolateClipboard}
+                  onChange={(e) => setIsolateClipboard(e.target.checked)}
+                />
+                <span>隔离剪贴板（舱内复制粘贴不污染宿主机剪贴板）</span>
+              </label>
+            </div>
+          )}
+
+          <div className="agent-tip-bar">
+            提示：接入 MCP 后，你也可以直接对 AI Agent 说「帮我建一个隔离计算舱」由 Agent 自动创建并启动，无需手动填写。
+          </div>
         </div>
 
         <div className="modal-foot">
-          <button className="btn" onClick={onClose}>
+          <button
+            type="button"
+            className="btn"
+            disabled={submitting}
+            onClick={onClose}
+          >
             取消
           </button>
           <button
+            type="button"
             className="btn btn-primary"
             disabled={!canSubmit}
             onClick={() =>
               onSubmit({
                 name: name.trim(),
                 blueprint,
-                base_image: baseImage.trim() || null,
-                cpu: Number(cpu) || 2,
-                memory_mb: Number(mem) || 4096,
-                project: project.trim() || null,
-                isolate_audio: isoAudio,
-                isolate_clipboard: isoClipboard,
+                baseImage,
+                cpu,
+                memoryMb,
+                project: project.trim(),
+                isolateAudio,
+                isolateClipboard,
               })
             }
           >
-            {busy ? "克隆创建中…" : "创建计算舱"}
+            {submitting ? "正在克隆…" : "创建计算舱"}
           </button>
         </div>
       </div>

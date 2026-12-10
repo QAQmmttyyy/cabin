@@ -1,55 +1,74 @@
 ---
 name: cabin
-description: Manage hardware-isolated local macOS compute cabins (`cabin` CLI / MCP) where AI agents can develop, build, and run GUI/audio E2E tests without ever touching the host OS or stealing host mouse, keyboard, audio, or clipboard. Use whenever a user wants to create/start/stop/switch an isolated project VM ("建个隔离舱"、"在隔离环境跑"、"别抢我鼠标"、"回滚计算舱"、"接管舱内桌面"、"拉出舱内产物"), or when performing destructive/GUI/audio automation safely off the host.
+description: Manage hardware-isolated local macOS compute cabins (`cabin` CLI / local stdio MCP) where AI agents can develop, build, and run GUI/audio E2E tests without touching the host OS or stealing host mouse, keyboard, audio, or clipboard. Use whenever a user wants to create/start/stop/switch an isolated macOS VM ("建个隔离舱"、"在隔离环境跑"、"别抢我鼠标"、"回滚计算舱"、"接管舱内桌面"、"拉出舱内产物"、"配置 Cabin MCP"), or when performing GUI/audio/destructive automation safely off the host.
 ---
 
-# Cabin — 独立隔离计算舱
+# Cabin — 独立隔离计算舱引擎
 
-Cabin 为每个项目提供一台完整独立的 macOS 计算舱（基于 Apple `Virtualization.framework` / Tart + APFS CoW），默认开启**硬件四隔离**（后台无窗、音频屏蔽、剪贴板屏蔽、文件系统隔离），绝不抢宿主机鼠标、键盘、焦点与扬声器。
+Cabin 为每个项目提供一台完整独立的 macOS 计算舱（Apple `Virtualization.framework` / Tart + APFS 写时复制），默认开启**硬件四隔离**（后台无窗、音频屏蔽、剪贴板屏蔽、文件系统隔离），绝不干扰宿主机鼠标、键盘、屏幕焦点与扬声器。
 
-## 标准安全工作流
+## 首次初始化与环境确认
 
-1. **先体检底座与活跃配额**：
+```bash
+cabin setup          # 自动准备 ~/.cabin 目录、免密 SSH 密钥与本机 Skill
+cabin doctor         # 检查 Tart、底座镜像、磁盘空间与活跃配额
+cabin list           # 查看现有计算舱与运行状态
+```
+
+## 标准安全工作流（MCP 优先，CLI 等价）
+
+1. **查看可用场景模板与计算舱**：
+   - MCP：读取资源 `cabin://blueprints`、`cabin://cabins` 或调用 `cabin_doctor` / `cabin_list`
+   - CLI：`cabin blueprints` / `cabin list`
+2. **创建隔离计算舱**（不传 `blueprint`/`base_image` 时自动匹配最佳可用模板与系统镜像）：
+   - `macos-gui-audio`：桌面应用与音频 E2E 隔离舱（默认 2C / 4GB，含虚拟声卡）
+   - `macos-dev`：通用 macOS 代码研发舱（默认 4C / 6GB）
    ```bash
-   cabin doctor
-   cabin list
+   cabin create <name> --blueprint macos-gui-audio --project <project>
    ```
-2. **创建项目计算舱**（按需选 `macos-gui-audio` 或 `macos-dev`）：
-   ```bash
-   cabin create <name> --blueprint macos-gui-audio --cpu 2 --memory 4096
-   ```
-3. **后台静默启动**（16GB 宿主机默认活跃上限 1 台，带 `--switch` 自动停旧拉新）：
+3. **后台静默启动**（16GB 宿主机默认活跃上限 1 台；带 `--switch` 自动优雅停止旧舱后拉新）：
    ```bash
    cabin start <name> --switch
    ```
-4. **高风险改动前先打 APFS 秒级快照**：
+   启动时自动挂载共享收件箱 `~/.cabin/artifacts/<name>` → 舱内 `/Volumes/My Shared Files/inbox`，并自动桥接宿主机外网代理。
+4. **高风险操作前打 APFS 秒级快照**：
    ```bash
    cabin snapshot <name> before-change
-   ```
-   若舱内改崩，秒级还原：
-   ```bash
+   # 改崩随时秒级还原（克隆校验后安全切换，绝不裸删原舱）：
    cabin rollback <name> before-change
    ```
-5. **在舱内干活 / 派活给舱内 Agent**：
-   ```bash
-   cabin exec <name> -- <command>
-   cabin exec -A <name> -- git pull   # -A 转发宿主机 SSH Agent，不裸拷私钥
-   cabin dispatch <name> "你的任务指令" --workdir ~/project
-   ```
-6. **无感查看画面或人类随时接管**：
-   ```bash
-   cabin screen <name>   # 抓 PNG 到 ~/.cabin/previews/<name>.png，零焦点干扰
-   cabin open <name>     # 拉起 macOS 原生屏幕共享窗口供人类接管
-   ```
-7. **交付产物到宿主机收件箱（`~/.cabin/artifacts/<name>/`）**：
-   ```bash
-   cabin pull <name> /remote/path/App.dmg
-   ```
-8. **用完释放宿主机内存**：
+5. **在舱内执行命令 / 视觉验收 / 网络自愈**：
+   - MCP：`cabin_exec`（支持 `cwd` 与 `timeout_secs` 超时熔断）、`cabin_screenshot`（直接返回 JPEG 图像块）、`cabin_net_sync`、`cabin_events`
+   - CLI：
+     ```bash
+     cabin exec <name> -- <command>
+     cabin exec -A <name> -- git pull   # 仅转发宿主机 SSH Agent，绝不拷贝私钥入舱
+     cabin screen <name>                # 零焦点干扰抓屏到 ~/.cabin/previews/<name>.png
+     cabin net-sync <name>              # 异常断网时一键重建宿主机代理桥接
+     ```
+6. **交付产物到宿主机收件箱（`~/.cabin/artifacts/<name>/`）**：
+   - 舱内直接写入 `/Volumes/My Shared Files/inbox/`，或从宿主机执行 `cabin pull <name> /remote/path/App.dmg`。
+7. **用完及时释放宿主机内存**：
    ```bash
    cabin stop <name>
    ```
 
-## MCP 接入
+## MCP Server 接入（本机 stdio）
 
-任意支持 MCP 的宿主机 Agent 均可直接运行 `cabin mcp`（stdio JSON-RPC 2.0）获得全部 13 个计算舱控制工具。
+Cabin 提供本机 stdio MCP Server（无需联网下载），支持协议协商（`2025-06-18` / `2025-03-26` / `2024-11-05`）、16 项工具（含 JPEG 视觉截屏）、Resources 与 Prompts：
+
+```json
+{
+  "mcpServers": {
+    "cabin": {
+      "command": "/Users/<you>/.local/bin/cabin",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+将本 Skill 安装/同步到本机常见 Agent Skill 目录：
+```bash
+cabin skill install
+```

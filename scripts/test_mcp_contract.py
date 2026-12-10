@@ -107,7 +107,11 @@ def main() -> None:
 
         # resources
         res_uris = {r["uri"] for r in by_id[4]["result"]["resources"]}
-        assert "cabin://cabins" in res_uris and "cabin://events" in res_uris, res_uris
+        assert (
+            "cabin://cabins" in res_uris
+            and "cabin://blueprints" in res_uris
+            and "cabin://events" in res_uris
+        ), res_uris
         assert len(by_id[5]["result"]["resourceTemplates"]) >= 2
         cabins_json = json.loads(by_id[6]["result"]["contents"][0]["text"])
         assert isinstance(cabins_json, list)

@@ -21,6 +21,7 @@ function ShellFrame(props: CabinWorkspaceProps) {
   const [tab, setTab] = useState<InspectorTab>(props.tab);
   const [banner, setBanner] = useState(props.banner);
   const [net, setNet] = useState(props.networkState);
+  const [cwd, setCwd] = useState(props.termCwd);
   const [entries, setEntries] = useState(props.termEntries);
 
   return (
@@ -46,6 +47,7 @@ function ShellFrame(props: CabinWorkspaceProps) {
           tab={tab}
           banner={banner}
           networkState={net}
+          termCwd={cwd}
           termEntries={entries}
           onTabChange={setTab}
           onDismissBanner={() => setBanner(null)}
@@ -53,17 +55,27 @@ function ShellFrame(props: CabinWorkspaceProps) {
             setNet(MOCK_NET_ONLINE);
             setBanner({ kind: "ok", text: "外网已重新连接（代理 :7890）" });
           }}
-          onExecCommand={(cmd) =>
+          onExecCommand={(cmd) => {
+            const nextCwd = cmd.startsWith("cd ") ? cmd.slice(3).trim() || "~" : cwd;
+            setCwd(nextCwd);
             setEntries((prev) => [
               ...prev,
               {
                 id: Date.now(),
+                cwd,
                 command: cmd,
-                output: { exit_code: 0, stdout: `[模拟输出] 已在舱内执行: ${cmd}`, stderr: "" },
+                output: {
+                  exit_code: 0,
+                  cwd: nextCwd,
+                  duration_ms: 41,
+                  stdout: `[模拟输出] 在 ${nextCwd} 执行完成: ${cmd}`,
+                  stderr: "",
+                },
               },
-            ])
-          }
+            ]);
+          }}
           onClearTerminal={() => setEntries([])}
+          onCopyText={(_t, label) => setBanner({ kind: "ok", text: label })}
         />
       </main>
     </div>
@@ -84,6 +96,7 @@ const baseArgs: CabinWorkspaceProps = {
   networkState: MOCK_NET_ONLINE,
   guestHealth: MOCK_GUEST_HEALTH,
   events: MOCK_EVENTS,
+  termCwd: "~/projects/chatfly",
   termEntries: MOCK_TERM_ENTRIES,
   onTabChange: noop,
   onDismissBanner: noop,
@@ -93,6 +106,7 @@ const baseArgs: CabinWorkspaceProps = {
   onToggleLiveTile: noop,
   onCaptureThumb: noop,
   onOpenSystemScreenSharing: noop,
+  onOpenSshTerminal: noop,
   onOpenArtifacts: noop,
   onDelete: noop,
   onHealNetwork: noop,
@@ -113,7 +127,7 @@ const meta: Meta<typeof ShellFrame> = {
 export default meta;
 type Story = StoryObj<typeof ShellFrame>;
 
-export const 运行中_外网正常: Story = {};
+export const 运行中_外网正常含磁盘容量: Story = {};
 
 export const 运行中_外网断开降级_带重连条与按钮: Story = {
   args: {
@@ -152,9 +166,17 @@ export const 运行中_舱内环境体检: Story = {
   },
 };
 
-export const 运行中_一体化深色终端控制台: Story = {
+export const 运行中_深色Shell终端_路径与暗色滚动条: Story = {
   args: {
     tab: "terminal",
+  },
+};
+
+export const 运行中_终端初始态与快捷命令: Story = {
+  args: {
+    tab: "terminal",
+    termCwd: "~",
+    termEntries: [],
   },
 };
 

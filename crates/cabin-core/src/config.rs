@@ -106,10 +106,23 @@ pub struct BlueprintSpec {
     pub default_ssh_key: Option<String>,
 }
 
+pub fn resolve_default_ssh_key() -> Option<String> {
+    let home = std::env::var("HOME").ok()?;
+    let candidates = [
+        format!("{home}/.ssh/chatfly_e2e_ed25519"),
+        format!("{home}/.cabin/id_ed25519"),
+        format!("{home}/.ssh/id_ed25519"),
+    ];
+    for c in &candidates {
+        if Path::new(c).exists() {
+            return Some(c.clone());
+        }
+    }
+    Some(format!("{home}/.cabin/id_ed25519"))
+}
+
 pub fn builtin_blueprints() -> Vec<BlueprintSpec> {
-    let default_key = std::env::var("HOME")
-        .ok()
-        .map(|h| format!("{h}/.ssh/chatfly_e2e_ed25519"));
+    let default_key = resolve_default_ssh_key();
     vec![
         BlueprintSpec {
             id: "macos-gui-audio".to_string(),

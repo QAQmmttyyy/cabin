@@ -2,10 +2,13 @@ mod vnc_proxy;
 
 use base64::Engine;
 use cabin_core::{
-    configure_mcp_client as core_configure_mcp_client, detect_mcp_clients as core_detect_mcp_clients,
-    resolve_cabin_bin, test_mcp_stdio, BlueprintSpec, CabinEvent, CabinManager, CabinStatus,
-    CreateCabinRequest, DoctorReport, ExecOutput, GuestHealth, McpClientStatus, McpProbeResult,
-    NetworkState, SnapshotRecord,
+    bootstrap_host_env as core_bootstrap_host_env, configure_mcp_client as core_configure_mcp_client,
+    detect_mcp_clients as core_detect_mcp_clients,
+    detect_skill_targets as core_detect_skill_targets, embedded_skill_markdown,
+    install_cabin_skill as core_install_cabin_skill, resolve_cabin_bin, test_mcp_stdio,
+    BlueprintSpec, BootstrapReport, CabinEvent, CabinManager, CabinStatus, CreateCabinRequest,
+    DoctorReport, GuestHealth, McpClientStatus, McpProbeResult, NetworkState, SkillTargetStatus,
+    SnapshotRecord,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -402,28 +405,148 @@ async fn test_mcp_server() -> Result<McpProbeResult, String> {
     run_blocking(|| Ok(test_mcp_stdio())).await
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct TerminalExecResult {
+    exit_code: i32,
+    stdout: String,
+    stderr: String,
+    cwd: String,
+    duration_ms: u64,
+}
+
+const PWD_MARKER: &str = "__CABIN_PWD__:";
+
+fn extract_pwd_marker(stdout: &str, fallback: &str) -> (String, String) {
+    let mut lines: Vec<&str> = stdout.lines().collect();
+    if let Some(pos) = lines.iter().rposition(|l| l.starts_with(PWD_MARKER)) {
+        let raw_pwd = lines[pos].trim_start_matches(PWD_MARKER).trim().to_string();
+        lines.remove(pos);
+        let clean = lines.join("\n");
+        let pretty = if raw_pwd.starts_with("/Users/") {
+            let parts: Vec<&str> = raw_pwd.splitn(4, '/').collect();
+            if parts.len() == 3 {
+                "~".to_string()
+            } else if parts.len() == 4 {
+                format!("~/{}", parts[3])
+            } else {
+                raw_pwd
+            }
+        } else if raw_pwd.is_empty() {
+            fallback.to_string()
+        } else {
+            raw_pwd
+        };
+        return (clean, pretty);
+    }
+    (stdout.to_string(), fallback.to_string())
+}
+
+#[tauri::command]
+async fn detect_skill_targets() -> Result<Vec<SkillTargetStatus>, String> {
+    run_blocking(|| core_detect_skill_targets().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn install_cabin_skill(target_id: String) -> Result<Vec<SkillTargetStatus>, String> {
+    run_blocking(move || {
+        let res = core_install_cabin_skill(&target_id);
+        if let Ok(mgr) = open_manager() {
+            mgr.record_activity(
+                "desktop",
+                "skill_install",
+                None,
+                res.is_ok(),
+                0,
+                format!("安装/更新 Cabin Skill ({target_id})"),
+            );
+        }
+        res.map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn get_skill_markdown() -> Result<String, String> {
+    Ok(embedded_skill_markdown().to_string())
+}
+
+#[tauri::command]
+async fn bootstrap_host_env() -> Result<BootstrapReport, String> {
+    run_blocking(|| core_bootstrap_host_env().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn open_ssh_terminal(name: String) -> Result<String, String> {
+    run_blocking(move || {
+        let mgr = open_manager()?;
+        let status = mgr.status(&name).map_err(|e| e.to_string())?;
+        let Some(ip) = status.ip else {
+            return Err("计算舱尚未运行，无法连接 SSH 终端".into());
+        };
+        let reg = cabin_core::Registry::load(&mgr.paths).map_err(|e| e.to_string())?;
+        let rec = reg
+            .cabins
+            .get(&name)
+            .ok_or_else(|| format!("未找到计算舱: {name}"))?;
+        let mut ssh_cmd = String::from("ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null");
+        if let Some(k) = &rec.ssh_key {
+            ssh_cmd.push_str(&format!(" -i '{}'", k.replace('\'', "'\\''")));
+        }
+        ssh_cmd.push_str(&format!(" {}@{}", rec.ssh_user, ip));
+
+        let script = format!(
+            "tell application \"Terminal\"\n  activate\n  do script \"{}\"\nend tell",
+            ssh_cmd.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let out = Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(ssh_cmd)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn exec_cabin_command(
     name: String,
     command: String,
+    cwd: Option<String>,
     forward_agent: bool,
-) -> Result<ExecOutput, String> {
+) -> Result<TerminalExecResult, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
         let t0 = Instant::now();
-        let res = mgr.exec_with_options(&name, &command, forward_agent, None, Some(120));
+        let prev_cwd = cwd.clone().unwrap_or_else(|| "~".into());
+        let wrapped = format!(
+            "{{ {command} ; }}; __ec=$?; printf '\\n{PWD_MARKER}%s\\n' \"$PWD\"; exit $__ec"
+        );
+        let cwd_arg = cwd.as_deref().filter(|s| !s.trim().is_empty() && *s != "~");
+        let res = mgr.exec_with_options(&name, &wrapped, forward_agent, cwd_arg, Some(120));
+        let elapsed = t0.elapsed().as_millis() as u64;
         mgr.record_activity(
             "desktop",
             "exec",
             Some(&name),
             res.as_ref().map(|o| o.exit_code == 0).unwrap_or(false),
-            t0.elapsed().as_millis() as u64,
+            elapsed,
             match &res {
                 Ok(o) => format!("$ {command} (exit={})", o.exit_code),
                 Err(e) => e.to_string(),
             },
         );
-        res.map_err(|e| e.to_string())
+        let out = res.map_err(|e| e.to_string())?;
+        let (clean_stdout, next_cwd) = extract_pwd_marker(&out.stdout, &prev_cwd);
+        Ok(TerminalExecResult {
+            exit_code: out.exit_code,
+            stdout: clean_stdout,
+            stderr: out.stderr,
+            cwd: next_cwd,
+            duration_ms: elapsed,
+        })
     })
     .await
 }
@@ -541,6 +664,11 @@ pub fn run() {
             detect_mcp_clients,
             configure_mcp_client,
             test_mcp_server,
+            detect_skill_targets,
+            install_cabin_skill,
+            get_skill_markdown,
+            bootstrap_host_env,
+            open_ssh_terminal,
             exec_cabin_command,
         ]);
 

@@ -44,6 +44,8 @@ pub struct CabinStatus {
     pub cpu: u32,
     pub memory_mb: u32,
     pub disk_size_gb: String,
+    pub disk_quota_gb: u64,
+    pub ssh_user: String,
     pub ip: Option<String>,
     pub vnc_url: Option<String>,
     pub isolate_audio: bool,
@@ -921,32 +923,35 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
     }
 
     fn build_status(&self, rec: &CabinRecord, cached_list: Option<&[TartListItem]>) -> CabinStatus {
-        let (state, running, size_gb, cpu, memory_mb) = match self.tart.get(&rec.vm_name) {
-            Ok(info) => (
-                info.state,
-                info.running,
-                info.size_gb,
-                info.cpu,
-                info.memory_mb,
-            ),
-            Err(_) => {
-                if let Some(list) = cached_list {
-                    if let Some(item) = list.iter().find(|i| i.name == rec.vm_name) {
-                        (
-                            item.state.clone(),
-                            item.running,
-                            item.size_gb.to_string(),
-                            rec.cpu,
-                            rec.memory_mb,
-                        )
+        let (state, running, size_gb, disk_quota_gb, cpu, memory_mb) =
+            match self.tart.get(&rec.vm_name) {
+                Ok(info) => (
+                    info.state,
+                    info.running,
+                    info.size_gb,
+                    info.disk_gb,
+                    info.cpu,
+                    info.memory_mb,
+                ),
+                Err(_) => {
+                    if let Some(list) = cached_list {
+                        if let Some(item) = list.iter().find(|i| i.name == rec.vm_name) {
+                            (
+                                item.state.clone(),
+                                item.running,
+                                item.size_gb.to_string(),
+                                item.disk_gb,
+                                rec.cpu,
+                                rec.memory_mb,
+                            )
+                        } else {
+                            ("missing".into(), false, "0".into(), 0, rec.cpu, rec.memory_mb)
+                        }
                     } else {
-                        ("missing".into(), false, "0".into(), rec.cpu, rec.memory_mb)
+                        ("missing".into(), false, "0".into(), 0, rec.cpu, rec.memory_mb)
                     }
-                } else {
-                    ("missing".into(), false, "0".into(), rec.cpu, rec.memory_mb)
                 }
-            }
-        };
+            };
 
         let ip = if running {
             self.tart.ip(&rec.vm_name).ok().flatten()
@@ -977,6 +982,8 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             cpu,
             memory_mb,
             disk_size_gb: size_gb,
+            disk_quota_gb,
+            ssh_user: rec.ssh_user.clone(),
             ip,
             vnc_url,
             isolate_audio: rec.isolate_audio,
