@@ -64,8 +64,13 @@ button:focus {
 }
 
 button:focus-visible {
-  outline: 2px solid rgba(24, 24, 27, 0.28);
+  outline: 2px solid rgba(24, 24, 27, 0.24);
   outline-offset: 2px;
+  border-radius: 6px;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--obsidian);
 }
 
 .mono {
@@ -508,7 +513,7 @@ button:focus-visible {
   padding: 0;
 }
 
-/* ================= Toast Banner ================= */
+/* ================= Toast & Degraded Network Strip ================= */
 .toast {
   margin: 12px 26px 0;
   padding: 8px 12px;
@@ -529,14 +534,45 @@ button:focus-visible {
   color: var(--status-err);
 }
 
-/* ================= Main Scroll Body ================= */
+.net-alert-strip {
+  margin: 12px 26px 0;
+  padding: 9px 14px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  background: #fffbeb;
+  border: 1px solid rgba(180, 83, 9, 0.24);
+  color: #92400e;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12.5px;
+}
+
+.net-alert-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+/* ================= Main Scroll Body (100% WebKit Scroll-Safe) ================= */
 .main-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 20px 26px 28px;
+  overflow-x: hidden;
+  padding: 20px 26px 32px;
+}
+
+.main-body-inner {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.main-body-inner > * {
+  flex-shrink: 0;
 }
 
 /* ================= Hero Pure Studio Black Viewport ================= */
@@ -544,7 +580,7 @@ button:focus-visible {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 10;
-  max-height: 444px;
+  max-height: 380px;
   border-radius: var(--radius-lg);
   background: #000000;
   box-shadow:
@@ -725,6 +761,8 @@ button:focus-visible {
   font-size: 12.5px;
   color: var(--ink-secondary);
   font-weight: 480;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .group-row-value {
@@ -734,8 +772,28 @@ button:focus-visible {
   text-align: right;
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
   user-select: text;
+}
+
+.base-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.base-chip {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-primary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  padding: 2px 7px;
 }
 
 .group-row-sub {
@@ -1124,6 +1182,23 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+}
+
+.field .input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.field-error {
+  font-size: 11.5px;
+  color: var(--status-err);
+}
+
+.field-hint {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
 }
 
 .field label {
@@ -1134,7 +1209,7 @@ button:focus-visible {
 
 .field-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
 }
 

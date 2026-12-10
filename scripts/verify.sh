@@ -1,16 +1,54 @@
 #!/usr/bin/env bash
+# Cabin 四级自动化质量验收门禁
+# 用法：
+#   ./scripts/verify.sh                # Tier 1 快速全量门禁（默认，提交前必跑）
+#   ./scripts/verify.sh --live [name]  # + Tier 2 实机计算舱通信与 MCP 视觉门禁
+#   ./scripts/verify.sh --ui           # + Tier 3 桌面 App 签名与 UI 自动化冒烟门禁
+#   ./scripts/verify.sh --all [name]   # 全部门禁一次跑通
 set -euo pipefail
 
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-echo "==> [1/5] 静态红线检查（非测试 Rust 零 unwrap/expect/panic）"
+RUN_LIVE=0
+RUN_UI=0
+LIVE_CABIN=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --live)
+      RUN_LIVE=1
+      if [ $# -ge 2 ] && [[ "$2" != --* ]]; then
+        LIVE_CABIN="$2"
+        shift
+      fi
+      ;;
+    --ui)
+      RUN_UI=1
+      ;;
+    --all)
+      RUN_LIVE=1
+      RUN_UI=1
+      if [ $# -ge 2 ] && [[ "$2" != --* ]]; then
+        LIVE_CABIN="$2"
+        shift
+      fi
+      ;;
+    *)
+      echo "未知参数: $1"
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+echo "==> [1/7] 静态红线检查（零 unwrap/expect/panic · 零原生 confirm · 零内部文案残留）"
 python3 - <<'PY'
 import pathlib, re, sys
+
 bad = []
-roots = [pathlib.Path("crates"), pathlib.Path("desktop/src-tauri/src")]
-for r in roots:
+for r in [pathlib.Path("crates"), pathlib.Path("desktop/src-tauri/src")]:
     if not r.exists():
         continue
     for p in sorted(r.rglob("*.rs")):
@@ -23,46 +61,92 @@ for r in roots:
                 continue
             if re.search(r'\.(unwrap|expect)\s*\(|\bpanic!\s*\(', line):
                 bad.append(f"{p}:{idx}: {s}")
+
+for p in sorted(pathlib.Path("desktop/src").rglob("*.tsx")):
+    text = p.read_text(encoding="utf-8")
+    for idx, line in enumerate(text.splitlines(), 1):
+        if "window.confirm(" in line or "window.alert(" in line:
+            bad.append(f"{p}:{idx}: 禁止使用浏览器原生弹窗 -> {line.strip()}")
+        if "Pi Skill 自动加载路径" in line:
+            bad.append(f"{p}:{idx}: 禁止内部开发者视角文案 -> {line.strip()}")
+
 if bad:
-    print("❌ 发现非测试代码中的 unwrap/expect/panic：")
+    print("❌ 静态红线检查未通过：")
     print("\n".join(bad))
     sys.exit(1)
-print("    ✅ 非测试代码零 unwrap/expect/panic")
+print("    ✅ 静态红线全部通过（Rust 零 panic 隐患 + UI 零原生弹窗/内部文案）")
 PY
 
 unset ALL_PROXY all_proxy || true
 
-echo "==> [2/5] Rust Clippy（-D warnings 零容忍，含 Desktop UI）"
+echo "==> [2/7] Rust Clippy（-D warnings 零容忍，含 Desktop UI）"
 cargo clippy --workspace --all-targets -- -D warnings
 (cd desktop/src-tauri && cargo clippy --all-targets -- -D warnings)
 
-echo "==> [3/5] 前端类型检查与生产构建"
-(cd desktop && npm run build >/dev/null)
-echo "    ✅ desktop tsc + vite build 通过"
-
-echo "==> [4/5] Rust 单元测试"
+echo "==> [3/7] Rust 单元与契约测试"
 cargo test --workspace
 
-echo "==> [5/5] 构建 Release 单二进制 & 验证 MCP stdio 协议握手"
+echo "==> [4/7] 前端逻辑单测 · TS 类型检查 · 生产构建 · Storybook 全状态构建"
+(cd desktop && npm test)
+(cd desktop && npm run build >/dev/null)
+(cd desktop && npm run build-storybook -- --quiet >/dev/null)
+echo "    ✅ 前端单测、Vite 生产构建与 Storybook 全状态编译全部通过"
+
+echo "==> [5/7] 构建 Release 单二进制"
 cargo build --release --bin cabin
 BIN="$ROOT/target/release/cabin"
 ls -lh "$BIN"
 
-RESP="$(printf '%s\n%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-  | "$BIN" mcp)"
-
-python3 - "$RESP" <<'PY'
-import json, sys
-lines = [l for l in sys.argv[1].splitlines() if l.strip()]
-assert len(lines) == 2, f"expected 2 JSON-RPC responses, got {len(lines)}"
-r1 = json.loads(lines[0])
-r2 = json.loads(lines[1])
-assert r1["result"]["serverInfo"]["name"] == "cabin", r1
-tools = [t["name"] for t in r2["result"]["tools"]]
-assert "cabin_create" in tools and "cabin_start" in tools and "cabin_rollback" in tools and "cabin_check" in tools, tools
-print(f"    ✅ MCP stdio 协议握手正常，暴露 {len(tools)} 个工具")
+echo "==> [6/7] CLI 沙箱端到端集成测试（独立 CABIN_HOME，零污染本机）"
+python3 - "$BIN" <<'PY'
+import json, os, subprocess, sys, tempfile
+bin_path = sys.argv[1]
+with tempfile.TemporaryDirectory(prefix="cabin-cli-e2e-") as tmp:
+    env = os.environ.copy()
+    env["CABIN_HOME"] = tmp
+    # blueprints --json
+    bps = json.loads(subprocess.check_output([bin_path, "blueprints", "--json"], env=env, text=True))
+    assert len(bps) >= 2 and any(b["id"] == "macos-gui-audio" for b in bps)
+    # list --json (empty sandbox)
+    lst = json.loads(subprocess.check_output([bin_path, "list", "--json"], env=env, text=True))
+    assert lst == []
+    # doctor --json
+    doc = json.loads(subprocess.check_output([bin_path, "doctor", "--json"], env=env, text=True))
+    assert doc["cabin_home"] == tmp and len(doc["checks"]) >= 7
+    # 非法名称必须报错返回非零
+    bad_name = subprocess.run([bin_path, "create", "-invalid"], env=env, capture_output=True, text=True)
+    assert bad_name.returncode != 0
+    # 不存在的计算舱 status 必须返回非零
+    not_found = subprocess.run([bin_path, "status", "nope"], env=env, capture_output=True, text=True)
+    assert not_found.returncode != 0
+print("    ✅ CLI 沙箱集成测试通过（blueprints/list/doctor/错误码）")
 PY
 
-echo "🎉 Cabin 全量质量门禁全部通过！"
+echo "==> [7/7] MCP 全协议契约测试（协商 · Tools · Resources · Prompts · 错误码）"
+python3 "$ROOT/scripts/test_mcp_contract.py" "$BIN"
+
+if [ "$RUN_LIVE" -eq 1 ]; then
+  echo "==> [Tier 2] 实机计算舱通信与视觉验收门禁"
+  if [ -z "$LIVE_CABIN" ]; then
+    LIVE_CABIN="$(python3 - "$BIN" <<'PY'
+import json, subprocess, sys
+items = json.loads(subprocess.check_output([sys.argv[1], "list", "--json"], text=True))
+running = [c["name"] for c in items if c.get("running")]
+print(running[0] if running else "")
+PY
+)"
+  fi
+  if [ -z "$LIVE_CABIN" ]; then
+    echo "    ⚠️ 当前没有运行中的计算舱，跳过 Tier 2 实机门禁（可先 cabin start <name>）"
+  else
+    echo "    目标运行计算舱：$LIVE_CABIN"
+    python3 "$ROOT/scripts/test_live_cabin.py" "$BIN" "$LIVE_CABIN"
+  fi
+fi
+
+if [ "$RUN_UI" -eq 1 ]; then
+  echo "==> [Tier 3] 桌面应用签名与 UI 冒烟门禁"
+  bash "$ROOT/scripts/test_ui_smoke.sh"
+fi
+
+echo "🎉 Cabin 验收门禁全部通过！"

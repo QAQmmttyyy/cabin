@@ -122,7 +122,7 @@ impl CabinManager {
             .collect();
         let available_bases: Vec<String> = vms
             .iter()
-            .filter(|v| !v.name.starts_with("cabin-"))
+            .filter(|v| !v.name.starts_with("cabin-") && !v.name.contains("@sha256:"))
             .map(|v| v.name.clone())
             .collect();
 
@@ -208,7 +208,7 @@ impl CabinManager {
 
         checks.push(EnvCheck {
             id: "base_images".into(),
-            label: "本地黄金底座镜像".into(),
+            label: "本地底座镜像".into(),
             status: if available_bases.is_empty() {
                 "error"
             } else {
@@ -218,10 +218,10 @@ impl CabinManager {
             detail: if available_bases.is_empty() {
                 "尚未拉取任何 macOS 底座镜像".into()
             } else {
-                format!("已就绪 {} 个：{}", available_bases.len(), available_bases.join(", "))
+                format!("已就绪 {} 个可用底座", available_bases.len())
             },
             hint: if available_bases.is_empty() {
-                Some("执行 `tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest` 拉取官方底座".into())
+                Some("执行 tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest 拉取官方底座".into())
             } else {
                 None
             },
@@ -238,7 +238,7 @@ impl CabinManager {
                 "error"
             }
             .into(),
-            detail: format!("剩余 {disk_free_gb} GB（APFS 克隆零重复占用，但运行期仍需增量空间）"),
+            detail: format!("剩余 {disk_free_gb} GB"),
             hint: if disk_free_gb < 20 {
                 Some("建议保持至少 20 GB 空闲空间以保障快照与构建流畅".into())
             } else {
@@ -253,17 +253,17 @@ impl CabinManager {
             || which_exists("cabin");
         checks.push(EnvCheck {
             id: "cabin_cli".into(),
-            label: "CLI & MCP 服务入口".into(),
+            label: "CLI 与 MCP 服务入口".into(),
             status: if cli_installed { "ok" } else { "warn" }.into(),
             detail: if cli_installed {
-                "cabin 命令就绪，支持 `cabin mcp` 供任意 Agent 接入".into()
+                "已安装，支持标准 MCP 协议接入任意 Agent".into()
             } else {
-                "未在 PATH / ~/.local/bin 中找到 cabin CLI".into()
+                "未在 PATH / ~/.local/bin 中找到 cabin 命令".into()
             },
             hint: if cli_installed {
                 None
             } else {
-                Some("可将 target/release/cabin 拷贝到 ~/.local/bin/cabin 供 Pi / FlyAgent 接入".into())
+                Some("请将 cabin 可执行文件安装至 ~/.local/bin/cabin".into())
             },
         });
 
@@ -338,7 +338,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
                 "外网连通性 (Google)",
                 get("GOOGLE"),
                 true,
-                "点击「同步宿主机网络」或执行 `cabin net-sync <name>` 桥接宿主机代理",
+                "点击顶部「重新连接」或执行 cabin net-sync 桥接宿主机代理",
             ),
             mk_check(
                 "vnc",

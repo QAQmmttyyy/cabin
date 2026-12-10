@@ -190,7 +190,20 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
         }
         "net-sync" => {
             let name = req_pos(rest, 0, "net-sync <name>")?;
-            let report = mgr.sync_network(name).map_err(|e| e.to_string())?;
+            let t0 = std::time::Instant::now();
+            let res = mgr.sync_network(name);
+            mgr.record_activity(
+                "cli",
+                "net-sync",
+                Some(name),
+                res.as_ref().map(|r| r.outer_net_ok).unwrap_or(false),
+                t0.elapsed().as_millis() as u64,
+                match &res {
+                    Ok(r) => r.detail.clone(),
+                    Err(e) => e.to_string(),
+                },
+            );
+            let report = res.map_err(|e| e.to_string())?;
             if as_json {
                 print_json(&report)?;
             } else {
@@ -200,7 +213,21 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
         }
         "create" => {
             let req = parse_create(rest)?;
-            let st = mgr.create(req).map_err(|e| e.to_string())?;
+            let name = req.name.clone();
+            let t0 = std::time::Instant::now();
+            let res = mgr.create(req);
+            mgr.record_activity(
+                "cli",
+                "create",
+                Some(&name),
+                res.is_ok(),
+                t0.elapsed().as_millis() as u64,
+                match &res {
+                    Ok(st) => format!("创建计算舱（底座 {}）", st.base_image),
+                    Err(e) => e.to_string(),
+                },
+            );
+            let st = res.map_err(|e| e.to_string())?;
             if as_json {
                 print_json(&st)?;
             } else {
@@ -228,7 +255,20 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 }
                 i += 1;
             }
-            let st = mgr.start(&name, switch, wait).map_err(|e| e.to_string())?;
+            let t0 = std::time::Instant::now();
+            let res = mgr.start(&name, switch, wait);
+            mgr.record_activity(
+                "cli",
+                "start",
+                Some(&name),
+                res.is_ok(),
+                t0.elapsed().as_millis() as u64,
+                match &res {
+                    Ok(st) => format!("静默启动就绪 ({})", st.ip.as_deref().unwrap_or("-")),
+                    Err(e) => e.to_string(),
+                },
+            );
+            let st = res.map_err(|e| e.to_string())?;
             if as_json {
                 print_json(&st)?;
             } else {

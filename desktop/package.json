@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "node --test tests/ui.test.mjs",
+    "storybook": "storybook dev -p 6006 --no-open",
+    "build-storybook": "storybook build",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -15,10 +18,13 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@storybook/react": "^11.0.4",
+    "@storybook/react-vite": "^11.0.4",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",
+    "storybook": "^11.0.4",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

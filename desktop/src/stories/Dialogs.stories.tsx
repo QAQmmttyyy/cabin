@@ -1,0 +1,96 @@
+import type { Meta, StoryObj } from "@storybook/react";
+import { ConfirmSheet, type ConfirmDialogState } from "../components/ConfirmSheet";
+import { CreateCabinModal } from "../components/CreateCabinModal";
+import { MOCK_BLUEPRINTS } from "./fixtures";
+
+const meta: Meta = {
+  title: "弹窗与安全护栏/Dialogs",
+};
+
+export default meta;
+
+export const 新建计算舱_正常填写: StoryObj = {
+  render: () => (
+    <div style={{ height: "100vh", background: "#f6f6f7" }}>
+      <CreateCabinModal
+        open
+        blueprints={MOCK_BLUEPRINTS}
+        availableBases={[
+          "chatfly-e2e-gold",
+          "flyagent-gold",
+          "ghcr.io/cirruslabs/macos-sequoia-base:latest",
+        ]}
+        existingNames={["chatfly-dev"]}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />
+    </div>
+  ),
+};
+
+export const 新建计算舱_重名校验与超长镜像名零溢出: StoryObj = {
+  render: () => (
+    <div style={{ height: "100vh", background: "#f6f6f7" }}>
+      <CreateCabinModal
+        open
+        initialName="chatfly-dev"
+        blueprints={MOCK_BLUEPRINTS}
+        availableBases={[
+          "chatfly-e2e-gold",
+          "ghcr.io/cirruslabs/macos-sequoia-base@sha256:8386ef670c04b38e57bd0e97fe2cde6bc0598e1bcfba0212ecba1814e659a6b1",
+        ]}
+        existingNames={["chatfly-dev"]}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />
+    </div>
+  ),
+};
+
+export const 新建计算舱_无底座镜像引导态: StoryObj = {
+  render: () => (
+    <div style={{ height: "100vh", background: "#f6f6f7" }}>
+      <CreateCabinModal
+        open
+        blueprints={MOCK_BLUEPRINTS}
+        availableBases={[]}
+        existingNames={[]}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />
+    </div>
+  ),
+};
+
+const confirmDelete: ConfirmDialogState = {
+  title: '删除计算舱 "chatfly-dev"',
+  description: "此操作不可撤销，请确认重要产物已移入收件箱。",
+  detail: "将同时永久删除 2 个关联快照（宿主机收件箱目录不会被删除）。",
+  confirmLabel: "永久删除",
+  danger: true,
+  onConfirm: () => {},
+};
+
+export const 高危确认_删除计算舱: StoryObj = {
+  render: () => (
+    <div style={{ height: "100vh", background: "#f6f6f7" }}>
+      <ConfirmSheet dialog={confirmDelete} onClose={() => {}} />
+    </div>
+  ),
+};
+
+const confirmSwitch: ConfirmDialogState = {
+  title: '切换到计算舱 "flyagent-dev"',
+  description: "当前宿主机活跃配额已满（1/1），需要先停止正在运行的计算舱。",
+  detail: '将优雅停止 "chatfly-dev"（保留其全部文件与快照），然后静默启动 "flyagent-dev"。',
+  confirmLabel: "停止旧舱并启动",
+  onConfirm: () => {},
+};
+
+export const 配额满切换确认弹窗: StoryObj = {
+  render: () => (
+    <div style={{ height: "100vh", background: "#f6f6f7" }}>
+      <ConfirmSheet dialog={confirmSwitch} onClose={() => {}} />
+    </div>
+  ),
+};

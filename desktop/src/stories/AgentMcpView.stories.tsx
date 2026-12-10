@@ -1,0 +1,101 @@
+import type { Meta, StoryObj } from "@storybook/react";
+import { useState } from "react";
+import { AgentMcpView, type AgentMcpViewProps } from "../components/AgentMcpView";
+import { Sidebar } from "../components/Sidebar";
+import {
+  MOCK_CABIN_RUNNING,
+  MOCK_MCP_CLIENTS,
+  MOCK_MCP_PROBE_ERR,
+  MOCK_MCP_PROBE_OK,
+} from "./fixtures";
+
+function McpFrame(props: AgentMcpViewProps) {
+  const [clients, setClients] = useState(props.clients);
+  const [probe, setProbe] = useState(props.probe);
+  const [banner, setBanner] = useState(props.banner);
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        cabins={[MOCK_CABIN_RUNNING]}
+        nav={{ kind: "mcp" }}
+        busy={false}
+        configuredClientsCount={clients.filter((c) => c.configured).length}
+        envOkCount={8}
+        envTotal={8}
+        activeCount={1}
+        maxActive={1}
+        hostMemoryGb={16}
+        diskFreeGb={145}
+        onSelectNav={() => {}}
+        onRefresh={() => {}}
+        onOpenCreate={() => {}}
+      />
+      <main className="main">
+        <AgentMcpView
+          {...props}
+          clients={clients}
+          probe={probe}
+          banner={banner}
+          onDismissBanner={() => setBanner(null)}
+          onTestMcp={() => {
+            setProbe(MOCK_MCP_PROBE_OK);
+            setBanner({
+              kind: "ok",
+              text: "MCP 通信正常（2025-03-26 · 16 工具 · 68ms）",
+            });
+          }}
+          onToggleClient={(target) => {
+            setClients((prev) =>
+              prev.map((c) =>
+                c.id === target.id ? { ...c, configured: !c.configured } : c
+              )
+            );
+            setBanner({
+              kind: "ok",
+              text: target.configured
+                ? `已从 ${target.name} 移除 Cabin MCP 配置`
+                : `已为 ${target.name} 写入 Cabin MCP 配置`,
+            });
+          }}
+          onCopyJson={() => setBanner({ kind: "ok", text: "已复制通用 MCP JSON 配置" })}
+        />
+      </main>
+    </div>
+  );
+}
+
+const meta: Meta<typeof McpFrame> = {
+  title: "生态接入/AgentMcpView",
+  component: McpFrame,
+  args: {
+    cabinBin: "/Users/tianyu/.local/bin/cabin",
+    clients: MOCK_MCP_CLIENTS,
+    probe: null,
+    busyKey: null,
+    banner: null,
+    onDismissBanner: () => {},
+    onTestMcp: () => {},
+    onToggleClient: () => {},
+    onCopyJson: () => {},
+  },
+};
+
+export default meta;
+type Story = StoryObj<typeof McpFrame>;
+
+export const 未验证_混合客户端状态: Story = {};
+
+export const 握手已通过_生产态: Story = {
+  args: {
+    probe: MOCK_MCP_PROBE_OK,
+    banner: { kind: "ok", text: "MCP 通信正常（2025-03-26 · 16 工具 · 68ms）" },
+  },
+};
+
+export const 握手异常报错态: Story = {
+  args: {
+    probe: MOCK_MCP_PROBE_ERR,
+    banner: { kind: "err", text: "无法启动 MCP 进程：未找到可执行文件 ~/.local/bin/cabin" },
+  },
+};
