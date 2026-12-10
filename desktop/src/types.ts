@@ -74,3 +74,10 @@ export interface ExecOutput {
   stdout: string;
   stderr: string;
 }
+
+export interface EmbeddedVncSession {
+  ws_url: string;
+  username: string;
+  password: string;
+  ip: string;
+}

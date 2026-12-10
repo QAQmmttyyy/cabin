@@ -188,6 +188,9 @@ pub struct CabinRecord {
     pub memory_mb: u32,
     pub ssh_user: String,
     pub ssh_key: Option<String>,
+    /// 舱内 ARD / VNC 登录密码（用于内嵌桌面免密直连，默认与 Tart macOS 镜像一致为 admin）
+    #[serde(default = "default_vnc_password")]
+    pub vnc_password: String,
     /// 硬件隔离设置：默认全隔离，不抢宿主机鼠键声剪贴板
     #[serde(default = "default_true")]
     pub isolate_audio: bool,
@@ -208,6 +211,10 @@ pub struct CabinRecord {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_vnc_password() -> String {
+    "admin".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -345,6 +352,7 @@ mod tests {
                 memory_mb: 4096,
                 ssh_user: "admin".into(),
                 ssh_key: None,
+                vnc_password: "admin".into(),
                 isolate_audio: true,
                 isolate_clipboard: true,
                 mounts: vec![],

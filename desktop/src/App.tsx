@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { LiveDesktop } from "./LiveDesktop";
 import type {
   CabinStatus,
+  EmbeddedVncSession,
   ExecOutput,
   GuestHealth,
   OverviewPayload,
@@ -32,6 +34,13 @@ export function App() {
   const [showMcp, setShowMcp] = useState(false);
 
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [liveTiles, setLiveTiles] = useState<Record<string, EmbeddedVncSession>>({});
+  const [takeover, setTakeover] = useState<{
+    cabin: CabinStatus;
+    session: EmbeddedVncSession;
+    viewOnly: boolean;
+    connStatus: "connecting" | "connected" | "disconnected";
+  } | null>(null);
   const [guestHealth, setGuestHealth] = useState<Record<string, GuestHealth>>(
     {}
   );
@@ -156,6 +165,15 @@ export function App() {
   }
 
   async function handleStop(cabin: CabinStatus) {
+    setLiveTiles((prev) => {
+      const next = { ...prev };
+      delete next[cabin.name];
+      return next;
+    });
+    if (takeover?.cabin.name === cabin.name) {
+      setTakeover(null);
+    }
+    void invoke("close_embedded_vnc", { name: cabin.name }).catch(() => {});
     const res = await withBusy(
       `stop:${cabin.name}`,
       () => invoke<CabinStatus>("stop_cabin", { name: cabin.name }),
@@ -164,11 +182,44 @@ export function App() {
     if (res) await refresh(true);
   }
 
-  async function handleOpenDesktop(cabin: CabinStatus) {
+  async function handleOpenEmbedded(cabin: CabinStatus, viewOnly = false) {
+    const session = await withBusy(
+      `vnc:${cabin.name}`,
+      () => invoke<EmbeddedVncSession>("open_embedded_vnc", { name: cabin.name })
+    );
+    if (session) {
+      setTakeover({
+        cabin,
+        session,
+        viewOnly,
+        connStatus: "connecting",
+      });
+    }
+  }
+
+  async function handleToggleLiveTile(cabin: CabinStatus) {
+    if (liveTiles[cabin.name]) {
+      setLiveTiles((prev) => {
+        const next = { ...prev };
+        delete next[cabin.name];
+        return next;
+      });
+      return;
+    }
+    const session = await withBusy(
+      `live:${cabin.name}`,
+      () => invoke<EmbeddedVncSession>("open_embedded_vnc", { name: cabin.name })
+    );
+    if (session) {
+      setLiveTiles((prev) => ({ ...prev, [cabin.name]: session }));
+    }
+  }
+
+  async function handleOpenSystemDesktop(cabin: CabinStatus) {
     await withBusy(
       `open:${cabin.name}`,
       () => invoke<string>("open_cabin_desktop", { name: cabin.name }),
-      `已呼出「${cabin.name}」原生屏幕共享窗口，随时人工接管`
+      `已呼出「${cabin.name}」系统屏幕共享窗口`
     );
   }
 
@@ -414,6 +465,7 @@ export function App() {
               const health = guestHealth[cabin.name];
               const execRes = execOutput[cabin.name];
               const thumb = thumbs[cabin.name];
+              const liveTile = cabin.running ? liveTiles[cabin.name] : undefined;
               const cardBusy =
                 busyKey !== null && busyKey.endsWith(`:${cabin.name}`);
               const needSwitch =
@@ -427,12 +479,18 @@ export function App() {
                   className={`cabin-card ${cabin.running ? "running" : ""}`}
                 >
                   <div className="preview-box">
-                    {thumb ? (
+                    {liveTile ? (
+                      <LiveDesktop
+                        session={liveTile}
+                        viewOnly={true}
+                        onDoubleClick={() => void handleOpenEmbedded(cabin, false)}
+                      />
+                    ) : thumb ? (
                       <img
                         src={thumb}
                         alt={`${cabin.name} 桌面预览`}
                         onClick={() => {
-                          if (cabin.running) void handleOpenDesktop(cabin);
+                          if (cabin.running) void handleOpenEmbedded(cabin, false);
                         }}
                       />
                     ) : (
@@ -442,7 +500,7 @@ export function App() {
                         </strong>
                         <span style={{ fontSize: 12 }}>
                           {cabin.running
-                            ? "点击右上角「刷新画面」可无感抓取预览，或点「接管桌面」直接操控"
+                            ? "点击右上角「实时画面」在卡片内动态监控，或点「内嵌接管桌面」直接操控"
                             : "硬件四隔离配置就绪：屏幕无窗 · 音频屏蔽 · 剪贴板屏蔽"}
                         </span>
                       </div>
@@ -455,18 +513,37 @@ export function App() {
                         <span
                           className={`dot ${cabin.running ? "running" : "stopped"}`}
                         />
-                        {cabin.running ? "运行中" : cabin.state}
+                        {cabin.running
+                          ? liveTile
+                            ? "实时监控中（双击接管）"
+                            : "运行中"
+                          : cabin.state}
                       </span>
                       {cabin.running && (
-                        <button
-                          className="btn ghost-dark"
-                          disabled={busyKey !== null}
-                          onClick={() => void handleCaptureThumb(cabin.name)}
-                        >
-                          {busyKey === `thumb:${cabin.name}`
-                            ? "抓屏中…"
-                            : "刷新画面"}
-                        </button>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            className="btn ghost-dark"
+                            disabled={busyKey !== null}
+                            onClick={() => void handleToggleLiveTile(cabin)}
+                          >
+                            {busyKey === `live:${cabin.name}`
+                              ? "连接中…"
+                              : liveTile
+                                ? "关闭实时流"
+                                : "实时画面"}
+                          </button>
+                          {!liveTile && (
+                            <button
+                              className="btn ghost-dark"
+                              disabled={busyKey !== null}
+                              onClick={() => void handleCaptureThumb(cabin.name)}
+                            >
+                              {busyKey === `thumb:${cabin.name}`
+                                ? "抓屏中…"
+                                : "抓静态图"}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -504,9 +581,11 @@ export function App() {
                           <button
                             className="btn primary"
                             disabled={busyKey !== null}
-                            onClick={() => void handleOpenDesktop(cabin)}
+                            onClick={() => void handleOpenEmbedded(cabin, false)}
                           >
-                            接管桌面
+                            {busyKey === `vnc:${cabin.name}`
+                              ? "连接桌面中…"
+                              : "内嵌接管桌面"}
                           </button>
                           <button
                             className="btn"
@@ -815,6 +894,62 @@ export function App() {
                 {busyKey === "create" ? "克隆底座中…" : "确认创建"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {takeover && (
+        <div className="takeover-shell">
+          <div className="takeover-bar">
+            <div className="takeover-meta">
+              <span className={`badge ${takeover.connStatus === "connected" ? "running" : "stopped"}`}>
+                <span className={`dot ${takeover.connStatus === "connected" ? "running" : "warn"}`} />
+                {takeover.connStatus === "connected"
+                  ? takeover.viewOnly
+                    ? "实时监控（只看不误触）"
+                    : "键鼠已接管"
+                  : takeover.connStatus === "connecting"
+                    ? "正在直连舱内桌面…"
+                    : "连接已断开"}
+              </span>
+              <strong>{takeover.cabin.name}</strong>
+              <span style={{ fontSize: 12, color: "#94a3b8" }}>
+                IP {takeover.session.ip} · 免密内嵌直连（退出后舱继续在后台运行）
+              </span>
+            </div>
+            <div className="takeover-actions">
+              <button
+                className="btn ghost-dark"
+                onClick={() =>
+                  setTakeover((prev) =>
+                    prev ? { ...prev, viewOnly: !prev.viewOnly } : null
+                  )
+                }
+              >
+                {takeover.viewOnly ? "切为键鼠接管" : "切为仅观看"}
+              </button>
+              <button
+                className="btn ghost-dark"
+                onClick={() => void handleOpenSystemDesktop(takeover.cabin)}
+              >
+                用系统屏幕共享打开
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => setTakeover(null)}
+              >
+                退出接管（回总控台）
+              </button>
+            </div>
+          </div>
+          <div className="takeover-stage">
+            <LiveDesktop
+              session={takeover.session}
+              viewOnly={takeover.viewOnly}
+              onStatusChange={(s) =>
+                setTakeover((prev) => (prev ? { ...prev, connStatus: s } : null))
+              }
+            />
           </div>
         </div>
       )}

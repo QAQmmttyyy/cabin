@@ -433,6 +433,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             memory_mb,
             ssh_user: req.ssh_user.unwrap_or(bp.ssh_user),
             ssh_key,
+            vnc_password: "admin".into(),
             isolate_audio: req.isolate_audio,
             isolate_clipboard: req.isolate_clipboard,
             mounts: req.mounts,
@@ -723,12 +724,45 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         Ok(dest)
     }
 
-    /// 一键呼出 macOS 原生屏幕共享接管桌面（平时后台零干扰，想点两下随时进来）
-    pub fn open_desktop(&self, name: &str) -> Result<String> {
-        let st = self.status(name)?;
-        let Some(url) = st.vnc_url else {
+    /// 确保舱内 ARD / VNC (5900) 已激活并返回内嵌直连所需信息 (ip, user, password)
+    pub fn ensure_remote_desktop(&self, name: &str) -> Result<(String, String, String)> {
+        let reg = Registry::load(&self.paths)?;
+        let rec = reg
+            .cabins
+            .get(name)
+            .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
+        let Some(ip) = self.tart.ip(&rec.vm_name)? else {
             return Err(CabinError::NotRunning(name.to_string()));
         };
+
+        // 快速探测 5900 是否直接响应 RFB Banner，未响应则自动通过 SSH 激活舱内 Remote Management
+        if !probe_rfb_banner(&ip, Duration::from_secs(2)) {
+            let target = SshTarget {
+                user: rec.ssh_user.clone(),
+                host: ip.clone(),
+                key: rec.ssh_key.clone(),
+                forward_agent: false,
+            };
+            let pass_q = shell_quote(&rec.vnc_password);
+            let activate = format!(
+                "echo {pass_q} | sudo -S /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -privs -all -restart -agent >/dev/null 2>&1 || true"
+            );
+            let _ = target.exec(&activate);
+            for _ in 0..8 {
+                if probe_rfb_banner(&ip, Duration::from_secs(2)) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
+
+        Ok((ip, rec.ssh_user.clone(), rec.vnc_password.clone()))
+    }
+
+    /// 一键呼出 macOS 原生屏幕共享接管桌面（平时后台零干扰，想点两下随时进来）
+    pub fn open_desktop(&self, name: &str) -> Result<String> {
+        let (ip, user, _) = self.ensure_remote_desktop(name)?;
+        let url = format!("vnc://{user}@{ip}:5900");
         let out = Command::new("open").arg(&url).output()?;
         if !out.status.success() {
             return Err(CabinError::CommandFailed {
@@ -898,6 +932,20 @@ fn which_exists(bin: &str) -> bool {
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
+}
+
+fn probe_rfb_banner(ip: &str, timeout: Duration) -> bool {
+    use std::io::Read;
+    use std::net::{SocketAddr, TcpStream};
+    let Ok(addr) = format!("{ip}:5900").parse::<SocketAddr>() else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, timeout) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let mut buf = [0u8; 4];
+    matches!(stream.read_exact(&mut buf), Ok(()) if &buf == b"RFB ")
 }
 
 #[cfg(test)]

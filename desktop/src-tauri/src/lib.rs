@@ -1,3 +1,5 @@
+mod vnc_proxy;
+
 use base64::Engine;
 use cabin_core::{
     BlueprintSpec, CabinManager, CabinStatus, CreateCabinRequest, DoctorReport, ExecOutput,
@@ -8,7 +10,16 @@ use std::path::Path;
 use std::process::Command;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, State, WindowEvent};
+use vnc_proxy::VncProxyPool;
+
+#[derive(Debug, Clone, Serialize)]
+struct EmbeddedVncSession {
+    ws_url: String,
+    username: String,
+    password: String,
+    ip: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 struct OverviewPayload {
@@ -141,6 +152,34 @@ async fn open_cabin_desktop(name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn open_embedded_vnc(
+    name: String,
+    pool: State<'_, VncProxyPool>,
+) -> Result<EmbeddedVncSession, String> {
+    let name_clone = name.clone();
+    let (ip, username, password) = run_blocking(move || {
+        let mgr = open_manager()?;
+        mgr.ensure_remote_desktop(&name_clone)
+            .map_err(|e| e.to_string())
+    })
+    .await?;
+
+    let ws_url = pool.ensure_proxy(&name, &ip).await?;
+    Ok(EmbeddedVncSession {
+        ws_url,
+        username,
+        password,
+        ip,
+    })
+}
+
+#[tauri::command]
+async fn close_embedded_vnc(name: String, pool: State<'_, VncProxyPool>) -> Result<(), String> {
+    pool.close_proxy(&name);
+    Ok(())
+}
+
+#[tauri::command]
 async fn open_artifacts_folder(name: String) -> Result<String, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
@@ -259,6 +298,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 pub fn run() {
     let builder = tauri::Builder::default()
+        .manage(VncProxyPool::default())
         .setup(|app| {
             let _ = setup_tray(app);
             Ok(())
@@ -281,6 +321,8 @@ pub fn run() {
             rollback_cabin,
             delete_cabin,
             open_cabin_desktop,
+            open_embedded_vnc,
+            close_embedded_vnc,
             open_artifacts_folder,
             capture_cabin_thumb,
             read_cached_thumb,
