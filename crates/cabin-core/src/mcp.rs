@@ -221,6 +221,15 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "cabin_net_sync",
+            "description": "将宿主机代理网络透明桥接到计算舱内，使舱内浏览器与命令行与宿主机同样访问外网（Google/GitHub 等）。",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": { "name": { "type": "string" } }
+            }
+        },
+        {
             "name": "cabin_delete",
             "description": "删除计算舱及其全部快照，彻底回收磁盘空间。",
             "inputSchema": {
@@ -354,6 +363,11 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
         "cabin_check" => {
             let name = req_str(&args, "name")?;
             serde_json::to_value(manager.probe_guest(&name).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?
+        }
+        "cabin_net_sync" => {
+            let name = req_str(&args, "name")?;
+            serde_json::to_value(manager.sync_network(&name).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?
         }
         "cabin_delete" => {

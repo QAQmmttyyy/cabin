@@ -408,10 +408,10 @@ code,
   aspect-ratio: 16 / 10;
   max-height: 452px;
   border-radius: var(--radius-lg);
-  background: radial-gradient(circle at 30% 20%, #1d2b44 0%, #0d1320 75%);
+  background: #000000;
   box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.08),
-    0 14px 36px rgba(15, 23, 42, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.12),
+    0 14px 36px rgba(0, 0, 0, 0.16),
     inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   display: flex;
   align-items: center;
@@ -756,7 +756,7 @@ code,
   position: relative;
   width: 100%;
   height: 100%;
-  background: #0d111a;
+  background: #000000;
 }
 
 .live-desktop-canvas {
@@ -777,7 +777,7 @@ code,
   justify-content: center;
   padding: 20px;
   text-align: center;
-  background: rgba(13, 17, 26, 0.78);
+  background: rgba(0, 0, 0, 0.8);
   color: rgba(255, 255, 255, 0.88);
   font-size: 13px;
 }
@@ -787,7 +787,7 @@ code,
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: #0a0d14;
+  background: #000000;
   display: flex;
   flex-direction: column;
 }

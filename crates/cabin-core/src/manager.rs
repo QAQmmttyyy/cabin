@@ -4,6 +4,7 @@ use crate::config::{
     GlobalConfig, Registry, SnapshotRecord,
 };
 use crate::error::{CabinError, Result};
+use crate::net::{stop_proxy_tunnel, sync_guest_network, NetSyncReport};
 use crate::ssh::{shell_quote, ExecOutput, SshTarget};
 use crate::tart::{StartOptions, TartDriver, TartListItem};
 use serde::Serialize;
@@ -282,6 +283,7 @@ impl CabinManager {
         let target = self.ssh_target(name, false)?;
         let script = r#"
 echo "OS=$(sw_vers -productVersion 2>/dev/null || echo unknown)"
+(curl -sI --max-time 5 https://www.google.com 2>/dev/null | grep -q "HTTP/") && echo "GOOGLE=ok" || echo "GOOGLE=missing"
 nc -z -w 1 127.0.0.1 5900 >/dev/null 2>&1 && echo "VNC=ok" || echo "VNC=missing"
 command -v git >/dev/null 2>&1 && echo "GIT=$(git --version | awk '{print $3}')" || echo "GIT=missing"
 command -v node >/dev/null 2>&1 && echo "NODE=$(node -v)" || echo "NODE=missing"
@@ -327,6 +329,13 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         };
 
         let checks = vec![
+            mk_check(
+                "outer_net",
+                "外网连通性 (Google)",
+                get("GOOGLE"),
+                true,
+                "点击「同步宿主机网络」或执行 `cabin net-sync <name>` 桥接宿主机代理",
+            ),
             mk_check(
                 "vnc",
                 "屏幕共享 (VNC 5900)",
@@ -521,11 +530,25 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
         if wait_ssh_secs > 0 {
             self.wait_ready(&rec, Duration::from_secs(wait_ssh_secs))?;
+            // 启动就绪后自动同步宿主机代理与外网（Google/GitHub 与宿主机完全一致）
+            let _ = self.sync_network(name);
         }
         self.status(name)
     }
 
+    /// 显式同步宿主机外网/代理到指定运行中的计算舱
+    pub fn sync_network(&self, name: &str) -> Result<NetSyncReport> {
+        let reg = Registry::load(&self.paths)?;
+        let rec = reg
+            .cabins
+            .get(name)
+            .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
+        let target = self.ssh_target(name, false)?;
+        sync_guest_network(&self.paths, name, &target, &rec.vnc_password)
+    }
+
     pub fn stop(&self, name: &str) -> Result<CabinStatus> {
+        stop_proxy_tunnel(&self.paths, name);
         let mut reg = Registry::load(&self.paths)?;
         let rec = reg
             .cabins
@@ -663,6 +686,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
                 let _ = self.tart.delete(&snap.vm_name);
             }
         }
+        stop_proxy_tunnel(&self.paths, name);
         let _ = std::fs::remove_file(self.paths.cabin_log(name));
         let _ = std::fs::remove_file(self.paths.cabin_preview(name));
         reg.save(&self.paths)?;

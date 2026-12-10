@@ -41,7 +41,7 @@ export function LiveDesktop({
     rfb.scaleViewport = true;
     rfb.clipViewport = false;
     rfb.resizeSession = false;
-    rfb.background = "#0f172a";
+    rfb.background = "#000000";
     rfb.focusOnClick = !viewOnly;
     rfbRef.current = rfb;
 

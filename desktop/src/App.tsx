@@ -11,6 +11,7 @@ import {
   IconExternal,
   IconEye,
   IconFolder,
+  IconGlobe,
   IconPlay,
   IconPlug,
   IconPlus,
@@ -283,6 +284,20 @@ export function App() {
     }
   }
 
+  async function handleSyncNetwork(name: string) {
+    const res = await withBusy(`net:${name}`, () =>
+      invoke<{ outer_net_ok: boolean; detail: string }>("sync_cabin_network", {
+        name,
+      })
+    );
+    if (res) {
+      flash(res.outer_net_ok ? "ok" : "error", res.detail);
+      if (tab === "health") {
+        void handleProbeHealth(name);
+      }
+    }
+  }
+
   async function handleSnapshot(name: string) {
     const tag =
       (snapInput[name] || "").trim() || `snap-${Math.floor(Date.now() / 1000)}`;
@@ -532,6 +547,17 @@ export function App() {
                       {busyKey === `vnc:${selectedCabin.name}`
                         ? "连接中…"
                         : "接管桌面"}
+                    </button>
+                    <button
+                      className="btn"
+                      title="同步宿主机代理，让舱内浏览器与命令行均可访问外网"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleSyncNetwork(selectedCabin.name)}
+                    >
+                      <IconGlobe size={14} />
+                      {busyKey === `net:${selectedCabin.name}`
+                        ? "同步网络中…"
+                        : "同步外网"}
                     </button>
                     <button
                       className="btn"

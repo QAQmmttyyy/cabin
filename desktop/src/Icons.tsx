@@ -124,3 +124,11 @@ export const IconExternal = (p: IconProps) => (
     <path d="M14 4h6v6M20 4 11 13M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />
   </Base>
 );
+
+export const IconGlobe = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3.6 9h16.8M3.6 15h16.8" />
+    <path d="M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18" />
+  </Base>
+);

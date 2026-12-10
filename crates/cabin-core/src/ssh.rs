@@ -59,9 +59,9 @@ impl SshTarget {
     pub fn exec(&self, shell_cmd: &str) -> Result<ExecOutput> {
         let mut args = self.base_args(8);
         args.push(format!("{}@{}", self.user, self.host));
-        // 统一加载常见 Homebrew / Cargo / Node PATH，避免非登录 shell 找不到工具
+        // 统一加载常见 Homebrew / Cargo / Node PATH 及 Cabin 自动桥接的代理环境
         let wrapped = format!(
-            "export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; {shell_cmd}"
+            "[ -f \"$HOME/.cabin_proxy.sh\" ] && source \"$HOME/.cabin_proxy.sh\"; export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; {shell_cmd}"
         );
         args.push(wrapped);
 

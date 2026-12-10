@@ -3,7 +3,7 @@ mod vnc_proxy;
 use base64::Engine;
 use cabin_core::{
     BlueprintSpec, CabinManager, CabinStatus, CreateCabinRequest, DoctorReport, ExecOutput,
-    GuestHealth, SnapshotRecord,
+    GuestHealth, NetSyncReport, SnapshotRecord,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -244,6 +244,15 @@ async fn probe_guest_health(name: String) -> Result<GuestHealth, String> {
 }
 
 #[tauri::command]
+async fn sync_cabin_network(name: String) -> Result<NetSyncReport, String> {
+    run_blocking(move || {
+        let mgr = open_manager()?;
+        mgr.sync_network(&name).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn exec_cabin_command(
     name: String,
     command: String,
@@ -327,6 +336,7 @@ pub fn run() {
             capture_cabin_thumb,
             read_cached_thumb,
             probe_guest_health,
+            sync_cabin_network,
             exec_cabin_command,
         ]);
 
