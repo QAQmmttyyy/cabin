@@ -2,16 +2,22 @@ mod vnc_proxy;
 
 use base64::Engine;
 use cabin_core::{
-    BlueprintSpec, CabinManager, CabinStatus, CreateCabinRequest, DoctorReport, ExecOutput,
-    GuestHealth, NetSyncReport, SnapshotRecord,
+    configure_mcp_client as core_configure_mcp_client, detect_mcp_clients as core_detect_mcp_clients,
+    resolve_cabin_bin, test_mcp_stdio, BlueprintSpec, CabinEvent, CabinManager, CabinStatus,
+    CreateCabinRequest, DoctorReport, ExecOutput, GuestHealth, McpClientStatus, McpProbeResult,
+    NetworkState, SnapshotRecord,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use vnc_proxy::VncProxyPool;
+
+const TRAY_TEMPLATE_PNG: &[u8] = include_bytes!("../icons/tray-icon.png");
 
 #[derive(Debug, Clone, Serialize)]
 struct EmbeddedVncSession {
@@ -26,6 +32,7 @@ struct OverviewPayload {
     doctor: DoctorReport,
     cabins: Vec<CabinStatus>,
     blueprints: Vec<BlueprintSpec>,
+    cabin_bin: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -61,10 +68,12 @@ async fn get_overview() -> Result<OverviewPayload, String> {
         let doctor = mgr.doctor().map_err(|e| e.to_string())?;
         let cabins = mgr.list().map_err(|e| e.to_string())?;
         let blueprints = mgr.blueprints();
+        let cabin_bin = resolve_cabin_bin();
         Ok(OverviewPayload {
             doctor,
             cabins,
             blueprints,
+            cabin_bin,
         })
     })
     .await
@@ -74,7 +83,9 @@ async fn get_overview() -> Result<OverviewPayload, String> {
 async fn create_cabin(req: UiCreateRequest) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.create(CreateCabinRequest {
+        let t0 = Instant::now();
+        let name = req.name.clone();
+        let res = mgr.create(CreateCabinRequest {
             name: req.name,
             blueprint: req.blueprint,
             base_image: req.base_image.filter(|s| !s.trim().is_empty()),
@@ -86,8 +97,19 @@ async fn create_cabin(req: UiCreateRequest) -> Result<CabinStatus, String> {
             mounts: vec![],
             isolate_audio: req.isolate_audio,
             isolate_clipboard: req.isolate_clipboard,
-        })
-        .map_err(|e| e.to_string())
+        });
+        mgr.record_activity(
+            "desktop",
+            "create",
+            Some(&name),
+            res.is_ok(),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(_) => format!("新建计算舱 {name}"),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -96,7 +118,20 @@ async fn create_cabin(req: UiCreateRequest) -> Result<CabinStatus, String> {
 async fn start_cabin(name: String, auto_switch: bool) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.start(&name, auto_switch, 90).map_err(|e| e.to_string())
+        let t0 = Instant::now();
+        let res = mgr.start(&name, auto_switch, 90);
+        mgr.record_activity(
+            "desktop",
+            "start",
+            Some(&name),
+            res.is_ok(),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(_) => "静默启动并就绪".into(),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -105,7 +140,20 @@ async fn start_cabin(name: String, auto_switch: bool) -> Result<CabinStatus, Str
 async fn stop_cabin(name: String) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.stop(&name).map_err(|e| e.to_string())
+        let t0 = Instant::now();
+        let res = mgr.stop(&name);
+        mgr.record_activity(
+            "desktop",
+            "stop",
+            Some(&name),
+            res.is_ok(),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(_) => "已停止计算舱".into(),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -118,8 +166,20 @@ async fn snapshot_cabin(
 ) -> Result<SnapshotRecord, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.snapshot(&name, &tag, note.filter(|s| !s.trim().is_empty()))
-            .map_err(|e| e.to_string())
+        let t0 = Instant::now();
+        let res = mgr.snapshot(&name, &tag, note.filter(|s| !s.trim().is_empty()));
+        mgr.record_activity(
+            "desktop",
+            "snapshot",
+            Some(&name),
+            res.is_ok(),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(_) => format!("创建快照 {tag}"),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -128,7 +188,20 @@ async fn snapshot_cabin(
 async fn rollback_cabin(name: String, tag: String) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.rollback(&name, &tag).map_err(|e| e.to_string())
+        let t0 = Instant::now();
+        let res = mgr.rollback(&name, &tag);
+        mgr.record_activity(
+            "desktop",
+            "rollback",
+            Some(&name),
+            res.is_ok(),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(_) => format!("回滚至快照 {tag}"),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -137,7 +210,20 @@ async fn rollback_cabin(name: String, tag: String) -> Result<CabinStatus, String
 async fn delete_cabin(name: String) -> Result<(), String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.delete(&name).map_err(|e| e.to_string())
+        let t0 = Instant::now();
+        let res = mgr.delete(&name);
+        mgr.record_activity(
+            "desktop",
+            "delete",
+            Some(&name),
+            res.is_ok(),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(_) => format!("删除计算舱 {name}"),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -244,12 +330,76 @@ async fn probe_guest_health(name: String) -> Result<GuestHealth, String> {
 }
 
 #[tauri::command]
-async fn sync_cabin_network(name: String) -> Result<NetSyncReport, String> {
+async fn get_cabin_network(name: String) -> Result<NetworkState, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.sync_network(&name).map_err(|e| e.to_string())
+        mgr.network_state(&name).map_err(|e| e.to_string())
     })
     .await
+}
+
+#[tauri::command]
+async fn heal_cabin_network(name: String) -> Result<NetworkState, String> {
+    run_blocking(move || {
+        let mgr = open_manager()?;
+        let t0 = Instant::now();
+        let res = mgr.ensure_network(&name);
+        mgr.record_activity(
+            "desktop",
+            "network_heal",
+            Some(&name),
+            res.as_ref().map(|s| s.online).unwrap_or(false),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(s) => s.summary.clone(),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_cabin_events(cabin: Option<String>, limit: Option<usize>) -> Result<Vec<CabinEvent>, String> {
+    run_blocking(move || {
+        let mgr = open_manager()?;
+        Ok(mgr.list_events(cabin.as_deref(), limit.unwrap_or(40)))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn detect_mcp_clients() -> Result<Vec<McpClientStatus>, String> {
+    run_blocking(|| core_detect_mcp_clients().map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn configure_mcp_client(client_id: String, enable: bool) -> Result<McpClientStatus, String> {
+    run_blocking(move || {
+        let res = core_configure_mcp_client(&client_id, enable);
+        if let Ok(mgr) = open_manager() {
+            mgr.record_activity(
+                "desktop",
+                if enable { "mcp_connect" } else { "mcp_disconnect" },
+                None,
+                res.is_ok(),
+                0,
+                format!(
+                    "{} {}",
+                    if enable { "写入 MCP 配置" } else { "移除 MCP 配置" },
+                    client_id
+                ),
+            );
+        }
+        res.map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn test_mcp_server() -> Result<McpProbeResult, String> {
+    run_blocking(|| Ok(test_mcp_stdio())).await
 }
 
 #[tauri::command]
@@ -260,8 +410,20 @@ async fn exec_cabin_command(
 ) -> Result<ExecOutput, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.exec(&name, &command, forward_agent)
-            .map_err(|e| e.to_string())
+        let t0 = Instant::now();
+        let res = mgr.exec_with_options(&name, &command, forward_agent, None, Some(120));
+        mgr.record_activity(
+            "desktop",
+            "exec",
+            Some(&name),
+            res.as_ref().map(|o| o.exit_code == 0).unwrap_or(false),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(o) => format!("$ {command} (exit={})", o.exit_code),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -274,14 +436,49 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// 后台网络自愈守护：自动保持所有运行中计算舱与宿主机代理外网一致（休眠唤醒/代理重启无感自愈）
+fn spawn_network_supervisor() {
+    tauri::async_runtime::spawn(async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        loop {
+            let _ = tauri::async_runtime::spawn_blocking(|| {
+                if let Ok(mgr) = CabinManager::open() {
+                    if let Ok(cabins) = mgr.list() {
+                        for c in cabins.into_iter().filter(|c| c.running) {
+                            if let Ok(state) = mgr.network_state(&c.name) {
+                                if !state.online {
+                                    let t0 = Instant::now();
+                                    let healed = mgr.ensure_network(&c.name);
+                                    if let Ok(new_state) = healed {
+                                        mgr.record_activity(
+                                            "supervisor",
+                                            "network_auto_heal",
+                                            Some(&c.name),
+                                            new_state.online,
+                                            t0.elapsed().as_millis() as u64,
+                                            new_state.summary,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            .await;
+            tokio::time::sleep(Duration::from_secs(45)).await;
+        }
+    });
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let open_item = MenuItem::with_id(app, "open", "打开 Cabin 总控台", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, "open", "打开 Cabin", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 Cabin", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("Cabin — 独立计算舱总控台")
+        .tooltip("Cabin")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
             "quit" => app.exit(0),
@@ -298,8 +495,10 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    if let Ok(template_icon) = Image::from_bytes(TRAY_TEMPLATE_PNG) {
+        builder = builder.icon_templated(template_icon);
+    } else if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon_templated(icon.clone());
     }
     let _ = builder.build(app)?;
     Ok(())
@@ -310,10 +509,10 @@ pub fn run() {
         .manage(VncProxyPool::default())
         .setup(|app| {
             let _ = setup_tray(app);
+            spawn_network_supervisor();
             Ok(())
         })
         .on_window_event(|window, event| {
-            // 点击关闭按钮时隐藏到菜单栏常驻，不中断后台隔离舱
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
@@ -336,7 +535,12 @@ pub fn run() {
             capture_cabin_thumb,
             read_cached_thumb,
             probe_guest_health,
-            sync_cabin_network,
+            get_cabin_network,
+            heal_cabin_network,
+            list_cabin_events,
+            detect_mcp_clients,
+            configure_mcp_client,
+            test_mcp_server,
             exec_cabin_command,
         ]);
 

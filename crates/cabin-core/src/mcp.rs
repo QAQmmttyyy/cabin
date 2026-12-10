@@ -3,8 +3,10 @@ use crate::manager::{CabinManager, CreateCabinRequest};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 use std::path::Path;
+use std::time::Instant;
 
-const PROTOCOL_VERSION: &str = "2024-11-05";
+const SUPPORTED_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+const DEFAULT_PROTOCOL_VERSION: &str = "2025-03-26";
 
 pub fn serve_stdio(manager: &CabinManager) -> Result<()> {
     let stdin = std::io::stdin();
@@ -39,24 +41,49 @@ pub fn serve_stdio(manager: &CabinManager) -> Result<()> {
     Ok(())
 }
 
+fn negotiate_protocol_version(params: &Value) -> &'static str {
+    if let Some(req_ver) = params.get("protocolVersion").and_then(|v| v.as_str()) {
+        for &v in SUPPORTED_VERSIONS {
+            if v == req_ver {
+                return v;
+            }
+        }
+    }
+    DEFAULT_PROTOCOL_VERSION
+}
+
 pub fn handle_request(manager: &CabinManager, req: &Value) -> Option<Value> {
-    // 通知类消息（无 id）按 JSON-RPC 规范不回包
+    // 通知类消息（无 id，如 notifications/initialized）按 JSON-RPC 2.0 规范不回包
     let id = req.get("id").cloned()?;
     let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or(Value::Null);
 
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": { "tools": {} },
-            "serverInfo": {
-                "name": "cabin",
-                "version": env!("CARGO_PKG_VERSION")
-            }
-        })),
+        "initialize" => {
+            let ver = negotiate_protocol_version(&params);
+            Ok(json!({
+                "protocolVersion": ver,
+                "capabilities": {
+                    "tools": { "listChanged": false },
+                    "resources": { "subscribe": false, "listChanged": false },
+                    "prompts": { "listChanged": false }
+                },
+                "serverInfo": {
+                    "name": "cabin",
+                    "title": "Cabin Isolated macOS Compute Engine",
+                    "version": env!("CARGO_PKG_VERSION")
+                },
+                "instructions": "Cabin 为 AI Agent 提供硬件隔离的独立 macOS 计算舱（键鼠、屏幕、音频、剪贴板均与宿主机隔离）。可通过 tools 创建/启停/执行命令/快照回滚/视觉截屏，并通过 resources 读取实时状态与审计日志。"
+            }))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
         "tools/call" => handle_tool_call(manager, &params),
+        "resources/list" => Ok(json!({ "resources": resource_definitions(manager) })),
+        "resources/templates/list" => Ok(json!({ "resourceTemplates": resource_templates() })),
+        "resources/read" => handle_resource_read(manager, &params),
+        "prompts/list" => Ok(json!({ "prompts": prompt_definitions() })),
+        "prompts/get" => handle_prompt_get(&params),
         _ => {
             return Some(json!({
                 "jsonrpc": "2.0",
@@ -68,14 +95,25 @@ pub fn handle_request(manager: &CabinManager, req: &Value) -> Option<Value> {
 
     match result {
         Ok(val) => Some(json!({ "jsonrpc": "2.0", "id": id, "result": val })),
-        Err(msg) => Some(json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": {
-                "content": [{ "type": "text", "text": msg }],
-                "isError": true
+        Err(msg) => {
+            // 按 MCP 规范：tools/call 错误走 tool isError，协议级错误走 JSON-RPC error
+            if method == "tools/call" {
+                Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "content": [{ "type": "text", "text": msg }],
+                        "isError": true
+                    }
+                }))
+            } else {
+                Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32602, "message": msg }
+                }))
             }
-        })),
+        }
     }
 }
 
@@ -83,17 +121,17 @@ pub fn tool_definitions() -> Value {
     json!([
         {
             "name": "cabin_doctor",
-            "description": "检查宿主机虚拟化底座（Tart）、活跃计算舱配额与可用黄金镜像列表。",
+            "description": "检查宿主机虚拟化底座（Tart）、活跃计算舱配额、磁盘空间与可用黄金镜像列表。",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "cabin_list",
-            "description": "列出所有已创建的隔离计算舱及其运行状态、IP、资源与快照信息。",
+            "description": "列出所有已创建的隔离计算舱及其运行状态、IP、资源配额与快照列表。",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "cabin_create",
-            "description": "按配方创建一个硬件四隔离（键鼠/屏幕/音频/剪贴板均与宿主机隔离）的独立计算舱。",
+            "description": "按配方创建一个硬件四隔离（键鼠/屏幕/音频/剪贴板均与宿主机隔离）的独立 macOS 计算舱。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
@@ -102,14 +140,14 @@ pub fn tool_definitions() -> Value {
                     "blueprint": { "type": "string", "description": "配方：macos-gui-audio 或 macos-dev", "default": "macos-gui-audio" },
                     "base_image": { "type": "string", "description": "可选：显式指定基础底座镜像名" },
                     "cpu": { "type": "integer", "description": "CPU 核数" },
-                    "memory_mb": { "type": "integer", "description": "内存 MB（如 4096 或 6144）" },
+                    "memory_mb": { "type": "integer", "description": "内存 MB（如 4096）" },
                     "project": { "type": "string", "description": "关联项目名" }
                 }
             }
         },
         {
             "name": "cabin_start",
-            "description": "静默启动指定计算舱（绝不抢宿主机鼠标、键盘、音频和剪贴板），并等待 SSH 就绪。",
+            "description": "静默启动指定计算舱（不抢宿主机键鼠、音频和剪贴板），自动挂载共享收件箱并桥接宿主机外网。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
@@ -122,7 +160,45 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "cabin_stop",
-            "description": "优雅停止计算舱，彻底释放宿主机内存与活跃配额。",
+            "description": "优雅停止运行中的计算舱并释放宿主机内存与复用通道。",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": { "name": { "type": "string" } }
+            }
+        },
+        {
+            "name": "cabin_exec",
+            "description": "通过持久化 SSH 复用通道在计算舱内执行 Shell 命令（支持 cwd 与超时保护），绝不影响宿主机。",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name", "command"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "command": { "type": "string" },
+                    "cwd": { "type": "string", "description": "可选：舱内工作目录" },
+                    "timeout_secs": { "type": "integer", "description": "可选：命令超时秒数，默认 120", "default": 120 },
+                    "forward_agent": { "type": "boolean", "description": "转发宿主机 SSH Agent 以拉取私有 Git 仓库", "default": false }
+                }
+            }
+        },
+        {
+            "name": "cabin_dispatch",
+            "description": "将自然语言开发/测试任务派发给舱内 Agent 执行并返回结果。",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name", "prompt"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "workdir": { "type": "string", "description": "舱内工作目录" },
+                    "agent_cmd": { "type": "string", "description": "自定义舱内执行器，默认 `pi -p`" }
+                }
+            }
+        },
+        {
+            "name": "cabin_screenshot",
+            "description": "零打扰截取计算舱桌面实时画面，并直接返回标准 MCP 图像数据（image/jpeg base64）供多模态 Agent 视觉检查界面与排障。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
@@ -131,20 +207,20 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "cabin_snapshot",
-            "description": "在执行高风险改动前，为计算舱打一个秒级 APFS 写时复制快照。",
+            "description": "为计算舱创建秒级 APFS 写时复制快照，用于高风险操作前的安全存档点。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name", "tag"],
                 "properties": {
                     "name": { "type": "string" },
-                    "tag": { "type": "string", "description": "快照标签，如 before-refactor" },
+                    "tag": { "type": "string" },
                     "note": { "type": "string" }
                 }
             }
         },
         {
             "name": "cabin_rollback",
-            "description": "将计算舱秒级回滚到指定快照状态。",
+            "description": "将计算舱秒级回滚到指定历史快照。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name", "tag"],
@@ -155,65 +231,34 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "cabin_exec",
-            "description": "在隔离计算舱内部执行 shell 命令（支持 SSH Agent 转发以安全访问 Git）。",
+            "name": "cabin_push",
+            "description": "把宿主机本地文件或目录拷贝进计算舱。",
             "inputSchema": {
                 "type": "object",
-                "required": ["name", "command"],
+                "required": ["name", "local_path", "remote_path"],
                 "properties": {
                     "name": { "type": "string" },
-                    "command": { "type": "string" },
-                    "forward_agent": { "type": "boolean", "default": false }
-                }
-            }
-        },
-        {
-            "name": "cabin_dispatch",
-            "description": "向舱内驻留 Agent（默认 pi -p）派发自然语言任务并返回执行结果。",
-            "inputSchema": {
-                "type": "object",
-                "required": ["name", "prompt"],
-                "properties": {
-                    "name": { "type": "string" },
-                    "prompt": { "type": "string" },
-                    "workdir": { "type": "string" },
-                    "agent_cmd": { "type": "string", "description": "自定义舱内 Agent 命令，默认 pi -p" }
-                }
-            }
-        },
-        {
-            "name": "cabin_screen",
-            "description": "零打扰抓取舱内桌面 PNG 预览截图到宿主机 ~/.cabin/previews/<name>.png（绝不抢焦点）。",
-            "inputSchema": {
-                "type": "object",
-                "required": ["name"],
-                "properties": { "name": { "type": "string" } }
-            }
-        },
-        {
-            "name": "cabin_pull",
-            "description": "把舱内构建产物（如 .dmg / 测试报告 / 截图）提取到宿主机收件箱 ~/.cabin/artifacts/<name>/。",
-            "inputSchema": {
-                "type": "object",
-                "required": ["name", "remote_path"],
-                "properties": {
-                    "name": { "type": "string" },
+                    "local_path": { "type": "string" },
                     "remote_path": { "type": "string" }
                 }
             }
         },
         {
-            "name": "cabin_open",
-            "description": "呼出 macOS 原生屏幕共享窗口，方便人类随时手工接管该计算舱桌面。",
+            "name": "cabin_pull",
+            "description": "把计算舱内交付产物（如 .dmg、日志、报告）拉取到宿主机收件箱（默认 ~/.cabin/artifacts/<name>/）。",
             "inputSchema": {
                 "type": "object",
-                "required": ["name"],
-                "properties": { "name": { "type": "string" } }
+                "required": ["name", "remote_path"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "remote_path": { "type": "string" },
+                    "local_path": { "type": "string" }
+                }
             }
         },
         {
             "name": "cabin_check",
-            "description": "检测运行中计算舱内部的全部依赖环境（屏幕共享 VNC、Git、Node、Rust、pi Agent、BlackHole 虚拟声卡等）。",
+            "description": "体检运行中计算舱的内部环境依赖（外网连通性 / VNC / Git / Node / Rust / Agent / BlackHole 声卡）。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
@@ -222,7 +267,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "cabin_net_sync",
-            "description": "将宿主机代理网络透明桥接到计算舱内，使舱内浏览器与命令行与宿主机同样访问外网（Google/GitHub 等）。",
+            "description": "探测并自愈计算舱的宿主机网络代理桥接，确保舱内浏览器与终端具备与宿主机一致的外网访问能力。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
@@ -230,8 +275,19 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "cabin_events",
+            "description": "读取近期跨 CLI / MCP / 桌面总控台的操作与通信审计日志。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "可选：按计算舱名称过滤" },
+                    "limit": { "type": "integer", "default": 30 }
+                }
+            }
+        },
+        {
             "name": "cabin_delete",
-            "description": "删除计算舱及其全部快照，彻底回收磁盘空间。",
+            "description": "永久删除指定计算舱及其全部快照。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
@@ -241,43 +297,234 @@ pub fn tool_definitions() -> Value {
     ])
 }
 
+fn resource_definitions(manager: &CabinManager) -> Value {
+    let mut list = vec![
+        json!({
+            "uri": "cabin://cabins",
+            "name": "所有计算舱实时列表",
+            "description": "返回宿主机注册的全部隔离计算舱及其运行态、IP、资源配额与快照清单",
+            "mimeType": "application/json"
+        }),
+        json!({
+            "uri": "cabin://events",
+            "name": "全局操作与通信审计流",
+            "description": "返回近期 MCP、CLI 与桌面总控台产生的结构化审计事件",
+            "mimeType": "application/json"
+        }),
+    ];
+    if let Ok(cabins) = manager.list() {
+        for c in cabins {
+            list.push(json!({
+                "uri": format!("cabin://cabin/{}/status", c.name),
+                "name": format!("{} 运行状态与网络详情", c.name),
+                "description": format!("计算舱 {} 的实时状态、IP 与外网连通性", c.name),
+                "mimeType": "application/json"
+            }));
+        }
+    }
+    Value::Array(list)
+}
+
+fn resource_templates() -> Value {
+    json!([
+        {
+            "uriTemplate": "cabin://cabin/{name}/status",
+            "name": "计算舱实时状态",
+            "description": "读取指定计算舱的运行状态、网络桥接状态与快照清单",
+            "mimeType": "application/json"
+        },
+        {
+            "uriTemplate": "cabin://cabin/{name}/health",
+            "name": "计算舱环境体检",
+            "description": "读取指定运行中计算舱的内部工具链、声卡与外网体检结果",
+            "mimeType": "application/json"
+        }
+    ])
+}
+
+fn handle_resource_read(manager: &CabinManager, params: &Value) -> std::result::Result<Value, String> {
+    let uri = params
+        .get("uri")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少必需参数 uri".to_string())?;
+
+    let payload: Value = if uri == "cabin://cabins" {
+        serde_json::to_value(manager.list().map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?
+    } else if uri == "cabin://events" {
+        serde_json::to_value(manager.list_events(None, 50)).map_err(|e| e.to_string())?
+    } else if let Some(rest) = uri.strip_prefix("cabin://cabin/") {
+        if let Some(name) = rest.strip_suffix("/status") {
+            let status = manager.status(name).map_err(|e| e.to_string())?;
+            let network = manager.network_state(name).ok();
+            json!({ "status": status, "network": network })
+        } else if let Some(name) = rest.strip_suffix("/health") {
+            let health = manager.probe_guest(name).map_err(|e| e.to_string())?;
+            serde_json::to_value(health).map_err(|e| e.to_string())?
+        } else {
+            return Err(format!("未知的资源路径: {uri}"));
+        }
+    } else {
+        return Err(format!("未知的资源 URI: {uri}"));
+    };
+
+    let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+    Ok(json!({
+        "contents": [{
+            "uri": uri,
+            "mimeType": "application/json",
+            "text": text
+        }]
+    }))
+}
+
+fn prompt_definitions() -> Value {
+    json!([
+        {
+            "name": "isolated-dev-workflow",
+            "description": "在隔离计算舱中完成代码开发、测试并交付最终产物到宿主机收件箱的标准工作流",
+            "arguments": [
+                { "name": "cabin", "description": "目标计算舱名称", "required": true },
+                { "name": "task", "description": "开发或修复任务描述", "required": true }
+            ]
+        },
+        {
+            "name": "gui-e2e-verify",
+            "description": "使用快照存档 + GUI 端到端测试 + 视觉截屏核验的安全验收工作流",
+            "arguments": [
+                { "name": "cabin", "description": "目标计算舱名称", "required": true }
+            ]
+        }
+    ])
+}
+
+fn handle_prompt_get(params: &Value) -> std::result::Result<Value, String> {
+    let name = params
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少必需参数 name".to_string())?;
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    let cabin = args.get("cabin").and_then(|v| v.as_str()).unwrap_or("<cabin>");
+    let task = args.get("task").and_then(|v| v.as_str()).unwrap_or("完成任务");
+
+    let text = match name {
+        "isolated-dev-workflow" => format!(
+            "请完全在隔离计算舱 `{cabin}` 内完成以下任务，严禁在宿主机执行破坏性操作：\n\
+            1. 调用 `cabin_start` 确保 `{cabin}` 运行就绪；\n\
+            2. 调用 `cabin_snapshot` 为当前稳定状态打快照（如 `pre-task`）；\n\
+            3. 使用 `cabin_exec`（必要时开启 `forward_agent: true`）在舱内完成：{task}；\n\
+            4. 运行测试并如需 UI 验证可调用 `cabin_screenshot` 视觉确认；\n\
+            5. 将最终构建产物（如 `.dmg` / 报告）放入 `/Volumes/My Shared Files/inbox` 或用 `cabin_pull` 交付至宿主机收件箱。"
+        ),
+        "gui-e2e-verify" => format!(
+            "请在隔离计算舱 `{cabin}` 内执行端到端 GUI 验收：\n\
+            1. 用 `cabin_check` 核验舱内声卡/外网/工具链就绪；\n\
+            2. 用 `cabin_snapshot` 留存干净基线；\n\
+            3. 用 `cabin_exec` 运行端到端测试套件；\n\
+            4. 用 `cabin_screenshot` 截取界面画面完成视觉检查；\n\
+            5. 如需复原环境，调用 `cabin_rollback` 秒级回滚。"
+        ),
+        other => return Err(format!("未知 Prompt: {other}")),
+    };
+
+    Ok(json!({
+        "description": format!("Cabin 工作流提示词: {name}"),
+        "messages": [{
+            "role": "user",
+            "content": { "type": "text", "text": text }
+        }]
+    }))
+}
+
 fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Result<Value, String> {
     let tool = params
         .get("name")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "Missing tool name".to_string())?;
-    let args = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+        .ok_or_else(|| "缺少 tools/call 参数 name".to_string())?;
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    let cabin_hint = args.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let started = Instant::now();
 
-    let payload: Value = match tool {
-        "cabin_doctor" => serde_json::to_value(manager.doctor().map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?,
-        "cabin_list" => serde_json::to_value(manager.list().map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?,
+    // 视觉截屏单独返回标准 MCP image 内容块
+    if tool == "cabin_screenshot" {
+        let name = req_str(&args, "name")?;
+        let res = (|| -> std::result::Result<Value, String> {
+            let path = manager.screen_thumb(&name).map_err(|e| e.to_string())?;
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let b64 = encode_base64(&bytes);
+            Ok(json!({
+                "content": [
+                    {
+                        "type": "image",
+                        "mimeType": "image/jpeg",
+                        "data": b64
+                    },
+                    {
+                        "type": "text",
+                        "text": format!("已截取计算舱 '{name}' 当前桌面画面（{} KB，已保存至 {}）", bytes.len() / 1024, path.display())
+                    }
+                ]
+            }))
+        })();
+        let ms = started.elapsed().as_millis() as u64;
+        manager.record_activity(
+            "mcp",
+            tool,
+            Some(&name),
+            res.is_ok(),
+            ms,
+            match &res {
+                Ok(_) => "截取桌面视觉画面".into(),
+                Err(e) => e.clone(),
+            },
+        );
+        return res;
+    }
+
+    let exec_res: std::result::Result<(Value, String), String> = match tool {
+        "cabin_doctor" => manager
+            .doctor()
+            .map_err(|e| e.to_string())
+            .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+            .map(|v| (v, "宿主机底座体检".into())),
+        "cabin_list" => manager
+            .list()
+            .map_err(|e| e.to_string())
+            .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+            .map(|v| (v, "读取计算舱列表".into())),
         "cabin_create" => {
             let name = req_str(&args, "name")?;
-            let blueprint = args
-                .get("blueprint")
-                .and_then(|v| v.as_str())
-                .unwrap_or("macos-gui-audio")
-                .to_string();
             let req = CreateCabinRequest {
-                name,
-                blueprint,
-                base_image: opt_str(&args, "base_image"),
-                cpu: opt_u32(&args, "cpu"),
-                memory_mb: opt_u32(&args, "memory_mb"),
-                ssh_user: opt_str(&args, "ssh_user"),
-                ssh_key: opt_str(&args, "ssh_key"),
-                project: opt_str(&args, "project"),
-                mounts: vec![],
+                name: name.clone(),
+                blueprint: args
+                    .get("blueprint")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("macos-gui-audio")
+                    .to_string(),
+                base_image: args
+                    .get("base_image")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
+                cpu: args.get("cpu").and_then(|v| v.as_u64()).map(|n| n as u32),
+                memory_mb: args
+                    .get("memory_mb")
+                    .and_then(|v| v.as_u64())
+                    .map(|n| n as u32),
+                ssh_user: None,
+                ssh_key: None,
+                project: args
+                    .get("project")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string()),
                 isolate_audio: true,
                 isolate_clipboard: true,
+                mounts: vec![],
             };
-            serde_json::to_value(manager.create(req).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?
+            manager
+                .create(req)
+                .map_err(|e| e.to_string())
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                .map(|v| (v, format!("创建计算舱 {name}")))
         }
         "cabin_start" => {
             let name = req_str(&args, "name")?;
@@ -285,124 +532,191 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
                 .get("auto_switch")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            let wait_secs = args.get("wait_secs").and_then(|v| v.as_u64()).unwrap_or(90);
-            serde_json::to_value(
-                manager
-                    .start(&name, auto_switch, wait_secs)
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?
+            let wait_secs = args
+                .get("wait_secs")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(90);
+            manager
+                .start(&name, auto_switch, wait_secs)
+                .map_err(|e| e.to_string())
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                .map(|v| (v, format!("启动计算舱 {name}")))
         }
         "cabin_stop" => {
             let name = req_str(&args, "name")?;
-            serde_json::to_value(manager.stop(&name).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?
-        }
-        "cabin_snapshot" => {
-            let name = req_str(&args, "name")?;
-            let tag = req_str(&args, "tag")?;
-            let note = opt_str(&args, "note");
-            serde_json::to_value(
-                manager
-                    .snapshot(&name, &tag, note)
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?
-        }
-        "cabin_rollback" => {
-            let name = req_str(&args, "name")?;
-            let tag = req_str(&args, "tag")?;
-            serde_json::to_value(manager.rollback(&name, &tag).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?
+            manager
+                .stop(&name)
+                .map_err(|e| e.to_string())
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                .map(|v| (v, format!("停止计算舱 {name}")))
         }
         "cabin_exec" => {
             let name = req_str(&args, "name")?;
             let cmd = req_str(&args, "command")?;
-            let forward_agent = args
+            let cwd = args.get("cwd").and_then(|v| v.as_str());
+            let timeout = args
+                .get("timeout_secs")
+                .and_then(|v| v.as_u64())
+                .or(Some(120));
+            let forward = args
                 .get("forward_agent")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            serde_json::to_value(
-                manager
-                    .exec(&name, &cmd, forward_agent)
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?
+            manager
+                .exec_with_options(&name, &cmd, forward, cwd, timeout)
+                .map_err(|e| e.to_string())
+                .and_then(|out| {
+                    let note = format!("$ {cmd} (exit={})", out.exit_code);
+                    serde_json::to_value(out)
+                        .map_err(|e| e.to_string())
+                        .map(|v| (v, note))
+                })
         }
         "cabin_dispatch" => {
             let name = req_str(&args, "name")?;
             let prompt = req_str(&args, "prompt")?;
-            let workdir = opt_str(&args, "workdir");
-            let agent_cmd = opt_str(&args, "agent_cmd");
-            serde_json::to_value(
-                manager
-                    .dispatch(&name, &prompt, workdir.as_deref(), agent_cmd.as_deref())
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?
+            let workdir = args.get("workdir").and_then(|v| v.as_str());
+            let agent_cmd = args.get("agent_cmd").and_then(|v| v.as_str());
+            manager
+                .dispatch(&name, &prompt, workdir, agent_cmd)
+                .map_err(|e| e.to_string())
+                .and_then(|out| {
+                    let note = format!("派发任务 (exit={}): {prompt}", out.exit_code);
+                    serde_json::to_value(out)
+                        .map_err(|e| e.to_string())
+                        .map(|v| (v, note))
+                })
         }
-        "cabin_screen" => {
+        "cabin_snapshot" => {
             let name = req_str(&args, "name")?;
-            let path = manager.screen(&name, None).map_err(|e| e.to_string())?;
-            json!({ "preview_path": path.to_string_lossy() })
+            let tag = req_str(&args, "tag")?;
+            let note = args
+                .get("note")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            manager
+                .snapshot(&name, &tag, note)
+                .map_err(|e| e.to_string())
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                .map(|v| (v, format!("创建快照 {tag}")))
+        }
+        "cabin_rollback" => {
+            let name = req_str(&args, "name")?;
+            let tag = req_str(&args, "tag")?;
+            manager
+                .rollback(&name, &tag)
+                .map_err(|e| e.to_string())
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                .map(|v| (v, format!("回滚至快照 {tag}")))
+        }
+        "cabin_push" => {
+            let name = req_str(&args, "name")?;
+            let local = req_str(&args, "local_path")?;
+            let remote = req_str(&args, "remote_path")?;
+            manager
+                .push(&name, Path::new(&local), &remote)
+                .map_err(|e| e.to_string())?;
+            Ok((
+                json!({ "pushed": local, "remote": remote }),
+                format!("推送文件 -> {remote}"),
+            ))
         }
         "cabin_pull" => {
             let name = req_str(&args, "name")?;
-            let remote_path = req_str(&args, "remote_path")?;
-            let local_dest = opt_str(&args, "local_dest");
-            let path = manager
-                .pull(&name, &remote_path, local_dest.as_deref().map(Path::new))
+            let remote = req_str(&args, "remote_path")?;
+            let local = args.get("local_path").and_then(|v| v.as_str());
+            let dest = manager
+                .pull(&name, &remote, local.map(Path::new))
                 .map_err(|e| e.to_string())?;
-            json!({ "local_path": path.to_string_lossy() })
-        }
-        "cabin_open" => {
-            let name = req_str(&args, "name")?;
-            let url = manager.open_desktop(&name).map_err(|e| e.to_string())?;
-            json!({ "opened": url })
+            Ok((
+                json!({ "pulled": remote, "local": dest }),
+                format!("拉取产物 <- {remote}"),
+            ))
         }
         "cabin_check" => {
             let name = req_str(&args, "name")?;
-            serde_json::to_value(manager.probe_guest(&name).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?
+            manager
+                .probe_guest(&name)
+                .map_err(|e| e.to_string())
+                .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+                .map(|v| (v, "执行舱内环境体检".into()))
         }
         "cabin_net_sync" => {
             let name = req_str(&args, "name")?;
-            serde_json::to_value(manager.sync_network(&name).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?
+            manager
+                .ensure_network(&name)
+                .map_err(|e| e.to_string())
+                .and_then(|v| {
+                    let s = v.summary.clone();
+                    serde_json::to_value(v)
+                        .map_err(|e| e.to_string())
+                        .map(|val| (val, s))
+                })
+        }
+        "cabin_events" => {
+            let name = args.get("name").and_then(|v| v.as_str());
+            let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(30) as usize;
+            let list = manager.list_events(name, limit);
+            serde_json::to_value(list)
+                .map_err(|e| e.to_string())
+                .map(|v| (v, "读取审计事件".into()))
         }
         "cabin_delete" => {
             let name = req_str(&args, "name")?;
             manager.delete(&name).map_err(|e| e.to_string())?;
-            json!({ "deleted": name })
+            Ok((json!({ "deleted": name }), format!("删除计算舱 {name}")))
         }
-        other => return Err(format!("Unknown tool: {other}")),
+        other => Err(format!("未知工具: {other}")),
     };
 
-    let pretty = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
-    Ok(json!({
-        "content": [{ "type": "text", "text": pretty }]
-    }))
+    let ms = started.elapsed().as_millis() as u64;
+    match exec_res {
+        Ok((payload, summary)) => {
+            if tool != "cabin_events" {
+                manager.record_activity("mcp", tool, cabin_hint.as_deref(), true, ms, summary);
+            }
+            let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+            Ok(json!({
+                "content": [{ "type": "text", "text": text }]
+            }))
+        }
+        Err(err) => {
+            manager.record_activity("mcp", tool, cabin_hint.as_deref(), false, ms, &err);
+            Err(err)
+        }
+    }
 }
 
 fn req_str(args: &Value, key: &str) -> std::result::Result<String, String> {
     args.get(key)
         .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
         .map(|s| s.to_string())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| format!("Missing required string argument: {key}"))
+        .ok_or_else(|| format!("缺少必需参数: {key}"))
 }
 
-fn opt_str(args: &Value, key: &str) -> Option<String> {
-    args.get(key)
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-}
-
-fn opt_u32(args: &Value, key: &str) -> Option<u32> {
-    args.get(key)
-        .and_then(|v| v.as_u64())
-        .and_then(|n| u32::try_from(n).ok())
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -411,29 +725,24 @@ mod tests {
 
     #[test]
     fn tool_definitions_are_valid_and_complete() {
-        let tools = tool_definitions();
-        let arr = tools.as_array().expect("tools array");
-        assert!(arr.len() >= 12);
-        let names: Vec<&str> = arr
-            .iter()
-            .filter_map(|t| t.get("name").and_then(|v| v.as_str()))
-            .collect();
-        for expected in [
-            "cabin_doctor",
-            "cabin_list",
-            "cabin_create",
-            "cabin_start",
-            "cabin_stop",
-            "cabin_snapshot",
-            "cabin_rollback",
-            "cabin_exec",
-            "cabin_dispatch",
-            "cabin_screen",
-            "cabin_pull",
-            "cabin_open",
-            "cabin_delete",
-        ] {
-            assert!(names.contains(&expected), "missing tool {expected}");
+        let defs = tool_definitions();
+        let arr = defs.as_array().expect("tools array");
+        assert!(arr.len() >= 16);
+        assert!(arr.iter().any(|t| t["name"] == "cabin_screenshot"));
+        assert!(arr.iter().any(|t| t["name"] == "cabin_events"));
+        for item in arr {
+            assert!(item.get("name").and_then(|v| v.as_str()).is_some());
+            assert!(item.get("description").and_then(|v| v.as_str()).is_some());
+            assert!(item.get("inputSchema").is_some());
         }
+    }
+
+    #[test]
+    fn base64_encodes_standard_vectors() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foo"), "Zm9v");
+        assert_eq!(encode_base64(b"Cabin"), "Q2FiaW4=");
     }
 }

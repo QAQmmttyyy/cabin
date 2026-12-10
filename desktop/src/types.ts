@@ -1,31 +1,3 @@
-export interface EnvCheck {
-  id: string;
-  label: string;
-  status: "ok" | "warn" | "error" | string;
-  detail: string;
-  hint?: string | null;
-}
-
-export interface GuestHealth {
-  name: string;
-  macos_version: string;
-  checks: EnvCheck[];
-}
-
-export interface DoctorReport {
-  cabin_home: string;
-  host_arch: string;
-  host_memory_gb: number;
-  disk_free_gb: number;
-  tart_bin: string;
-  tart_version: string;
-  max_active_cabins: number;
-  running_vms: string[];
-  available_bases: string[];
-  registered_cabins: number;
-  checks: EnvCheck[];
-}
-
 export interface SnapshotRecord {
   tag: string;
   vm_name: string;
@@ -41,16 +13,82 @@ export interface CabinStatus {
   project?: string | null;
   state: string;
   running: boolean;
+  ip?: string | null;
   cpu: number;
   memory_mb: number;
-  disk_size_gb: string;
-  ip?: string | null;
-  vnc_url?: string | null;
+  size_gb: string;
   isolate_audio: boolean;
   isolate_clipboard: boolean;
-  snapshots: SnapshotRecord[];
   artifacts_dir: string;
-  preview_path?: string | null;
+  snapshots: SnapshotRecord[];
+}
+
+export interface EnvCheck {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "error" | string;
+  detail: string;
+  hint?: string | null;
+}
+
+export interface DoctorReport {
+  cabin_home: string;
+  host_arch: string;
+  host_memory_gb?: number | null;
+  disk_free_gb?: number | null;
+  tart_bin: string;
+  tart_version?: string | null;
+  max_active_cabins: number;
+  running_vms: string[];
+  available_bases: string[];
+  registered_cabins: number;
+  checks: EnvCheck[];
+}
+
+export interface GuestHealth {
+  name: string;
+  macos_version: string;
+  checks: EnvCheck[];
+}
+
+export interface NetworkState {
+  cabin: string;
+  mode: "bridged" | "direct" | "degraded" | "stopped" | string;
+  online: boolean;
+  host_proxy_port?: number | null;
+  summary: string;
+}
+
+export interface CabinEvent {
+  ts: number;
+  caller: string;
+  action: string;
+  cabin?: string | null;
+  ok: boolean;
+  duration_ms: number;
+  summary: string;
+}
+
+export interface McpClientStatus {
+  id: string;
+  name: string;
+  category: string;
+  installed: boolean;
+  configured: boolean;
+  config_path: string;
+  supports_auto_config: boolean;
+  detail: string;
+}
+
+export interface McpProbeResult {
+  ok: boolean;
+  binary_path: string;
+  protocol_version: string;
+  tool_count: number;
+  resource_count: number;
+  prompt_count: number;
+  latency_ms: number;
+  error?: string | null;
 }
 
 export interface BlueprintSpec {
@@ -67,6 +105,7 @@ export interface OverviewPayload {
   doctor: DoctorReport;
   cabins: CabinStatus[];
   blueprints: BlueprintSpec[];
+  cabin_bin: string;
 }
 
 export interface ExecOutput {

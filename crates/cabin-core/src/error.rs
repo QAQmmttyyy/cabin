@@ -7,6 +7,9 @@ pub enum CabinError {
     #[error("名称不合法 '{0}'：仅允许字母、数字、'-'、'_'，长度 1~48 且以字母或数字开头")]
     InvalidName(String),
 
+    #[error("参数错误: {0}")]
+    InvalidArgument(String),
+
     #[error("计算舱 '{0}' 不存在")]
     NotFound(String),
 

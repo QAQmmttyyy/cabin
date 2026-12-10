@@ -132,3 +132,15 @@ export const IconGlobe = (p: IconProps) => (
     <path d="M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18" />
   </Base>
 );
+
+export const IconActivity = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M3 12h4l2.5-6 4 12 2.5-6H21" />
+  </Base>
+);
+
+export const IconCheck = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M5 13l4 4L19 7" />
+  </Base>
+);

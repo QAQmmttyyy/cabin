@@ -32,6 +32,7 @@ impl CabinPaths {
     pub fn ensure_dirs(&self) -> Result<()> {
         fs::create_dir_all(&self.root)?;
         fs::create_dir_all(self.logs_dir())?;
+        fs::create_dir_all(self.sockets_dir())?;
         fs::create_dir_all(self.artifacts_root())?;
         fs::create_dir_all(self.previews_dir())?;
         Ok(())
@@ -47,6 +48,18 @@ impl CabinPaths {
 
     pub fn logs_dir(&self) -> PathBuf {
         self.root.join("logs")
+    }
+
+    pub fn sockets_dir(&self) -> PathBuf {
+        self.root.join("sockets")
+    }
+
+    pub fn ssh_control_socket(&self, name: &str) -> PathBuf {
+        self.sockets_dir().join(format!("{name}.sock"))
+    }
+
+    pub fn events_log(&self) -> PathBuf {
+        self.logs_dir().join("events.jsonl")
     }
 
     pub fn cabin_log(&self, name: &str) -> PathBuf {

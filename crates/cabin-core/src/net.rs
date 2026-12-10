@@ -12,6 +12,16 @@ pub struct HostProxy {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct NetworkState {
+    pub cabin: String,
+    /// "bridged" | "direct" | "degraded" | "stopped"
+    pub mode: String,
+    pub online: bool,
+    pub host_proxy_port: Option<u16>,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct NetSyncReport {
     pub cabin: String,
     pub host_proxy: Option<HostProxy>,
@@ -239,9 +249,93 @@ echo "PROXY_CONFIGURED"
         system_proxy_applied,
         outer_net_ok,
         detail: if outer_net_ok {
-            format!("已同步宿主机代理 (127.0.0.1:{port})，舱内浏览器与命令行均可正常访问外网/Google")
+            format!("外网正常（经宿主机代理 :{port}）")
         } else {
-            format!("已配置宿主机代理桥接 (127.0.0.1:{port})，但探测 Google 未响应（请确认宿主机代理节点在线）")
+            format!("宿主机代理桥接 :{port} 已建立，但外网探测超时（请确认宿主机代理节点在线）")
+        },
+    })
+}
+
+/// 快速探测舱内当前外网状态，不破坏现有隧道
+pub fn probe_network_state(
+    cabin_name: &str,
+    target: &SshTarget,
+) -> NetworkState {
+    let host_proxy = detect_host_proxy();
+    match host_proxy {
+        Some(p) => {
+            let tunnel_alive = target
+                .exec(&format!("nc -z -w 1 127.0.0.1 {} >/dev/null 2>&1 && echo OK", p.port))
+                .map(|o| o.stdout.contains("OK"))
+                .unwrap_or(false);
+            if !tunnel_alive {
+                return NetworkState {
+                    cabin: cabin_name.to_string(),
+                    mode: "degraded".into(),
+                    online: false,
+                    host_proxy_port: Some(p.port),
+                    summary: format!("宿主机代理 :{0} 通道未建立", p.port),
+                };
+            }
+            let ok = check_guest_outer_net(target, Some(p.port));
+            NetworkState {
+                cabin: cabin_name.to_string(),
+                mode: if ok { "bridged".into() } else { "degraded".into() },
+                online: ok,
+                host_proxy_port: Some(p.port),
+                summary: if ok {
+                    format!("外网正常 · 代理 :{}", p.port)
+                } else {
+                    format!("外网不可达（代理 :{}）", p.port)
+                },
+            }
+        }
+        None => {
+            let ok = check_guest_outer_net(target, None);
+            NetworkState {
+                cabin: cabin_name.to_string(),
+                mode: if ok { "direct".into() } else { "degraded".into() },
+                online: ok,
+                host_proxy_port: None,
+                summary: if ok {
+                    "外网正常 · 直连".into()
+                } else {
+                    "外网不可达".into()
+                },
+            }
+        }
+    }
+}
+
+/// 幂等自愈网络守护：若宿主机代理端口变更或反向隧道断开，自动静默重建；健康时直接返回
+pub fn ensure_guest_network(
+    paths: &CabinPaths,
+    cabin_name: &str,
+    target: &SshTarget,
+    sudo_password: &str,
+) -> Result<NetworkState> {
+    let state = probe_network_state(cabin_name, target);
+    if state.online {
+        return Ok(state);
+    }
+    let report = sync_guest_network(paths, cabin_name, target, sudo_password)?;
+    let port = report.host_proxy.as_ref().map(|p| p.port);
+    Ok(NetworkState {
+        cabin: cabin_name.to_string(),
+        mode: if report.outer_net_ok {
+            if port.is_some() { "bridged".into() } else { "direct".into() }
+        } else {
+            "degraded".into()
+        },
+        online: report.outer_net_ok,
+        host_proxy_port: port,
+        summary: if report.outer_net_ok {
+            match port {
+                Some(p) => format!("外网正常 · 代理 :{p}"),
+                None => "外网正常 · 直连".into(),
+            }
+        } else {
+            report.detail
         },
     })
 }

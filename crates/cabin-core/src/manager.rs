@@ -4,8 +4,12 @@ use crate::config::{
     GlobalConfig, Registry, SnapshotRecord,
 };
 use crate::error::{CabinError, Result};
-use crate::net::{stop_proxy_tunnel, sync_guest_network, NetSyncReport};
-use crate::ssh::{shell_quote, ExecOutput, SshTarget};
+use crate::events::{list_events as read_events, record_event, CabinEvent};
+use crate::net::{
+    ensure_guest_network, probe_network_state, stop_proxy_tunnel, sync_guest_network,
+    NetSyncReport, NetworkState,
+};
+use crate::ssh::{close_control_master, shell_quote, ExecOutput, SshTarget};
 use crate::tart::{StartOptions, TartDriver, TartListItem};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -511,45 +515,107 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
                 }
             }
 
-            let pid = self.tart.spawn_isolated(
-                &rec.vm_name,
-                &StartOptions {
-                    isolate_audio: rec.isolate_audio,
-                    isolate_clipboard: rec.isolate_clipboard,
-                    mounts: rec.mounts.clone(),
-                    log_file: self.paths.cabin_log(&rec.name),
-                },
-            )?;
-
-            if let Some(entry) = reg.cabins.get_mut(name) {
-                entry.daemon_pid = Some(pid);
-                entry.last_started_at = Some(now_unix());
-            }
-            reg.save(&self.paths)?;
+        let mut mounts = rec.mounts.clone();
+        // 自动挂载宿主机专属收件箱到舱内 /Volumes/My Shared Files/inbox（VirtioFS 零拷贝通道，且严格隔离其他宿主目录）
+        let artifacts_dir = self.paths.cabin_artifacts(&rec.name);
+        let _ = std::fs::create_dir_all(&artifacts_dir);
+        let inbox_mount = format!("inbox:{}", artifacts_dir.display());
+        if !mounts.iter().any(|m| m.starts_with("inbox:")) {
+            mounts.push(inbox_mount);
         }
 
-        if wait_ssh_secs > 0 {
-            self.wait_ready(&rec, Duration::from_secs(wait_ssh_secs))?;
-            // 启动就绪后自动同步宿主机代理与外网（Google/GitHub 与宿主机完全一致）
-            let _ = self.sync_network(name);
+        let pid = self.tart.spawn_isolated(
+            &rec.vm_name,
+            &StartOptions {
+                isolate_audio: rec.isolate_audio,
+                isolate_clipboard: rec.isolate_clipboard,
+                mounts,
+                log_file: self.paths.cabin_log(&rec.name),
+            },
+        )?;
+
+        if let Some(entry) = reg.cabins.get_mut(name) {
+            entry.daemon_pid = Some(pid);
+            entry.last_started_at = Some(now_unix());
         }
-        self.status(name)
+        reg.save(&self.paths)?;
     }
 
-    /// 显式同步宿主机外网/代理到指定运行中的计算舱
-    pub fn sync_network(&self, name: &str) -> Result<NetSyncReport> {
-        let reg = Registry::load(&self.paths)?;
-        let rec = reg
-            .cabins
-            .get(name)
-            .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
-        let target = self.ssh_target(name, false)?;
-        sync_guest_network(&self.paths, name, &target, &rec.vnc_password)
+    if wait_ssh_secs > 0 {
+        self.wait_ready(&rec, Duration::from_secs(wait_ssh_secs))?;
+        // 启动就绪后自动自愈/同步宿主机外网（Google/GitHub 与宿主机一致）
+        let _ = self.ensure_network(name);
     }
+    self.status(name)
+}
 
-    pub fn stop(&self, name: &str) -> Result<CabinStatus> {
-        stop_proxy_tunnel(&self.paths, name);
-        let mut reg = Registry::load(&self.paths)?;
+/// 探测计算舱当前网络状态（不主动破坏现有隧道）
+pub fn network_state(&self, name: &str) -> Result<NetworkState> {
+    let reg = Registry::load(&self.paths)?;
+    let rec = reg
+        .cabins
+        .get(name)
+        .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
+    let running = self
+        .tart
+        .get(&rec.vm_name)
+        .map(|i| i.running)
+        .unwrap_or(false);
+    if !running {
+        return Ok(NetworkState {
+            cabin: name.to_string(),
+            mode: "stopped".into(),
+            online: false,
+            host_proxy_port: None,
+            summary: "计算舱未运行".into(),
+        });
+    }
+    let target = self.ssh_target(name, false)?;
+    Ok(probe_network_state(name, &target))
+}
+
+/// 幂等网络自愈：健康时秒级返回，断连或宿主机代理端口变化时自动重建
+pub fn ensure_network(&self, name: &str) -> Result<NetworkState> {
+    let reg = Registry::load(&self.paths)?;
+    let rec = reg
+        .cabins
+        .get(name)
+        .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
+    let target = self.ssh_target(name, false)?;
+    ensure_guest_network(&self.paths, name, &target, &rec.vnc_password)
+}
+
+/// 显式重建宿主机外网/代理桥接到指定运行中的计算舱
+pub fn sync_network(&self, name: &str) -> Result<NetSyncReport> {
+    let reg = Registry::load(&self.paths)?;
+    let rec = reg
+        .cabins
+        .get(name)
+        .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
+    let target = self.ssh_target(name, false)?;
+    sync_guest_network(&self.paths, name, &target, &rec.vnc_password)
+}
+
+pub fn list_events(&self, cabin: Option<&str>, limit: usize) -> Vec<CabinEvent> {
+    read_events(&self.paths, cabin, limit)
+}
+
+pub fn record_activity(
+    &self,
+    caller: &str,
+    action: &str,
+    cabin: Option<&str>,
+    ok: bool,
+    duration_ms: u64,
+    summary: impl Into<String>,
+) {
+    record_event(&self.paths, caller, action, cabin, ok, duration_ms, summary);
+}
+
+pub fn stop(&self, name: &str) -> Result<CabinStatus> {
+    stop_proxy_tunnel(&self.paths, name);
+    close_control_master(&self.paths.ssh_control_socket(name));
+    let mut reg = Registry::load(&self.paths)?;
         let rec = reg
             .cabins
             .get(name)
@@ -687,6 +753,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             }
         }
         stop_proxy_tunnel(&self.paths, name);
+        close_control_master(&self.paths.ssh_control_socket(name));
         let _ = std::fs::remove_file(self.paths.cabin_log(name));
         let _ = std::fs::remove_file(self.paths.cabin_preview(name));
         reg.save(&self.paths)?;
@@ -694,8 +761,19 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
     }
 
     pub fn exec(&self, name: &str, cmd: &str, forward_agent: bool) -> Result<ExecOutput> {
+        self.exec_with_options(name, cmd, forward_agent, None, None)
+    }
+
+    pub fn exec_with_options(
+        &self,
+        name: &str,
+        cmd: &str,
+        forward_agent: bool,
+        cwd: Option<&str>,
+        timeout_secs: Option<u64>,
+    ) -> Result<ExecOutput> {
         let target = self.ssh_target(name, forward_agent)?;
-        target.exec(cmd)
+        target.exec_with_options(cmd, cwd, timeout_secs)
     }
 
     /// 给舱内 Agent（默认 `pi -p`）派活并返回结果
@@ -766,6 +844,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
                 host: ip.clone(),
                 key: rec.ssh_key.clone(),
                 forward_agent: false,
+                control_path: Some(self.paths.ssh_control_socket(name)),
             };
             let pass_q = shell_quote(&rec.vnc_password);
             let activate = format!(
@@ -812,6 +891,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             host: ip,
             key: rec.ssh_key.clone(),
             forward_agent,
+            control_path: Some(self.paths.ssh_control_socket(name)),
         })
     }
 
@@ -826,6 +906,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
                     host: ip.clone(),
                     key: rec.ssh_key.clone(),
                     forward_agent: false,
+                    control_path: Some(self.paths.ssh_control_socket(&rec.name)),
                 };
                 if target.probe() {
                     return Ok(ip);
