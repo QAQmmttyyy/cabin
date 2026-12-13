@@ -104,6 +104,7 @@ def main() -> None:
         }
         missing = required_tools - set(tools.keys())
         assert not missing, f"missing MCP tools: {missing}"
+        assert "allow_proxy_risk" in tools["cabin_start"]["inputSchema"]["properties"], tools["cabin_start"]
 
         # resources
         res_uris = {r["uri"] for r in by_id[4]["result"]["resources"]}

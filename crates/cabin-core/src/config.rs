@@ -66,6 +66,10 @@ impl CabinPaths {
         self.logs_dir().join(format!("{name}.log"))
     }
 
+    pub fn proxy_guard_file(&self, name: &str) -> PathBuf {
+        self.logs_dir().join(format!("{name}-proxy-guard.json"))
+    }
+
     pub fn artifacts_root(&self) -> PathBuf {
         self.root.join("artifacts")
     }

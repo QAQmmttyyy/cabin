@@ -1,6 +1,8 @@
 use cabin_core::{
-    bootstrap_host_env, embedded_skill_markdown, install_cabin_skill, install_cabin_skill_to_dir,
-    mcp, CabinManager, CabinStatus, CreateCabinRequest,
+    bootstrap_host_env, embedded_skill_markdown, evaluate_pre_start, inspect_host_proxy,
+    install_cabin_skill, install_cabin_skill_to_dir, load_baseline_from_path, mcp,
+    save_baseline_to_path, verify_continuity, CabinManager, CabinStatus, CreateCabinRequest,
+    HostProxyBaseline, StartProxyGuardOptions,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -28,7 +30,10 @@ fn print_help() {
                 [--base <vm>] [--cpu N] [--memory MB] [--project <p>]
                 [--ssh-user U] [--ssh-key K] [--mount tag:/path[:ro]]
                 [--share-audio] [--share-clipboard]
-  start <name> [--switch] [--wait SEC]     后台静默启动（--switch 自动停旧拉新）
+  proxy-check [--save-baseline FILE]       只读检查宿主机代理风险或校验基线连续性
+              [--baseline-file FILE] [--phase NAME]
+  start <name> [--switch] [--wait SEC]     后台静默启动（默认启用宿主机代理风险保护）
+               [--allow-proxy-risk]
   stop <name>                              优雅停止计算舱，释放宿主机内存
   snapshot <name> <tag> [--note TEXT]      创建秒级 APFS 写时复制快照
   rollback <name> <tag>                    秒级回滚到指定快照
@@ -144,6 +149,100 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             }
             other => return Err(format!("未知 skill 子命令: {other}（支持 show / install）")),
         }
+    }
+
+    if cmd == "proxy-check" {
+        let mut save_baseline: Option<PathBuf> = None;
+        let mut baseline_file: Option<PathBuf> = None;
+        let mut phase = "pre-test".to_string();
+        let mut allow_risk = StartProxyGuardOptions::from_env().allow_risky_start;
+        let mut i = 0;
+        while i < rest.len() {
+            match rest[i].as_str() {
+                "--save-baseline" => {
+                    save_baseline = Some(PathBuf::from(next_val(rest, &mut i, "--save-baseline")?))
+                }
+                "--baseline-file" => {
+                    baseline_file = Some(PathBuf::from(next_val(rest, &mut i, "--baseline-file")?))
+                }
+                "--phase" => phase = next_val(rest, &mut i, "--phase")?.to_string(),
+                "--allow-proxy-risk" => allow_risk = true,
+                other => return Err(format!("未知参数: {other}")),
+            }
+            i += 1;
+        }
+
+        let snapshot = inspect_host_proxy();
+
+        if let Some(save_path) = save_baseline {
+            let baseline = HostProxyBaseline::from_snapshot(None, &snapshot);
+            save_baseline_to_path(&save_path, &baseline).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&baseline)?;
+            } else if let Some(p) = &baseline.proxy {
+                println!(
+                    "✅ 已记录宿主机代理基线 {}:{} (active={})",
+                    p.host, p.port, baseline.had_active_proxy
+                );
+            } else {
+                println!("✅ 宿主机未配置代理，已记录无代理基线");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+
+        if let Some(base_path) = baseline_file {
+            let baseline = load_baseline_from_path(&base_path).map_err(|e| e.to_string())?;
+            match verify_continuity(&baseline, &snapshot, &phase) {
+                Ok(()) => {
+                    if as_json {
+                        print_json(&serde_json::json!({
+                            "ok": true,
+                            "phase": phase,
+                            "had_active_proxy": baseline.had_active_proxy,
+                            "snapshot": snapshot,
+                        }))?;
+                    } else {
+                        println!("✅ 宿主机代理连续性校验通过（阶段：{phase}）");
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+                Err(interrupted) => {
+                    let msg = interrupted.format_message();
+                    if as_json {
+                        print_json(&serde_json::json!({
+                            "ok": false,
+                            "interrupted": interrupted,
+                            "message": msg,
+                            "snapshot": snapshot,
+                        }))?;
+                        return Ok(ExitCode::FAILURE);
+                    }
+                    return Err(msg);
+                }
+            }
+        }
+
+        let assessment = evaluate_pre_start(
+            &snapshot,
+            false,
+            StartProxyGuardOptions {
+                allow_risky_start: allow_risk,
+            },
+        );
+        if as_json {
+            print_json(&assessment)?;
+        } else {
+            let icon = if assessment.blocked { "⛔" } else { "✅" };
+            println!("{icon} {}", assessment.reason);
+            if let Some(h) = &assessment.hint {
+                println!("   建议: {h}");
+            }
+        }
+        return Ok(if assessment.blocked {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        });
     }
 
     let mgr = CabinManager::open().map_err(|e| e.to_string())?;
@@ -300,6 +399,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             let name = req_pos(rest, 0, "start <name>")?.to_string();
             let mut switch = false;
             let mut wait: u64 = 90;
+            let mut allow_proxy_risk = StartProxyGuardOptions::from_env().allow_risky_start;
             let mut i = 1;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -309,12 +409,20 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                             .parse()
                             .map_err(|_| "--wait 必须是整数秒".to_string())?;
                     }
+                    "--allow-proxy-risk" => allow_proxy_risk = true,
                     other => return Err(format!("未知参数: {other}")),
                 }
                 i += 1;
             }
             let t0 = std::time::Instant::now();
-            let res = mgr.start(&name, switch, wait);
+            let res = mgr.start_with_guard(
+                &name,
+                switch,
+                wait,
+                StartProxyGuardOptions {
+                    allow_risky_start: allow_proxy_risk,
+                },
+            );
             mgr.record_activity(
                 "cli",
                 "start",

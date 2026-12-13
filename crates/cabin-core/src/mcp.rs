@@ -154,7 +154,8 @@ pub fn tool_definitions() -> Value {
                 "properties": {
                     "name": { "type": "string" },
                     "auto_switch": { "type": "boolean", "description": "达到活跃上限时是否自动停止其他舱再切换", "default": true },
-                    "wait_secs": { "type": "integer", "default": 90 }
+                    "wait_secs": { "type": "integer", "default": 90 },
+                    "allow_proxy_risk": { "type": "boolean", "description": "仅在明确确认宿主机活跃本地代理可容忍冷启动网络变更时设为 true；默认 false 会在风险启动前阻止", "default": false }
                 }
             }
         },
@@ -552,8 +553,19 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
                 .get("wait_secs")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(90);
+            let allow_proxy_risk = args
+                .get("allow_proxy_risk")
+                .and_then(|v| v.as_bool())
+                .unwrap_or_else(|| crate::proxy_guard::StartProxyGuardOptions::from_env().allow_risky_start);
             manager
-                .start(&name, auto_switch, wait_secs)
+                .start_with_guard(
+                    &name,
+                    auto_switch,
+                    wait_secs,
+                    crate::proxy_guard::StartProxyGuardOptions {
+                        allow_risky_start: allow_proxy_risk,
+                    },
+                )
                 .map_err(|e| e.to_string())
                 .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
                 .map(|v| (v, format!("启动计算舱 {name}")))

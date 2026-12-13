@@ -9,15 +9,45 @@ Tier 2 实机通信验收门禁：针对一台运行中的计算舱验证：
 """
 import base64
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
+
+
+def assert_proxy_continuity(cabin_bin: str, baseline_path: str, phase: str) -> None:
+    res = subprocess.run(
+        [cabin_bin, "proxy-check", "--baseline-file", baseline_path, "--phase", phase],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        msg = (res.stderr or res.stdout).strip()
+        print(f"    ❌ {msg}", file=sys.stderr)
+        sys.exit(1)
 
 
 def main() -> None:
     cabin_bin = sys.argv[1]
     cabin_name = sys.argv[2]
 
+    fd, baseline_path = tempfile.mkstemp(prefix="cabin-live-proxy-baseline-", suffix=".json")
+    os.close(fd)
+    try:
+        subprocess.run(
+            [cabin_bin, "proxy-check", "--save-baseline", baseline_path, "--json"],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        run_live_checks(cabin_bin, cabin_name, baseline_path)
+    finally:
+        if os.path.exists(baseline_path):
+            os.remove(baseline_path)
+
+
+def run_live_checks(cabin_bin: str, cabin_name: str, baseline_path: str) -> None:
+    assert_proxy_continuity(cabin_bin, baseline_path, "pre-live-ssh")
     # 1. ControlMaster 预热 + 连续两次测速
     subprocess.run([cabin_bin, "exec", cabin_name, "--", "true"], check=True, stdout=subprocess.DEVNULL)
     latencies = []
@@ -28,6 +58,7 @@ def main() -> None:
     assert min(latencies) < 250, f"SSH ControlMaster latency too high: {latencies} ms"
     print(f"    ✅ SSH ControlMaster 复用延迟: {latencies} ms (<250ms)")
 
+    assert_proxy_continuity(cabin_bin, baseline_path, "pre-live-net")
     # 2. 外网连通性 + 系统代理
     net_out = subprocess.check_output(
         [
@@ -42,6 +73,7 @@ def main() -> None:
     assert "HTTP/" in net_out, f"guest google connectivity failed: {net_out!r}"
     print(f"    ✅ 舱内外网连通正常: {net_out.strip()}")
 
+    assert_proxy_continuity(cabin_bin, baseline_path, "pre-live-mcp")
     # 3. MCP 超时熔断 + 视觉截屏 + 审计事件回读
     p = subprocess.Popen(
         [cabin_bin, "mcp"],
@@ -91,6 +123,7 @@ def main() -> None:
     actions = [e["action"] for e in events[:10]]
     assert "cabin_screenshot" in actions and "cabin_exec" in actions, actions
     print(f"    ✅ 跨通道审计事件流回读通过（近期记录 {len(events)} 条）")
+    assert_proxy_continuity(cabin_bin, baseline_path, "post-live-all")
 
 
 if __name__ == "__main__":

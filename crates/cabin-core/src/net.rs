@@ -1,11 +1,11 @@
 use crate::config::CabinPaths;
 use crate::error::Result;
 use crate::ssh::{shell_quote, SshTarget};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::process::{Command, Stdio};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HostProxy {
     pub host: String,
     pub port: u16,

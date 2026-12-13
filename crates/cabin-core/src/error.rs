@@ -35,6 +35,12 @@ pub enum CabinError {
     #[error("计算舱 '{0}' 网络或 SSH 超时未就绪")]
     BootTimeout(String),
 
+    #[error("宿主机代理保护阻止启动：{0}")]
+    ProxyStartupBlocked(String),
+
+    #[error("宿主机原有代理已中断：{0}")]
+    HostProxyInterrupted(String),
+
     #[error("找不到可执行文件 '{0}'，请确认已安装并在 PATH 中")]
     BinaryNotFound(String),
 

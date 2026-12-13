@@ -5,6 +5,7 @@ pub mod events;
 pub mod manager;
 pub mod mcp;
 pub mod net;
+pub mod proxy_guard;
 pub mod ssh;
 pub mod tart;
 
@@ -21,4 +22,9 @@ pub use manager::{
     CabinManager, CabinStatus, CreateCabinRequest, DoctorReport, EnvCheck, GuestHealth,
 };
 pub use net::{HostProxy, NetSyncReport, NetworkState};
+pub use proxy_guard::{
+    evaluate_pre_start, inspect_host_proxy, load_baseline_from_path, save_baseline_to_path,
+    verify_continuity, HostProxyBaseline, HostProxySnapshot, PreStartAssessment,
+    ProxyInterruption, ProxyRiskLevel, StartProxyGuardOptions,
+};
 pub use ssh::ExecOutput;

@@ -119,7 +119,21 @@ with tempfile.TemporaryDirectory(prefix="cabin-cli-e2e-") as tmp:
     # 不存在的计算舱 status 必须返回非零
     not_found = subprocess.run([bin_path, "status", "nope"], env=env, capture_output=True, text=True)
     assert not_found.returncode != 0
-print("    ✅ CLI 沙箱集成测试通过（blueprints/list/doctor/错误码）")
+    # 离线代理连续性保护：无代理基线必须放行
+    no_proxy_base = os.path.join(tmp, "no-proxy.json")
+    with open(no_proxy_base, "w", encoding="utf-8") as f:
+        json.dump({"cabin": None, "recorded_at": 1, "had_active_proxy": False, "proxy": None, "system_proxy_enabled": False, "detected_clients": []}, f)
+    ok_base = subprocess.run([bin_path, "proxy-check", "--baseline-file", no_proxy_base, "--json"], env=env, capture_output=True, text=True)
+    assert ok_base.returncode == 0 and json.loads(ok_base.stdout)["ok"] is True, ok_base.stdout + ok_base.stderr
+    # 离线代理连续性保护：原活跃代理（合成不可达端口）中断必须阻止并给出清晰提示
+    dropped_base = os.path.join(tmp, "dropped-proxy.json")
+    with open(dropped_base, "w", encoding="utf-8") as f:
+        json.dump({"cabin": "demo", "recorded_at": 1, "had_active_proxy": True, "proxy": {"host": "127.0.0.1", "port": 1}, "system_proxy_enabled": True, "detected_clients": ["FlClashCore"]}, f)
+    bad_base = subprocess.run([bin_path, "proxy-check", "--baseline-file", dropped_base, "--phase", "pre-test", "--json"], env=env, capture_output=True, text=True)
+    assert bad_base.returncode != 0, bad_base.stdout
+    bad_payload = json.loads(bad_base.stdout)
+    assert bad_payload["ok"] is False and "未自动修改或恢复" in bad_payload["message"], bad_payload
+print("    ✅ CLI 沙箱集成测试通过（blueprints/list/doctor/proxy-check/错误码）")
 PY
 
 echo "==> [7/7] MCP 全协议契约测试（协商 · Tools · Resources · Prompts · 错误码）"
