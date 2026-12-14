@@ -86,7 +86,11 @@ test("Rust↔TypeScript Schema 契约: CabinStatus 全部公开字段必须在 t
   const rustFields = [...structMatch[1].matchAll(/pub\s+([a-z0-9_]+)\s*:/g)].map(
     (m) => m[1]
   );
-  assert.ok(rustFields.includes("disk_size_gb") && rustFields.includes("disk_quota_gb"));
+  assert.ok(
+    rustFields.includes("disk_size_gb") &&
+      rustFields.includes("disk_quota_gb") &&
+      rustFields.includes("vnc_password")
+  );
   for (const field of rustFields) {
     assert.match(
       typesTs,
@@ -94,6 +98,40 @@ test("Rust↔TypeScript Schema 契约: CabinStatus 全部公开字段必须在 t
       `types.ts 缺少 CabinStatus 字段: ${field}`
     );
   }
+});
+
+test("产品收口与跨进程实时同步契约: 已移除内嵌接管、暴露屏幕共享密码、接入 MCP 事件推送", () => {
+  const compDir = path.resolve(import.meta.dirname, "../src/components");
+  assert.ok(
+    !fs.existsSync(path.join(compDir, "TakeoverOverlay.tsx")),
+    "TakeoverOverlay.tsx 应已删除，统一收口到系统屏幕共享"
+  );
+  const appTsx = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/App.tsx"),
+    "utf8"
+  );
+  assert.match(appTsx, /listen<StateChangePayload>\("cabin:state-changed"/);
+  assert.match(appTsx, /open_cabin_desktop/);
+  assert.doesNotMatch(appTsx, /TakeoverOverlay/);
+
+  const wsTsx = fs.readFileSync(
+    path.join(compDir, "CabinWorkspace.tsx"),
+    "utf8"
+  );
+  assert.match(wsTsx, /系统屏幕共享凭据/);
+  assert.match(wsTsx, /ClipboardGuideCard/);
+  assert.doesNotMatch(wsTsx, /onOpenTakeover/);
+});
+
+test("样式变量完整性: styles.css 零未定义 CSS 变量引用", () => {
+  const css = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../src/styles.css"),
+    "utf8"
+  );
+  const defined = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
+  const used = [...css.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]);
+  const missing = [...new Set(used.filter((v) => !defined.has(v)))];
+  assert.deepEqual(missing, [], `styles.css 引用了未定义的 CSS 变量: ${missing.join(", ")}`);
 });
 
 test("WKWebView 视觉红线: 禁止在组件中使用原生 <select> 标签", () => {

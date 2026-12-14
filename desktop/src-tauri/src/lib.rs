@@ -11,16 +11,26 @@ use cabin_core::{
     SnapshotRecord,
 };
 use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use vnc_proxy::VncProxyPool;
 
 const TRAY_TEMPLATE_PNG: &[u8] = include_bytes!("../icons/tray-icon.png");
+
+#[derive(Debug, Clone, Serialize)]
+struct StateChangePayload {
+    /// 触发来源：registry / events / runtime
+    reason: String,
+    latest_event: Option<CabinEvent>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 struct EmbeddedVncSession {
@@ -235,7 +245,20 @@ async fn delete_cabin(name: String) -> Result<(), String> {
 async fn open_cabin_desktop(name: String) -> Result<String, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        mgr.open_desktop(&name).map_err(|e| e.to_string())
+        let t0 = Instant::now();
+        let res = mgr.open_desktop(&name);
+        mgr.record_activity(
+            "desktop",
+            "open_desktop",
+            Some(&name),
+            res.is_ok(),
+            t0.elapsed().as_millis() as u64,
+            match &res {
+                Ok(url) => format!("拉起系统屏幕共享 ({url})"),
+                Err(e) => e.to_string(),
+            },
+        );
+        res.map_err(|e| e.to_string())
     })
     .await
 }
@@ -559,6 +582,151 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// 轻量文件指纹（兼容原子 rename 替换，零外部 watcher 依赖）
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileFingerprint {
+    exists: bool,
+    len: u64,
+    mtime_nanos: u128,
+    ino: u64,
+}
+
+fn file_fingerprint(path: &Path) -> FileFingerprint {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            let mtime_nanos = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            FileFingerprint {
+                exists: true,
+                len: meta.len(),
+                mtime_nanos,
+                ino: meta.ino(),
+            }
+        }
+        Err(_) => FileFingerprint {
+            exists: false,
+            len: 0,
+            mtime_nanos: 0,
+            ino: 0,
+        },
+    }
+}
+
+/// 仅从末尾读取最后 8KB 解析最新一条审计事件（供 MCP/CLI 变更推送）
+fn read_last_event(path: &Path) -> Option<CabinEvent> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let start = len.saturating_sub(8192);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buf = String::new();
+    file.read_to_string(&mut buf).ok()?;
+    for line in buf.lines().rev() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(ev) = serde_json::from_str::<CabinEvent>(trimmed) {
+            return Some(ev);
+        }
+    }
+    None
+}
+
+fn runtime_state_signature() -> Option<String> {
+    let mgr = CabinManager::open().ok()?;
+    let cabins = mgr.list().ok()?;
+    let mut parts: Vec<String> = cabins
+        .into_iter()
+        .map(|c| {
+            format!(
+                "{}:{}:{}:{}",
+                c.name,
+                c.running,
+                c.ip.unwrap_or_default(),
+                c.snapshots.len()
+            )
+        })
+        .collect();
+    parts.sort();
+    Some(parts.join("|"))
+}
+
+/// 跨进程实时状态推送器：监听 MCP / CLI / Supervisor 对 registry.json 与 events.jsonl 的变更，
+/// 毫秒级主动向桌面总控台推送 `cabin:state-changed` 事件，彻底消除 MCP 操作后窗口滞后。
+fn spawn_state_watcher(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(paths) = cabin_core::CabinPaths::resolve() else {
+            return;
+        };
+        let reg_path = paths.registry_file();
+        let ev_path = paths.events_log();
+
+        let mut last_reg = file_fingerprint(&reg_path);
+        let mut last_ev = file_fingerprint(&ev_path);
+        let mut last_runtime: Option<String> = None;
+        let mut ticks: u32 = 0;
+
+        loop {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            ticks = ticks.wrapping_add(1);
+
+            let cur_reg = file_fingerprint(&reg_path);
+            let cur_ev = file_fingerprint(&ev_path);
+
+            let reg_changed = cur_reg != last_reg;
+            let ev_changed = cur_ev != last_ev;
+
+            if reg_changed || ev_changed {
+                last_reg = cur_reg;
+                last_ev = cur_ev;
+                let latest_event = if ev_changed {
+                    read_last_event(&ev_path)
+                } else {
+                    None
+                };
+                let reason = if ev_changed { "events" } else { "registry" }.to_string();
+                let _ = app.emit(
+                    "cabin:state-changed",
+                    StateChangePayload {
+                        reason,
+                        latest_event,
+                    },
+                );
+                // 事件变化后顺手刷新运行态基线，避免下轮兜底重复触发
+                if let Ok(sig) = tauri::async_runtime::spawn_blocking(runtime_state_signature).await
+                {
+                    last_runtime = sig;
+                }
+                continue;
+            }
+
+            // 每 ~4.2 秒低频兜底一次真实运行态（兜住直接 tart 命令行或进程意外退出的变更）
+            if ticks.is_multiple_of(12) {
+                if let Ok(Some(sig)) =
+                    tauri::async_runtime::spawn_blocking(runtime_state_signature).await
+                {
+                    if let Some(prev) = &last_runtime {
+                        if *prev != sig {
+                            let _ = app.emit(
+                                "cabin:state-changed",
+                                StateChangePayload {
+                                    reason: "runtime".into(),
+                                    latest_event: None,
+                                },
+                            );
+                        }
+                    }
+                    last_runtime = Some(sig);
+                }
+            }
+        }
+    });
+}
+
 /// 后台网络自愈守护：自动保持所有运行中计算舱与宿主机代理外网一致（休眠唤醒/代理重启无感自愈）
 fn spawn_network_supervisor() {
     tauri::async_runtime::spawn(async {
@@ -632,6 +800,7 @@ pub fn run() {
         .manage(VncProxyPool::default())
         .setup(|app| {
             let _ = setup_tray(app);
+            spawn_state_watcher(app.handle().clone());
             spawn_network_supervisor();
             Ok(())
         })
@@ -674,5 +843,60 @@ pub fn run() {
 
     if let Err(e) = builder.run(tauri::generate_context!()) {
         eprintln!("Cabin desktop exited with error: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn fingerprint_detects_atomic_rename_replacement() {
+        let dir = std::env::temp_dir().join(format!("cabin-watch-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let target = dir.join("registry.json");
+        assert!(!file_fingerprint(&target).exists);
+
+        std::fs::write(&target, "{\"v\":1}").expect("write v1");
+        let fp1 = file_fingerprint(&target);
+        assert!(fp1.exists);
+
+        let tmp = dir.join("registry.json.tmp");
+        std::fs::write(&tmp, "{\"v\":2}").expect("write v2");
+        std::fs::rename(&tmp, &target).expect("atomic rename");
+        let fp2 = file_fingerprint(&target);
+        assert_ne!(fp1, fp2, "原子 rename 替换（即使字节长度相同）必须变更文件指纹");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_last_event_extracts_latest_mcp_record() {
+        let dir = std::env::temp_dir().join(format!("cabin-lastev-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let log = dir.join("events.jsonl");
+
+        let mut f = File::create(&log).expect("create log");
+        writeln!(
+            f,
+            r#"{{"ts":1,"caller":"cli","action":"start","cabin":"alpha","ok":true,"duration_ms":100,"summary":"started"}}"#
+        )
+        .expect("write line 1");
+        writeln!(
+            f,
+            r#"{{"ts":2,"caller":"mcp","action":"cabin_exec","cabin":"alpha","ok":true,"duration_ms":35,"summary":"$ ls"}}"#
+        )
+        .expect("write line 2");
+
+        let last = read_last_event(&log).expect("should read latest event");
+        assert_eq!(last.caller, "mcp");
+        assert_eq!(last.action, "cabin_exec");
+        assert_eq!(last.cabin.as_deref(), Some("alpha"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

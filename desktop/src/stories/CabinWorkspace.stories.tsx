@@ -102,7 +102,6 @@ const baseArgs: CabinWorkspaceProps = {
   onDismissBanner: noop,
   onStart: noop,
   onStop: noop,
-  onOpenTakeover: noop,
   onToggleLiveTile: noop,
   onCaptureThumb: noop,
   onOpenSystemScreenSharing: noop,
@@ -137,7 +136,13 @@ export const 运行中_外网断开降级_带重连条与按钮: Story = {
 
 export const 运行中_顶部带通知条_验证完整滚动不裁切: Story = {
   args: {
-    banner: { kind: "ok", text: "MCP 通信正常（2025-03-26 · 16 工具 · 68ms）" },
+    banner: {
+      kind: "ok",
+      text: "已拉起 macOS 系统屏幕共享（账号 admin），如需输入密码可点右侧复制",
+      actionLabel: "复制密码",
+      onAction: noop,
+    },
+    lastSyncNotice: "MCP 刚刚同步 · cabin_exec",
     networkState: MOCK_NET_DEGRADED,
   },
 };

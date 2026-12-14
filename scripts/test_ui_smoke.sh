@@ -46,22 +46,24 @@ print(walk(d["data"]["tree"]) or "")
 PY
 }
 
-SNAP="$(agent-desktop snapshot --app Cabin -i)"
+SNAP="$(agent-desktop snapshot --app Cabin)"
 python3 - "$SNAP" <<'PY'
 import json, sys
 d = json.loads(sys.argv[1])
 assert d.get("ok"), f"snapshot failed: {d}"
 names = []
 def walk(n):
-    if n.get("name"):
-        names.append(n["name"])
+    for k in ("name", "value"):
+        if n.get(k):
+            names.append(str(n[k]))
     for c in n.get("children", []):
         walk(c)
 walk(d["data"]["tree"])
 joined = " | ".join(names)
-for expected in ["新建计算舱", "Agent 与 MCP", "宿主机环境"]:
+assert "接管桌面" not in joined, f"发现已废弃的内嵌直接接管按钮: {joined}"
+for expected in ["新建计算舱", "Agent 与 MCP", "宿主机环境", "系统屏幕共享凭据", "剪贴板与跨舱传输指南"]:
     assert expected in joined, f"missing expected UI element '{expected}' in: {joined}"
-print(f"    ✅ WKWebView 无障碍树存活，共检测 {len(names)} 个可交互控件")
+print(f"    ✅ WKWebView 无障碍树存活，共检测 {len(names)} 个控件（含密码凭据与剪贴板指南，零直接接管残留）")
 PY
 
 if [ -n "$WID" ]; then

@@ -551,10 +551,41 @@ input[type="checkbox"] {
   color: var(--ink-primary);
 }
 
+.toast-text {
+  min-width: 0;
+  line-height: 1.45;
+}
+
+.toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.toast-action-btn {
+  height: 24px;
+  padding: 0 9px;
+}
+
 .toast.err {
   background: #fef2f2;
   border-color: rgba(185, 28, 28, 0.24);
   color: var(--status-err);
+}
+
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .net-alert-strip {
@@ -625,11 +656,31 @@ input[type="checkbox"] {
   flex-shrink: 0;
 }
 
+.hero-media-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
 .hero-viewport img,
-.hero-live {
+.hero-thumb-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  display: block;
+  cursor: pointer;
+}
+
+.hero-live {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
 }
 
@@ -1893,22 +1944,39 @@ input[type="checkbox"] {
   margin-top: 2px;
 }
 
-/* ================= LiveDesktop & Full-Window Takeover ================= */
+/* ================= LiveDesktop (Read-Only Viewport Monitor) ================= */
 .live-desktop-wrap {
   position: relative;
   width: 100%;
   height: 100%;
   background: #000000;
+  overflow: hidden;
 }
 
 .live-desktop-canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+  overflow: hidden;
 }
 
 .live-desktop-canvas > div {
   width: 100% !important;
   height: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: hidden !important;
+  background: #000000 !important;
+}
+
+.live-desktop-canvas canvas {
+  display: block !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  margin: auto !important;
+  object-fit: contain;
 }
 
 .live-desktop-status {
@@ -1924,69 +1992,159 @@ input[type="checkbox"] {
   font-size: 12.5px;
 }
 
-.takeover-shell {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  background: #000000;
-  display: flex;
-  flex-direction: column;
+/* ================= System Screen Sharing Credentials ================= */
+.cred-value-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
-.takeover-bar {
-  height: 46px;
-  padding: 0 18px 0 82px;
-  background: rgba(18, 18, 20, 0.94);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  color: #f4f4f5;
+.cred-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.cred-k {
+  color: var(--ink-tertiary);
+  font-size: 11px;
+}
+
+.cred-v {
+  color: var(--ink-primary);
+  font-weight: 560;
+  user-select: text;
+}
+
+.cred-icon-btn {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.cred-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+/* ================= Clipboard & Cross-Cabin Guide Card ================= */
+.clip-guide-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.clip-guide-head {
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  -webkit-app-region: drag;
+  background: var(--bg-subtle);
 }
 
-.takeover-info {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-  -webkit-app-region: no-drag;
-}
-
-.takeover-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  -webkit-app-region: no-drag;
-}
-
-.takeover-btn {
-  height: 27px;
-  padding: 0 11px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #f4f4f5;
-  font-size: 12px;
-  font-weight: 500;
+.clip-guide-title-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  cursor: pointer;
+  gap: 7px;
+  color: var(--ink-primary);
 }
 
-.takeover-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
+.clip-guide-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
-.takeover-btn.active {
-  background: #ffffff;
-  border-color: #ffffff;
-  color: #111113;
+.clip-diagram-wrap {
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--bg-canvas);
 }
 
-.takeover-stage {
-  flex: 1;
-  min-height: 0;
+.clip-diagram-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.clip-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--hairline);
+}
+
+@media (max-width: 760px) {
+  .clip-steps-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.clip-step {
+  background: var(--bg-canvas);
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.clip-step-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.clip-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--obsidian);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.clip-step-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.clip-step-desc {
+  margin: 0;
+  font-size: 11.8px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.clip-step-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentMcpView } from "./components/AgentMcpView";
 import {
@@ -14,8 +15,8 @@ import {
 import { HostEnvView } from "./components/HostEnvView";
 import { OnboardingView } from "./components/OnboardingView";
 import { Sidebar, type NavMode } from "./components/Sidebar";
-import { TakeoverOverlay } from "./components/TakeoverOverlay";
 import type {
+  BannerNotice,
   BootstrapReport,
   CabinEvent,
   CabinStatus,
@@ -27,7 +28,9 @@ import type {
   NetworkState,
   OverviewPayload,
   SkillTargetStatus,
+  StateChangePayload,
 } from "./types";
+import { callerLabel } from "./utils";
 
 export function App() {
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
@@ -35,22 +38,16 @@ export function App() {
   const [tab, setTab] = useState<InspectorTab>("overview");
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(
-    null
-  );
+  const [banner, setBanner] = useState<BannerNotice | null>(null);
+  const [lastSyncNotice, setLastSyncNotice] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(
     null
   );
 
-  // 实时预览与全窗接管
+  // 视口静态预览与只读实时画面
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [liveTiles, setLiveTiles] = useState<Record<string, EmbeddedVncSession>>({});
-  const [takeover, setTakeover] = useState<{
-    cabin: string;
-    session: EmbeddedVncSession;
-    viewOnly: boolean;
-  } | null>(null);
 
   // 网络、体检、审计流、交互式终端（含 cwd 目录记忆）、MCP & Skill & 初装自举
   const [networkStates, setNetworkStates] = useState<Record<string, NetworkState>>({});
@@ -66,16 +63,40 @@ export function App() {
   );
 
   const pollLock = useRef(false);
+  const activeCabinNameRef = useRef<string>("");
+  const liveTilesRef = useRef<Record<string, EmbeddedVncSession>>({});
+  const syncInFlightRef = useRef(false);
+  const syncPendingRef = useRef(false);
+  const lastThumbSyncAtRef = useRef<number>(0);
 
-  const notify = useCallback((kind: "ok" | "err", text: string) => {
-    setBanner({ kind, text });
-  }, []);
+  const notify = useCallback(
+    (
+      kind: "ok" | "err",
+      text: string,
+      action?: { label: string; onClick: () => void }
+    ) => {
+      setBanner({
+        kind,
+        text,
+        actionLabel: action?.label,
+        onAction: action?.onClick,
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!banner || banner.kind === "err") return;
-    const t = window.setTimeout(() => setBanner(null), 4500);
+    const ms = banner.actionLabel ? 9000 : 4500;
+    const t = window.setTimeout(() => setBanner(null), ms);
     return () => window.clearTimeout(t);
   }, [banner]);
+
+  useEffect(() => {
+    if (!lastSyncNotice) return;
+    const t = window.setTimeout(() => setLastSyncNotice(null), 6500);
+    return () => window.clearTimeout(t);
+  }, [lastSyncNotice]);
 
   const loadMcpAndSkills = useCallback(async () => {
     try {
@@ -119,6 +140,22 @@ export function App() {
       try {
         const data = await invoke<OverviewPayload>("get_overview");
         setOverview(data);
+        // 若某计算舱被外部（如 MCP/CLI）停止或删除，自动回收其残留的只读实时流会话
+        const runningSet = new Set(
+          data.cabins.filter((c) => c.running).map((c) => c.name)
+        );
+        setLiveTiles((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const key of Object.keys(next)) {
+            if (!runningSet.has(key)) {
+              delete next[key];
+              changed = true;
+              void invoke("close_embedded_vnc", { name: key }).catch(() => {});
+            }
+          }
+          return changed ? next : prev;
+        });
         setNav((prev) => {
           if (prev.kind !== "cabin") return prev;
           if (prev.name && data.cabins.some((c) => c.name === prev.name)) {
@@ -139,8 +176,10 @@ export function App() {
             void loadNetworkState(c.name);
           }
         }
+        return data;
       } catch (e) {
-        notify("err", String(e));
+        if (!silent) notify("err", String(e));
+        return null;
       } finally {
         if (!silent) setLoading(false);
       }
@@ -158,10 +197,121 @@ export function App() {
       ? overview?.cabins.find((c) => c.name === nav.name) ?? null
       : null;
 
-  // 后台刷新当前运行舱缩略图与网络状态
+  useEffect(() => {
+    activeCabinNameRef.current = activeCabin?.name ?? "";
+  }, [activeCabin?.name]);
+
+  useEffect(() => {
+    liveTilesRef.current = liveTiles;
+  }, [liveTiles]);
+
+  // 跨进程实时同步核心：监听 Rust 后端推送的 MCP / CLI / Supervisor 状态变更 + 窗口聚焦兜底
+  const syncFromExternal = useCallback(
+    async (payload?: StateChangePayload) => {
+      if (syncInFlightRef.current) {
+        syncPendingRef.current = true;
+        return;
+      }
+      syncInFlightRef.current = true;
+      try {
+        const latest = payload?.latest_event;
+        if (latest && (latest.caller === "mcp" || latest.caller === "cli")) {
+          setLastSyncNotice(
+            `${callerLabel(latest.caller)} 刚刚同步 · ${latest.action}`
+          );
+        }
+
+        const data = await loadOverview(true);
+        const targetName =
+          activeCabinNameRef.current || data?.cabins[0]?.name || "";
+        if (targetName) {
+          void loadEvents(targetName);
+        }
+
+        // 若外部刚对当前运行舱执行了命令/截屏等操作，立即补刷最新画面帧（1.5s 节流保护）
+        const activeAfter = data?.cabins.find((c) => c.name === targetName);
+        const now = Date.now();
+        if (
+          activeAfter?.running &&
+          !liveTilesRef.current[activeAfter.name] &&
+          !pollLock.current &&
+          now - lastThumbSyncAtRef.current >= 1500
+        ) {
+          lastThumbSyncAtRef.current = now;
+          pollLock.current = true;
+          invoke<string>("capture_cabin_thumb", { name: activeAfter.name })
+            .then((url) =>
+              setThumbs((p) => ({ ...p, [activeAfter.name]: url }))
+            )
+            .catch(() => {})
+            .finally(() => {
+              pollLock.current = false;
+            });
+        }
+      } finally {
+        syncInFlightRef.current = false;
+        if (syncPendingRef.current) {
+          syncPendingRef.current = false;
+          void syncFromExternal();
+        }
+      }
+    },
+    [loadOverview, loadEvents]
+  );
+
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let debounceTimer: number | null = null;
+    let disposed = false;
+
+    const scheduleSync = (payload?: StateChangePayload) => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        void syncFromExternal(payload);
+      }, 120);
+    };
+
+    void listen<StateChangePayload>("cabin:state-changed", (event) => {
+      if (!disposed) {
+        scheduleSync(event.payload);
+      }
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {});
+
+    const onWindowFocus = () => scheduleSync();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        scheduleSync();
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      disposed = true;
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+      }
+      unlisten?.();
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [syncFromExternal]);
+
+  // 后台刷新当前运行舱缩略图
   useEffect(() => {
     if (!activeCabin || !activeCabin.running) return;
-    if (takeover?.cabin === activeCabin.name || liveTiles[activeCabin.name]) return;
+    if (liveTiles[activeCabin.name]) return;
 
     let cancelled = false;
     const capture = async () => {
@@ -186,7 +336,7 @@ export function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activeCabin?.name, activeCabin?.running, takeover?.cabin, liveTiles]);
+  }, [activeCabin?.name, activeCabin?.running, liveTiles]);
 
   // 切换 Tab 时按需加载体检/审计流
   useEffect(() => {
@@ -232,14 +382,23 @@ export function App() {
     }
   }
 
-  async function handleOpenTakeover(name: string) {
-    setBusyKey(`vnc-${name}`);
+  async function handleOpenSystemScreenSharing(cabin: CabinStatus) {
+    setBusyKey(`desktop-${cabin.name}`);
     setBanner(null);
     try {
-      const session = await invoke<EmbeddedVncSession>("open_embedded_vnc", { name });
-      setTakeover({ cabin: name, session, viewOnly: false });
+      await invoke<string>("open_cabin_desktop", { name: cabin.name });
+      const user = cabin.ssh_user || "admin";
+      const pass = cabin.vnc_password || "admin";
+      notify(
+        "ok",
+        `已拉起 macOS 系统屏幕共享（账号 ${user}），如需输入密码可点右侧复制`,
+        {
+          label: "复制密码",
+          onClick: () => copyText(pass, "已复制系统屏幕共享密码"),
+        }
+      );
     } catch (e) {
-      notify("err", `连接计算舱桌面失败：${String(e)}`);
+      notify("err", `打开系统屏幕共享失败：${String(e)}`);
     } finally {
       setBusyKey(null);
     }
@@ -263,15 +422,6 @@ export function App() {
       notify("err", `开启实时画面失败：${String(e)}`);
     } finally {
       setBusyKey(null);
-    }
-  }
-
-  async function handleCloseTakeover() {
-    if (!takeover) return;
-    const target = takeover.cabin;
-    setTakeover(null);
-    if (!liveTiles[target]) {
-      await invoke("close_embedded_vnc", { name: target }).catch(() => {});
     }
   }
 
@@ -505,6 +655,7 @@ export function App() {
             tab={tab}
             busyKey={busyKey}
             banner={banner}
+            lastSyncNotice={lastSyncNotice}
             activeCount={activeCount}
             maxActive={maxActive}
             runningOtherName={
@@ -532,7 +683,6 @@ export function App() {
                 if (tab === "activity") void loadEvents(activeCabin.name);
               })
             }
-            onOpenTakeover={() => void handleOpenTakeover(activeCabin.name)}
             onToggleLiveTile={() => void handleToggleLiveTile(activeCabin.name)}
             onCaptureThumb={() =>
               void invoke<string>("capture_cabin_thumb", {
@@ -542,9 +692,7 @@ export function App() {
                 .catch((e) => notify("err", String(e)))
             }
             onOpenSystemScreenSharing={() =>
-              void invoke("open_cabin_desktop", { name: activeCabin.name }).catch(
-                (e) => notify("err", String(e))
-              )
+              void handleOpenSystemScreenSharing(activeCabin)
             }
             onOpenSshTerminal={() =>
               void invoke("open_ssh_terminal", { name: activeCabin.name })
@@ -673,23 +821,6 @@ export function App() {
         busy={busyKey !== null}
         onClose={() => setConfirmDialog(null)}
       />
-
-      {takeover && (
-        <TakeoverOverlay
-          cabin={takeover.cabin}
-          session={takeover.session}
-          viewOnly={takeover.viewOnly}
-          onToggleViewOnly={() =>
-            setTakeover((t) => (t ? { ...t, viewOnly: !t.viewOnly } : null))
-          }
-          onOpenSystemScreenSharing={() =>
-            void invoke("open_cabin_desktop", { name: takeover.cabin }).catch(
-              (e) => notify("err", String(e))
-            )
-          }
-          onClose={() => void handleCloseTakeover()}
-        />
-      )}
     </div>
   );
 }

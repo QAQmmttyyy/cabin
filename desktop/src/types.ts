@@ -20,6 +20,7 @@ export interface CabinStatus {
   ssh_user: string;
   ip?: string | null;
   vnc_url?: string | null;
+  vnc_password: string;
   isolate_audio: boolean;
   isolate_clipboard: boolean;
   snapshots: SnapshotRecord[];
@@ -57,6 +58,18 @@ export interface CabinEvent {
   ok: boolean;
   duration_ms: number;
   summary: string;
+}
+
+export interface StateChangePayload {
+  reason: "registry" | "events" | "runtime" | string;
+  latest_event?: CabinEvent | null;
+}
+
+export interface BannerNotice {
+  kind: "ok" | "err";
+  text: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export interface McpClientStatus {

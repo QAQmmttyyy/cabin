@@ -5,11 +5,12 @@ import {
   IconClock,
   IconCopy,
   IconDisplay,
-  IconExpand,
   IconExternal,
   IconEye,
+  IconEyeOff,
   IconFolder,
   IconGlobe,
+  IconKey,
   IconPlay,
   IconRefresh,
   IconShield,
@@ -18,7 +19,9 @@ import {
   IconTrash,
 } from "../Icons";
 import { LiveDesktop } from "../LiveDesktop";
+import { ClipboardGuideCard } from "./ClipboardGuideCard";
 import type {
+  BannerNotice,
   CabinEvent,
   CabinStatus,
   EmbeddedVncSession,
@@ -52,7 +55,8 @@ export interface CabinWorkspaceProps {
   cabin: CabinStatus;
   tab: InspectorTab;
   busyKey: string | null;
-  banner: { kind: "ok" | "err"; text: string } | null;
+  banner: BannerNotice | null;
+  lastSyncNotice?: string | null;
   activeCount: number;
   maxActive: number;
   runningOtherName?: string | null;
@@ -68,7 +72,6 @@ export interface CabinWorkspaceProps {
   onDismissBanner: () => void;
   onStart: () => void;
   onStop: () => void;
-  onOpenTakeover: () => void;
   onToggleLiveTile: () => void;
   onCaptureThumb: () => void;
   onOpenSystemScreenSharing: () => void;
@@ -97,6 +100,7 @@ export function CabinWorkspace({
   tab,
   busyKey,
   banner,
+  lastSyncNotice,
   activeCount,
   maxActive,
   runningOtherName,
@@ -112,7 +116,6 @@ export function CabinWorkspace({
   onDismissBanner,
   onStart,
   onStop,
-  onOpenTakeover,
   onToggleLiveTile,
   onCaptureThumb,
   onOpenSystemScreenSharing,
@@ -132,10 +135,12 @@ export function CabinWorkspace({
   const [snapNote, setSnapNote] = useState("");
   const [termCmd, setTermCmd] = useState("");
   const [termHistoryIdx, setTermHistoryIdx] = useState(-1);
+  const [showVncPassword, setShowVncPassword] = useState(false);
   const termScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setTermHistoryIdx(-1);
+    setShowVncPassword(false);
   }, [cabin.name]);
 
   useEffect(() => {
@@ -149,6 +154,8 @@ export function CabinWorkspace({
   const scenario = getScenarioDisplay(cabin.blueprint);
   const diskText = formatDiskUsage(cabin.disk_size_gb, cabin.disk_quota_gb);
   const sshUser = cabin.ssh_user || "admin";
+  const vncPassword = cabin.vnc_password || "admin";
+  const maskedPassword = "•".repeat(Math.max(5, vncPassword.length));
 
   const submitCommand = (raw: string) => {
     const cmd = raw.trim();
@@ -168,6 +175,12 @@ export function CabinWorkspace({
               <span className={`dot ${cabin.running ? "running" : "stopped"}`} />
               {cabin.running ? "运行中" : "已停止"}
             </span>
+            {lastSyncNotice && (
+              <span className="sync-pill" title="已与 MCP / CLI 状态实时同步">
+                <span className="dot running" />
+                {lastSyncNotice}
+              </span>
+            )}
           </div>
           <div className="topbar-meta">
             <span>{scenario.title}</span>
@@ -191,10 +204,11 @@ export function CabinWorkspace({
                 type="button"
                 className="btn btn-primary"
                 disabled={isBusy}
-                onClick={onOpenTakeover}
+                onClick={onOpenSystemScreenSharing}
+                title="使用 macOS 原生屏幕共享窗口接管计算舱桌面"
               >
-                <IconExpand size={13} />
-                接管桌面
+                <IconExternal size={13} />
+                {busyKey === `desktop-${cabin.name}` ? "打开中…" : "屏幕共享"}
               </button>
               <button
                 type="button"
@@ -270,16 +284,28 @@ export function CabinWorkspace({
       {banner && (
         <div className="toast-wrap">
           <div className={`toast ${banner.kind}`}>
-            <span>{banner.text}</span>
-            <button
-              type="button"
-              className="btn-icon"
-              style={{ width: 22, height: 22 }}
-              onClick={onDismissBanner}
-              aria-label="关闭提示"
-            >
-              ×
-            </button>
+            <span className="toast-text">{banner.text}</span>
+            <div className="toast-actions">
+              {banner.actionLabel && banner.onAction && (
+                <button
+                  type="button"
+                  className="btn btn-sm toast-action-btn"
+                  onClick={banner.onAction}
+                >
+                  <IconCopy size={11} />
+                  {banner.actionLabel}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-icon"
+                style={{ width: 22, height: 22 }}
+                onClick={onDismissBanner}
+                aria-label="关闭提示"
+              >
+                ×
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -290,24 +316,28 @@ export function CabinWorkspace({
           <div className="hero-viewport">
             {cabin.running ? (
               liveTile ? (
-                <LiveDesktop
-                  session={liveTile}
-                  viewOnly={true}
-                  className="hero-live"
-                  onDoubleClick={onOpenTakeover}
-                />
+                <div className="hero-media-layer">
+                  <LiveDesktop
+                    session={liveTile}
+                    className="hero-live"
+                    onDoubleClick={onOpenSystemScreenSharing}
+                  />
+                </div>
               ) : thumbUrl ? (
-                <img
-                  src={thumbUrl}
-                  alt={`${cabin.name} 实时预览`}
-                  onClick={onOpenTakeover}
-                  style={{ cursor: "pointer" }}
-                />
+                <div className="hero-media-layer">
+                  <img
+                    src={thumbUrl}
+                    alt={`${cabin.name} 实时预览`}
+                    className="hero-thumb-img"
+                    onClick={onOpenSystemScreenSharing}
+                    title="点击通过 macOS 系统屏幕共享接管桌面"
+                  />
+                </div>
               ) : (
                 <div className="viewport-standby">
                   <div className="standby-title">正在同步舱内画面…</div>
                   <div className="standby-sub">
-                    运行中 · {cabin.ip || "分配地址中"} · 点击右下角「接管桌面」随时介入操作
+                    运行中 · {cabin.ip || "分配地址中"} · 点击右下角「屏幕共享」通过 macOS 原生窗口接管操作
                   </div>
                 </div>
               )
@@ -374,18 +404,11 @@ export function CabinWorkspace({
                   <button
                     type="button"
                     className="hud-btn primary"
-                    onClick={onOpenTakeover}
-                  >
-                    <IconExpand size={12} />
-                    接管桌面
-                  </button>
-                  <button
-                    type="button"
-                    className="hud-btn"
                     onClick={onOpenSystemScreenSharing}
-                    title="使用 macOS 原生屏幕共享窗口打开"
+                    title="使用 macOS 原生屏幕共享窗口接管桌面"
                   >
                     <IconExternal size={12} />
+                    屏幕共享
                   </button>
                 </div>
               </div>
@@ -436,76 +459,148 @@ export function CabinWorkspace({
           </nav>
 
           {tab === "overview" && (
-            <div className="group-card">
-              <div className="group-row">
-                <span className="group-row-label">虚拟实例与使用场景</span>
-                <span className="group-row-value">
-                  <span>{scenario.title}</span>
-                  <span style={{ color: "var(--text-tertiary)" }}>·</span>
-                  <span className="mono">{cabin.vm_name}</span>
-                </span>
-              </div>
-              <div className="group-row">
-                <span className="group-row-label">计算资源与磁盘占用</span>
-                <span className="group-row-value mono">
-                  {cabin.cpu} 核 CPU · {(cabin.memory_mb / 1024).toFixed(1)} GB 内存 · 磁盘{" "}
-                  {diskText}
-                </span>
-              </div>
-              <div className="group-row">
-                <span className="group-row-label">内网地址与外网状态</span>
-                <span className="group-row-value">
-                  <span className="mono">{cabin.ip || "未运行"}</span>
-                  {cabin.running && networkState && (
-                    <>
-                      <span
-                        className={`status-tag ${networkState.online ? "ok" : "warn"}`}
-                      >
-                        <span
-                          className={`dot ${networkState.online ? "running" : "warn"}`}
-                        />
-                        {networkState.summary}
-                      </span>
-                      {!networkState.online && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={busyKey === `net-${cabin.name}`}
-                          onClick={onHealNetwork}
-                        >
-                          {busyKey === `net-${cabin.name}` ? "重连中…" : "重新连接"}
-                        </button>
-                      )}
-                    </>
-                  )}
-                </span>
-              </div>
-              <div className="group-row">
-                <span className="group-row-label">硬件隔离策略</span>
-                <span className="group-row-value">
-                  无窗后台 · {cabin.isolate_audio ? "音频隔离" : "共享音频"} ·{" "}
-                  {cabin.isolate_clipboard ? "剪贴板隔离" : "共享剪贴板"}
-                </span>
-              </div>
-              <div className="group-row">
-                <span className="group-row-label">
-                  宿主机 ↔ 舱内共享收件箱
-                  <span className="group-row-hint">
-                    舱内挂载路径：/Volumes/My Shared Files/inbox
+            <>
+              <div className="group-card">
+                <div className="group-row">
+                  <span className="group-row-label">虚拟实例与使用场景</span>
+                  <span className="group-row-value">
+                    <span>{scenario.title}</span>
+                    <span style={{ color: "var(--text-tertiary)" }}>·</span>
+                    <span className="mono">{cabin.vm_name}</span>
                   </span>
-                </span>
-                <span className="group-row-value">
-                  <span className="mono">{cabin.artifacts_dir}</span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={onOpenArtifacts}
-                  >
-                    在访达中显示
-                  </button>
-                </span>
+                </div>
+                <div className="group-row">
+                  <span className="group-row-label">计算资源与磁盘占用</span>
+                  <span className="group-row-value mono">
+                    {cabin.cpu} 核 CPU · {(cabin.memory_mb / 1024).toFixed(1)} GB 内存 · 磁盘{" "}
+                    {diskText}
+                  </span>
+                </div>
+                <div className="group-row">
+                  <span className="group-row-label">内网地址与外网状态</span>
+                  <span className="group-row-value">
+                    <span className="mono">{cabin.ip || "未运行"}</span>
+                    {cabin.running && networkState && (
+                      <>
+                        <span
+                          className={`status-tag ${networkState.online ? "ok" : "warn"}`}
+                        >
+                          <span
+                            className={`dot ${networkState.online ? "running" : "warn"}`}
+                          />
+                          {networkState.summary}
+                        </span>
+                        {!networkState.online && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busyKey === `net-${cabin.name}`}
+                            onClick={onHealNetwork}
+                          >
+                            {busyKey === `net-${cabin.name}` ? "重连中…" : "重新连接"}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </span>
+                </div>
+                <div className="group-row">
+                  <span className="group-row-label">
+                    系统屏幕共享凭据
+                    <span className="group-row-hint">
+                      {cabin.vnc_url
+                        ? `${cabin.vnc_url} · 弹窗认证时输入下方账号密码`
+                        : "启动计算舱后点击「屏幕共享」呼出 macOS 原生接管窗口"}
+                    </span>
+                  </span>
+                  <span className="group-row-value cred-value-wrap">
+                    <span className="cred-chip">
+                      <span className="cred-k">账号</span>
+                      <span className="mono cred-v">{sshUser}</span>
+                    </span>
+                    <span className="cred-chip">
+                      <IconKey size={11} />
+                      <span className="cred-k">密码</span>
+                      <span
+                        className="mono cred-v"
+                        data-testid="vnc-password-value"
+                      >
+                        {showVncPassword ? vncPassword : maskedPassword}
+                      </span>
+                      <button
+                        type="button"
+                        className="cred-icon-btn"
+                        onClick={() => setShowVncPassword((v) => !v)}
+                        title={showVncPassword ? "隐藏密码" : "显示密码"}
+                        aria-label={showVncPassword ? "隐藏密码" : "显示密码"}
+                      >
+                        {showVncPassword ? (
+                          <IconEyeOff size={12} />
+                        ) : (
+                          <IconEye size={12} />
+                        )}
+                      </button>
+                    </span>
+                    {onCopyText && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          onCopyText(vncPassword, "已复制系统屏幕共享密码")
+                        }
+                      >
+                        <IconCopy size={11} />
+                        复制密码
+                      </button>
+                    )}
+                    {cabin.running && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={isBusy}
+                        onClick={onOpenSystemScreenSharing}
+                      >
+                        <IconExternal size={11} />
+                        打开
+                      </button>
+                    )}
+                  </span>
+                </div>
+                <div className="group-row">
+                  <span className="group-row-label">硬件隔离策略</span>
+                  <span className="group-row-value">
+                    无窗后台 · {cabin.isolate_audio ? "音频隔离" : "共享音频"} ·{" "}
+                    {cabin.isolate_clipboard ? "剪贴板隔离" : "共享剪贴板"}
+                  </span>
+                </div>
+                <div className="group-row">
+                  <span className="group-row-label">
+                    宿主机 ↔ 舱内共享收件箱
+                    <span className="group-row-hint">
+                      舱内挂载路径：/Volumes/My Shared Files/inbox
+                    </span>
+                  </span>
+                  <span className="group-row-value">
+                    <span className="mono">{cabin.artifacts_dir}</span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={onOpenArtifacts}
+                    >
+                      在访达中显示
+                    </button>
+                  </span>
+                </div>
               </div>
-            </div>
+
+              <ClipboardGuideCard
+                isolateClipboard={cabin.isolate_clipboard}
+                running={cabin.running}
+                onOpenSystemScreenSharing={onOpenSystemScreenSharing}
+                onOpenArtifacts={onOpenArtifacts}
+                onCopyText={onCopyText}
+              />
+            </>
           )}
 
           {tab === "activity" && (

@@ -66,6 +66,32 @@ export const IconEye = (p: IconProps) => (
   </Base>
 );
 
+export const IconEyeOff = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M10.7 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.2 17.2 0 0 1-3.3 4.3" />
+    <path d="M6.6 6.6A16.5 16.5 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.6-1.1" />
+    <path d="M14.1 14.1a3 3 0 0 1-4.2-4.2" />
+    <path d="M3 3l18 18" />
+  </Base>
+);
+
+export const IconKey = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="8" cy="15" r="4" />
+    <path d="M10.85 12.15 19 4" />
+    <path d="M18 5l2 2" />
+    <path d="M15 8l2 2" />
+  </Base>
+);
+
+export const IconClipboard = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="8" y="2.5" width="8" height="3.5" rx="1" />
+    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+    <path d="M9 12h6M9 16h4" />
+  </Base>
+);
+
 export const IconCamera = (p: IconProps) => (
   <Base {...p}>
     <path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8Z" />
