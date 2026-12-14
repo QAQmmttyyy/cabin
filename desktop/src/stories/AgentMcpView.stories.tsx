@@ -85,7 +85,7 @@ const meta: Meta<typeof McpFrame> = {
   title: "生态接入/AgentMcpView",
   component: McpFrame,
   args: {
-    cabinBin: "/Users/tianyu/.local/bin/cabin",
+    cabinBin: "/Users/demo/.local/bin/cabin",
     clients: MOCK_MCP_CLIENTS,
     skillTargets: MOCK_SKILL_TARGETS,
     probe: null,

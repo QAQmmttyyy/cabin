@@ -79,7 +79,7 @@ export const MOCK_CABIN_RUNNING: CabinStatus = {
   vnc_password: "admin",
   isolate_audio: true,
   isolate_clipboard: true,
-  artifacts_dir: "/Users/tianyu/.cabin/artifacts/chatfly-dev",
+  artifacts_dir: "/Users/demo/.cabin/artifacts/chatfly-dev",
   snapshots: [
     {
       tag: "clean-base",
@@ -109,7 +109,7 @@ export const MOCK_CABIN_STOPPED: CabinStatus = {
   vnc_url: null,
   disk_size_gb: "28.4",
   disk_quota_gb: 50,
-  artifacts_dir: "/Users/tianyu/.cabin/artifacts/flyagent-dev",
+  artifacts_dir: "/Users/demo/.cabin/artifacts/flyagent-dev",
   snapshots: [],
 };
 
@@ -236,7 +236,7 @@ export const MOCK_MCP_CLIENTS: McpClientStatus[] = [
     category: "CLI Agent",
     installed: true,
     configured: true,
-    config_path: "/Users/tianyu/.claude.json",
+    config_path: "/Users/demo/.claude.json",
     supports_auto_config: true,
     detail: "通过 stdio MCP 接入全部计算舱工具、桌面视觉截屏与资源订阅",
   },
@@ -246,7 +246,7 @@ export const MOCK_MCP_CLIENTS: McpClientStatus[] = [
     category: "AI IDE",
     installed: true,
     configured: false,
-    config_path: "/Users/tianyu/.cursor/mcp.json",
+    config_path: "/Users/demo/.cursor/mcp.json",
     supports_auto_config: true,
     detail: "写入 ~/.cursor/mcp.json 后，Composer / Agent 可直接调度计算舱",
   },
@@ -257,7 +257,7 @@ export const MOCK_MCP_CLIENTS: McpClientStatus[] = [
     installed: false,
     configured: false,
     config_path:
-      "/Users/tianyu/Library/Application Support/Claude/claude_desktop_config.json",
+      "/Users/demo/Library/Application Support/Claude/claude_desktop_config.json",
     supports_auto_config: true,
     detail: "标准 macOS MCP 配置，重启 Claude Desktop 生效",
   },
@@ -267,7 +267,7 @@ export const MOCK_MCP_CLIENTS: McpClientStatus[] = [
     category: "CLI Agent",
     installed: false,
     configured: false,
-    config_path: "/Users/tianyu/.codex/config.toml",
+    config_path: "/Users/demo/.codex/config.toml",
     supports_auto_config: true,
     detail: "自动写入 ~/.codex/config.toml 的 [mcp_servers.cabin] 段落",
   },
@@ -277,7 +277,7 @@ export const MOCK_SKILL_TARGETS: SkillTargetStatus[] = [
   {
     id: "agents-standard",
     name: "通用 Agent Skills 目录",
-    path: "/Users/tianyu/.agents/skills/cabin/SKILL.md",
+    path: "/Users/demo/.agents/skills/cabin/SKILL.md",
     installed: true,
     up_to_date: true,
     detail: "Open Agent Skills 通用路径（Claude Code / Codex / OpenCode / Pi 等跨工具共享）",
@@ -285,7 +285,7 @@ export const MOCK_SKILL_TARGETS: SkillTargetStatus[] = [
   {
     id: "claude-skills",
     name: "Claude Code Skills",
-    path: "/Users/tianyu/.claude/skills/cabin/SKILL.md",
+    path: "/Users/demo/.claude/skills/cabin/SKILL.md",
     installed: false,
     up_to_date: false,
     detail: "Claude Code 用户级自定义技能目录",
@@ -293,7 +293,7 @@ export const MOCK_SKILL_TARGETS: SkillTargetStatus[] = [
   {
     id: "pi-skills",
     name: "Pi Agent Skills",
-    path: "/Users/tianyu/.pi/agent/skills/cabin/SKILL.md",
+    path: "/Users/demo/.pi/agent/skills/cabin/SKILL.md",
     installed: true,
     up_to_date: false,
     detail: "Pi 编码代理本地技能目录",
@@ -307,32 +307,32 @@ export const MOCK_BOOTSTRAP_REPORT: BootstrapReport = {
       id: "home_dirs",
       label: "初始化 Cabin 本地数据与收件箱目录",
       ok: true,
-      detail: "/Users/tianyu/.cabin",
+      detail: "/Users/demo/.cabin",
     },
     {
       id: "ssh_key",
       label: "免密 SSH 私钥",
       ok: true,
-      detail: "已就绪（/Users/tianyu/.ssh/chatfly_e2e_ed25519）",
+      detail: "已就绪（/Users/demo/.ssh/chatfly_e2e_ed25519）",
     },
     {
       id: "skill",
       label: "安装通用 Cabin Agent Skill",
       ok: true,
-      detail: "/Users/tianyu/.agents/skills/cabin/SKILL.md",
+      detail: "/Users/demo/.agents/skills/cabin/SKILL.md",
     },
     {
       id: "cli",
       label: "CLI 与本地 MCP 服务入口",
       ok: true,
-      detail: "已就绪（/Users/tianyu/.local/bin/cabin）",
+      detail: "已就绪（/Users/demo/.local/bin/cabin）",
     },
   ],
 };
 
 export const MOCK_MCP_PROBE_OK: McpProbeResult = {
   ok: true,
-  binary_path: "/Users/tianyu/.local/bin/cabin",
+  binary_path: "/Users/demo/.local/bin/cabin",
   protocol_version: "2025-03-26",
   tool_count: 16,
   resource_count: 4,
@@ -343,7 +343,7 @@ export const MOCK_MCP_PROBE_OK: McpProbeResult = {
 
 export const MOCK_MCP_PROBE_ERR: McpProbeResult = {
   ok: false,
-  binary_path: "/Users/tianyu/.local/bin/cabin",
+  binary_path: "/Users/demo/.local/bin/cabin",
   protocol_version: "",
   tool_count: 0,
   resource_count: 0,
@@ -353,11 +353,11 @@ export const MOCK_MCP_PROBE_ERR: McpProbeResult = {
 };
 
 export const MOCK_DOCTOR_OK: DoctorReport = {
-  cabin_home: "/Users/tianyu/.cabin",
+  cabin_home: "/Users/demo/.cabin",
   host_arch: "aarch64",
   host_memory_gb: 16,
   disk_free_gb: 145,
-  tart_bin: "/Users/tianyu/.local/bin/tart",
+  tart_bin: "/Users/demo/.local/bin/tart",
   tart_version: "2.43.0",
   max_active_cabins: 1,
   running_vms: ["cabin-chatfly-dev"],
@@ -369,9 +369,9 @@ export const MOCK_DOCTOR_OK: DoctorReport = {
   registered_cabins: 2,
   checks: [
     { id: "arch", label: "Apple Silicon 虚拟化", status: "ok", detail: "架构 aarch64 · 宿主机内存 16 GB" },
-    { id: "tart", label: "Tart 虚拟化底座", status: "ok", detail: "v2.43.0 (/Users/tianyu/.local/bin/tart)" },
+    { id: "tart", label: "Tart 虚拟化底座", status: "ok", detail: "v2.43.0 (/Users/demo/.local/bin/tart)" },
     { id: "ssh_scp", label: "SSH / SCP 通信通道", status: "ok", detail: "系统 ssh 与 scp 均可用" },
-    { id: "ssh_key", label: "默认免密登录私钥", status: "ok", detail: "/Users/tianyu/.ssh/chatfly_e2e_ed25519" },
+    { id: "ssh_key", label: "默认免密登录私钥", status: "ok", detail: "/Users/demo/.ssh/chatfly_e2e_ed25519" },
     { id: "screen_sharing", label: "原生屏幕共享（人工接管）", status: "ok", detail: "macOS Screen Sharing.app 就绪" },
     { id: "base_images", label: "本地系统镜像", status: "ok", detail: "已就绪 3 个可用镜像" },
     { id: "disk_space", label: "宿主机可用磁盘空间", status: "ok", detail: "剩余 145 GB" },
