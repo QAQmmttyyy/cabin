@@ -1,0 +1,127 @@
+<p align="left">
+  <img src="desktop/src/cabin-icon.png" width="52" height="52" alt="Cabin 图标" />
+</p>
+
+# Cabin
+
+**面向 AI Agent 的独立隔离 macOS 计算舱。**
+
+[English](README.md) · 简体中文
+
+`Apple Silicon` · `macOS 13+` · `Apple Virtualization.framework (via Tart)` · `Rust + Tauri v2`
+
+Cabin 为每个项目分配一台后台运行的独立 macOS 虚拟机——屏幕、键鼠、音频、剪贴板默认与宿主机隔离。Agent 可以在舱内构建应用、跑桌面端与音频 E2E 测试、截取真实桌面画面，全程不干扰宿主机当前工作。
+
+<p>
+  <img src="docs/assets/cabin-workspace.png" alt="Cabin 桌面总控台：实时视口预览、硬件隔离策略与屏幕共享凭据" />
+</p>
+
+## 核心机制与人机边界
+
+- **默认硬件四隔离**：计算舱以 `--no-graphics --no-audio --no-clipboard` 启动。舱内任何 GUI 点击、窗口聚焦或音频播放，都不会抢占宿主机光标、焦点和扬声器。
+- **Agent 执行，人类监督**：Agent 通过 `cabin` CLI、标准 stdio MCP（`cabin mcp`）或 `SKILL.md` 调度计算舱；`Cabin.app` 桌面端负责实时画面监控、操作审计、一键拉起 macOS 原生屏幕共享（`vnc://`）人工接管，以及从共享收件箱 `~/.cabin/artifacts/<name>/`（舱内挂载为 `/Volumes/My Shared Files/inbox`）提取产物。
+- **APFS 秒级快照与配额守卫**：高风险操作前随时创建写时复制快照并秒级回滚（`cabin snapshot` / `cabin rollback`）。宿主机默认活跃上限为 16 GB 内存 1 台、32 GB+ 内存 2 台，配合 `--switch` 自动停旧拉新。
+- **宿主机代理桥接与风险拦截**：自动探测宿主机 HTTP/SOCKS 代理并同步到舱内（`cabin net-sync`）；若宿主机存在活跃本地回环代理，冷启动或运行期代理变更会触发保护拦截，需显式确认后放行。
+
+## 桌面端总控台
+
+| 内置 SSH 终端（保留 `cd` 目录、耗时与退出码） | Agent、MCP 与 Skill 接入（实时 stdio 握手） |
+| --- | --- |
+| <img src="docs/assets/cabin-terminal.png" alt="Cabin 桌面端内置交互式终端" /> | <img src="docs/assets/cabin-agent-mcp.png" alt="Cabin Agent、MCP 握手探测与客户端一键配置界面" /> |
+
+- **工作区标签页**：概览、活动日志（统一聚合 `MCP / CLI / 总控台 / 守护` 事件流）、快照、环境体检（`cabin check`）与终端。
+- **Agent 与 MCP**：内置端到端 stdio 握手验证（`2025-03-26`），可原子写入 Claude Code、Cursor、Claude Desktop、Codex 配置且保留原有条目，同时支持 `SKILL.md` 一键安装与引导 Prompt 复制。
+- **宿主机环境**：集中查看 `cabin doctor` 体检项、内存与磁盘余量，以及宿主机代理保护状态。
+
+## 环境要求与构建
+
+前置依赖：Apple Silicon Mac（macOS 13+）、[Tart](https://tart.run/)（`brew install cirruslabs/cli/tart`）、Rust 工具链，以及本地准备好的 macOS 基础镜像；构建 `Cabin.app` 另需 Node.js 20+。
+
+```bash
+# 安装 Rust CLI（cabin）
+cargo install --path crates/cabin-cli
+
+# 可选：构建 macOS 桌面应用（Cabin.app）
+cd desktop && npm install && npm run tauri build
+```
+
+## 快速开始
+
+```bash
+# 1. 初始化 ~/.cabin、免密 Ed25519 SSH 密钥并安装 Cabin Skill
+cabin setup
+
+# 2. 检查 Tart、活跃配额、磁盘空间与可用底座镜像
+cabin doctor
+
+# 3. 基于 APFS 克隆创建隔离计算舱（内置场景：macos-gui-audio | macos-dev）
+cabin create my-app-dev --blueprint macos-gui-audio --cpu 2 --memory 4096
+
+# 4. 后台静默启动（达到活跃配额时加 --switch 自动停旧拉新）
+cabin start my-app-dev --switch
+
+# 5. 在舱内执行命令或向舱内 Agent 派发任务
+cabin exec my-app-dev -- uname -a
+cabin dispatch my-app-dev "运行测试并汇总失败原因" --workdir ~/project
+
+# 6. 高风险改动前创建快照，出问题秒级回滚
+cabin snapshot my-app-dev before-refactor
+cabin rollback my-app-dev before-refactor
+
+# 7. 零打扰截屏，或拉起 macOS 屏幕共享人工接管桌面
+cabin screen my-app-dev
+cabin open my-app-dev
+
+# 8. 拉取舱内产物到 ~/.cabin/artifacts/<name>/
+cabin pull my-app-dev ~/project/dist/App.dmg
+```
+
+## 接入 AI Agent（MCP）
+
+`cabin mcp` 内置标准 JSON-RPC 2.0 stdio MCP Server（16 个工具、`cabin://` 实时资源与 2 个工作流模板）。可在 `Cabin.app` 的 **Agent 与 MCP** 页一键写入，或手动加入客户端配置：
+
+```json
+{
+  "mcpServers": {
+    "cabin": {
+      "command": "cabin",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+<details>
+<summary>MCP 工具、资源、工作流与 CLI 子命令速查</summary>
+
+### MCP 工具（16 个）
+
+| 分类 | 工具 |
+| --- | --- |
+| 生命周期 | `cabin_doctor`、`cabin_list`、`cabin_create`、`cabin_start`、`cabin_stop`、`cabin_delete` |
+| 执行与视觉 | `cabin_exec`、`cabin_dispatch`、`cabin_screenshot`（返回 `image/jpeg` base64） |
+| 快照与文件 | `cabin_snapshot`、`cabin_rollback`、`cabin_push`、`cabin_pull` |
+| 网络、体检与审计 | `cabin_check`、`cabin_net_sync`、`cabin_events` |
+
+### MCP 资源与工作流
+
+- **Resources**：`cabin://cabins`、`cabin://blueprints`、`cabin://events`、`cabin://cabin/{name}/status`、`cabin://cabin/{name}/health`
+- **Prompts**：`isolated-dev-workflow`、`gui-e2e-verify`
+
+### CLI 子命令（`cabin [--json] <子命令>`）
+
+- **初始化与宿主机**：`setup`、`skill <show|install>`、`doctor`、`blueprints`、`proxy-check`
+- **计算舱管理**：`list`、`status`、`create`、`start`、`stop`、`delete`
+- **执行与文件**：`exec`、`dispatch`、`push`、`pull`、`screen`、`open`
+- **快照、网络与 MCP**：`snapshot`、`rollback`、`check`、`net-sync`、`mcp`
+
+</details>
+
+## 开发与验收
+
+```bash
+# 运行 Tier 1 门禁（Clippy、Rust 单测/集成测试、前端单测、Storybook DOM 几何审计、CLI 与 MCP 契约测试）
+./scripts/verify.sh
+```
+
+内部架构与验收矩阵见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md)。
