@@ -1,0 +1,127 @@
+<p align="left">
+  <img src="desktop/src/cabin-icon.png" width="52" height="52" alt="Cabin icon" />
+</p>
+
+# Cabin
+
+**Hardware-isolated macOS compute cabins for AI agents.**
+
+[简体中文](README.md) · English
+
+`Apple Silicon` · `macOS 13+` · `Apple Virtualization.framework (via Tart)` · `Rust + Tauri v2`
+
+Cabin gives each project its own headless macOS virtual machine—with separate screen, keyboard, mouse, audio, and clipboard—so AI agents can build apps, run GUI/audio E2E tests, and capture screenshots without touching your host session.
+
+<p>
+  <img src="docs/assets/cabin-workspace.png" alt="Cabin Desktop workspace showing live VM preview, hardware isolation policy, and Screen Sharing credentials" />
+</p>
+
+## Design & Boundaries
+
+- **Four-way hardware isolation by default**: Cabins boot headless with audio and clipboard disabled (`--no-graphics`, `--no-audio`, `--no-clipboard`). GUI clicks and audio playback inside a cabin never hijack host focus, cursor, or speakers.
+- **Agent execution, human supervision**: Agents drive cabins through the `cabin` CLI, standard stdio MCP (`cabin mcp`), or `SKILL.md`. The `Cabin.app` desktop console is for live monitoring, audit review, manual takeover via macOS Screen Sharing (`vnc://`), and collecting artifacts from `~/.cabin/artifacts/<name>/` (mounted in-guest at `/Volumes/My Shared Files/inbox`).
+- **APFS CoW snapshots & host quota guard**: Create and restore snapshots in seconds before risky changes (`cabin snapshot` / `cabin rollback`). Host active-VM quotas default to `1` on 16 GB Macs and `2` on 32 GB+ Macs, with `--switch` handling stop-and-start transitions.
+- **Host proxy bridging & startup guard**: Detects host HTTP/SOCKS proxies, syncs connectivity into the guest (`cabin net-sync`), and blocks cold starts or runtime drift by default when an active loopback proxy could be affected unless explicitly confirmed.
+
+## Desktop Console
+
+| Built-in SSH Terminal (`cd` state, timing, exit code) | Agent, MCP & Skill Integration (live stdio handshake) |
+| --- | --- |
+| <img src="docs/assets/cabin-terminal.png" alt="Built-in multiplexed SSH terminal inside Cabin Desktop" /> | <img src="docs/assets/cabin-agent-mcp.png" alt="Agent, MCP handshake probe, and client auto-configuration view" /> |
+
+- **Workspace tabs**: Overview, Activity Log (unified `MCP / CLI / Desktop / Supervisor` event stream), Snapshots, Guest Health (`cabin check`), and Terminal.
+- **Agent & MCP**: Tests live stdio MCP handshakes (`2025-03-26`), writes config atomically for Claude Code, Cursor, Claude Desktop, and Codex without clobbering existing entries, and distributes `SKILL.md`.
+- **Host Environment**: Displays `cabin doctor` diagnostics, memory/disk quotas, and proxy guard status.
+
+## Requirements & Build
+
+Prerequisites: Apple Silicon Mac (macOS 13+), [Tart](https://tart.run/) (`brew install cirruslabs/cli/tart`), Rust toolchain, and a local macOS base VM image in Tart. Node.js 20+ is required to build `Cabin.app`.
+
+```bash
+# Install the Rust CLI (`cabin`)
+cargo install --path crates/cabin-cli
+
+# Optional: build the macOS desktop app (`Cabin.app`)
+cd desktop && npm install && npm run tauri build
+```
+
+## Quick Start
+
+```bash
+# 1. Initialize ~/.cabin, Ed25519 SSH key, and install SKILL.md
+cabin setup
+
+# 2. Check Tart, host memory quota, disk space, and local base images
+cabin doctor
+
+# 3. Create an isolated cabin (APFS clone; scene blueprints: macos-gui-audio | macos-dev)
+cabin create my-app-dev --blueprint macos-gui-audio --cpu 2 --memory 4096
+
+# 4. Boot silently in the background (use --switch to stop other cabins at quota)
+cabin start my-app-dev --switch
+
+# 5. Run commands or dispatch an in-cabin agent
+cabin exec my-app-dev -- uname -a
+cabin dispatch my-app-dev "Run the test suite and summarize failures" --workdir ~/project
+
+# 6. Snapshot before risky edits, roll back if needed
+cabin snapshot my-app-dev before-refactor
+cabin rollback my-app-dev before-refactor
+
+# 7. Grab a headless screenshot or take over interactively via macOS Screen Sharing
+cabin screen my-app-dev
+cabin open my-app-dev
+
+# 8. Pull build artifacts to ~/.cabin/artifacts/<name>/
+cabin pull my-app-dev ~/project/dist/App.dmg
+```
+
+## MCP Integration
+
+Cabin embeds a standard JSON-RPC 2.0 stdio MCP server (`cabin mcp`) with 16 tools, `cabin://` live resources, and 2 workflow prompts. Add it to any MCP-compatible client (or auto-configure it from `Cabin.app` → **Agent & MCP**):
+
+```json
+{
+  "mcpServers": {
+    "cabin": {
+      "command": "cabin",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+<details>
+<summary>MCP Tools, Resources, Prompts &amp; CLI Subcommands</summary>
+
+### MCP Tools (16)
+
+| Category | Tools |
+| --- | --- |
+| Lifecycle | `cabin_doctor`, `cabin_list`, `cabin_create`, `cabin_start`, `cabin_stop`, `cabin_delete` |
+| Execution & Vision | `cabin_exec`, `cabin_dispatch`, `cabin_screenshot` (returns `image/jpeg` base64) |
+| Snapshots & Files | `cabin_snapshot`, `cabin_rollback`, `cabin_push`, `cabin_pull` |
+| Network, Health & Audit | `cabin_check`, `cabin_net_sync`, `cabin_events` |
+
+### MCP Resources & Prompts
+
+- **Resources**: `cabin://cabins`, `cabin://blueprints`, `cabin://events`, `cabin://cabin/{name}/status`, `cabin://cabin/{name}/health`
+- **Prompts**: `isolated-dev-workflow`, `gui-e2e-verify`
+
+### CLI Subcommands (`cabin [--json] <subcommand>`)
+
+- **Setup & Host**: `setup`, `skill <show|install>`, `doctor`, `blueprints`, `proxy-check`
+- **Cabins**: `list`, `status`, `create`, `start`, `stop`, `delete`
+- **Execution & Files**: `exec`, `dispatch`, `push`, `pull`, `screen`, `open`
+- **Safety & Network**: `snapshot`, `rollback`, `check`, `net-sync`, `mcp`
+
+</details>
+
+## Development & Verification
+
+```bash
+# Run Tier 1 gates (Clippy, Rust tests, Node UI tests, Storybook DOM geometry audit, CLI & MCP contract tests)
+./scripts/verify.sh
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md) for internal architecture and acceptance gates.
