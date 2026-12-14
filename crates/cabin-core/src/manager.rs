@@ -12,15 +12,18 @@ use crate::net::{
 use crate::proxy_guard::{
     clear_proxy_baseline, evaluate_pre_start, format_blocked_message, inspect_host_proxy,
     load_proxy_baseline, save_proxy_baseline, verify_continuity, HostProxyBaseline,
-    ProxyRiskLevel, StartProxyGuardOptions,
+    HostProxySnapshot, ProxyRiskLevel, StartProxyGuardOptions,
 };
 use crate::ssh::{close_control_master, shell_quote, ExecOutput, SshTarget};
 use crate::tart::{StartOptions, TartDriver, TartListItem};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+pub type ProxyInspector = Arc<dyn Fn() -> HostProxySnapshot + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct CreateCabinRequest {
@@ -96,6 +99,7 @@ pub struct CabinManager {
     pub paths: CabinPaths,
     pub config: GlobalConfig,
     pub tart: TartDriver,
+    proxy_inspector: ProxyInspector,
 }
 
 impl CabinManager {
@@ -112,7 +116,17 @@ impl CabinManager {
             paths,
             config,
             tart,
+            proxy_inspector: Arc::new(inspect_host_proxy),
         })
+    }
+
+    pub fn with_proxy_inspector(mut self, inspector: ProxyInspector) -> Self {
+        self.proxy_inspector = inspector;
+        self
+    }
+
+    fn inspect_proxy(&self) -> HostProxySnapshot {
+        (self.proxy_inspector)()
     }
 
     pub fn blueprints(&self) -> Vec<BlueprintSpec> {
@@ -274,7 +288,7 @@ impl CabinManager {
             },
         });
 
-        let proxy_snap = inspect_host_proxy();
+        let proxy_snap = self.inspect_proxy();
         let proxy_eval = evaluate_pre_start(&proxy_snap, false, StartProxyGuardOptions::default());
         let (proxy_status, proxy_detail, proxy_hint) = match (proxy_eval.risk, proxy_snap.proxy.as_ref()) {
             (ProxyRiskLevel::None, _) => (
@@ -334,8 +348,9 @@ impl CabinManager {
     }
 
     /// 一次性体检运行中计算舱内部的全部依赖环境（VNC/Git/Node/Rust/Pi/BlackHole）
+    /// 只读体检不被宿主机代理基线硬阻断；若基线漂移/中断，将在体检结果中以 warn 项如实呈现并给出脱困提示。
     pub fn probe_guest(&self, name: &str) -> Result<GuestHealth> {
-        self.verify_cabin_proxy_guard(name, "pre-check")?;
+        let proxy_guard_check = self.diagnose_proxy_guard_check(name);
         let target = self.ssh_target(name, false)?;
         let script = r#"
 echo "OS=$(sw_vers -productVersion 2>/dev/null || echo unknown)"
@@ -384,7 +399,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             }
         };
 
-        let checks = vec![
+        let mut checks = vec![
             mk_check(
                 "outer_net",
                 "外网连通性 (Google)",
@@ -437,11 +452,54 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             ),
         ];
 
+        if let Some(pg_check) = proxy_guard_check {
+            checks.push(pg_check);
+        }
+
         Ok(GuestHealth {
             name: name.to_string(),
             macos_version,
             checks,
         })
+    }
+
+    fn diagnose_proxy_guard_check(&self, name: &str) -> Option<EnvCheck> {
+        let baseline = load_proxy_baseline(&self.paths, name).ok().flatten()?;
+        if !baseline.had_active_proxy {
+            return None;
+        }
+        let current = self.inspect_proxy();
+        match verify_continuity(&baseline, &current, "check") {
+            Ok(()) => {
+                let endpoint = baseline
+                    .proxy
+                    .as_ref()
+                    .map(|p| format!("{}:{}", p.host, p.port))
+                    .unwrap_or_else(|| "未知".into());
+                Some(EnvCheck {
+                    id: "host_proxy_guard".into(),
+                    label: "宿主机代理基线".into(),
+                    status: "ok".into(),
+                    detail: format!("原基线 {endpoint} 持续可达"),
+                    hint: None,
+                })
+            }
+            Err(interrupted) => {
+                let endpoint = format!(
+                    "{}:{}",
+                    interrupted.expected_proxy.host, interrupted.expected_proxy.port
+                );
+                Some(EnvCheck {
+                    id: "host_proxy_guard".into(),
+                    label: "宿主机代理基线".into(),
+                    status: "warn".into(),
+                    detail: format!("原基线 {} 已变化（{}）", endpoint, interrupted.reasons.join("；")),
+                    hint: Some(format!(
+                        "若为意外中断请恢复宿主机代理；若为主动切换/关闭代理，执行 `cabin proxy-check --refresh-cabin {name}` 刷新基线即可恢复 exec/dispatch"
+                    )),
+                })
+            }
+        }
     }
 
     /// 抓轻量 JPEG 缩略图（给桌面监控 UI 秒级展示）
@@ -561,7 +619,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         let vms = self.tart.list()?;
         let already_running = vms.iter().any(|v| v.name == rec.vm_name && v.running);
 
-        let pre_snapshot = inspect_host_proxy();
+        let pre_snapshot = self.inspect_proxy();
         let assessment = evaluate_pre_start(&pre_snapshot, already_running, guard);
         if assessment.blocked {
             let msg = format_blocked_message(&assessment);
@@ -650,6 +708,51 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         self.verify_baseline_now(name, baseline.as_ref(), phase)
     }
 
+    /// 显式按当前宿主机代理状态刷新指定计算舱的基线（用于正常切换代理端口/关闭代理后免停舱脱困）
+    pub fn refresh_proxy_baseline(&self, name: &str) -> Result<HostProxyBaseline> {
+        let reg = Registry::load(&self.paths)?;
+        if !reg.cabins.contains_key(name) {
+            return Err(CabinError::NotFound(name.to_string()));
+        }
+        let current = self.inspect_proxy();
+        let baseline = HostProxyBaseline::from_snapshot(Some(name), &current);
+        let summary = if baseline.had_active_proxy {
+            save_proxy_baseline(&self.paths, name, &baseline)?;
+            match &baseline.proxy {
+                Some(p) => format!("已刷新代理基线至 {}:{}", p.host, p.port),
+                None => "已刷新代理基线".into(),
+            }
+        } else {
+            clear_proxy_baseline(&self.paths, name);
+            "宿主机当前无活跃代理，已清除旧代理基线".into()
+        };
+        self.record_activity(
+            "proxy_guard",
+            "proxy_baseline_refreshed",
+            Some(name),
+            true,
+            0,
+            summary,
+        );
+        Ok(baseline)
+    }
+
+    fn verify_or_ack_proxy_guard(
+        &self,
+        name: &str,
+        phase: &str,
+        acknowledge_proxy_change: bool,
+    ) -> Result<()> {
+        match self.verify_cabin_proxy_guard(name, phase) {
+            Ok(()) => Ok(()),
+            Err(CabinError::HostProxyInterrupted(_)) if acknowledge_proxy_change => {
+                let _ = self.refresh_proxy_baseline(name)?;
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     fn verify_baseline_now(
         &self,
         name: &str,
@@ -662,9 +765,9 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         if !base.had_active_proxy {
             return Ok(());
         }
-        let current = inspect_host_proxy();
+        let current = self.inspect_proxy();
         if let Err(interrupted) = verify_continuity(base, &current, phase) {
-            let msg = interrupted.format_message();
+            let msg = interrupted.format_message_for_cabin(Some(name));
             self.record_activity(
                 "proxy_guard",
                 "proxy_interrupted",
@@ -804,7 +907,15 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         reg.save(&self.paths)?;
 
         if was_running {
-            let _ = self.start(name, false, 60)?;
+            // 内部重启以恢复快照前的原运行态，不应被冷启动代理预检误拦导致「快照已建但舱停机」
+            let _ = self.start_with_guard(
+                name,
+                false,
+                60,
+                StartProxyGuardOptions {
+                    allow_risky_start: true,
+                },
+            )?;
         }
         Ok(snap)
     }
@@ -841,6 +952,9 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             self.tart.stop(&rec.vm_name)?;
             thread::sleep(Duration::from_secs(1));
         }
+        stop_proxy_tunnel(&self.paths, name);
+        clear_proxy_baseline(&self.paths, name);
+        close_control_master(&self.paths.ssh_control_socket(name));
 
         let tmp_vm = format!("{}-rollback-{}", rec.vm_name, now_unix());
         self.tart.clone_vm(&snap.vm_name, &tmp_vm)?;
@@ -903,7 +1017,19 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         cwd: Option<&str>,
         timeout_secs: Option<u64>,
     ) -> Result<ExecOutput> {
-        self.verify_cabin_proxy_guard(name, "pre-exec")?;
+        self.exec_with_guard(name, cmd, forward_agent, cwd, timeout_secs, false)
+    }
+
+    pub fn exec_with_guard(
+        &self,
+        name: &str,
+        cmd: &str,
+        forward_agent: bool,
+        cwd: Option<&str>,
+        timeout_secs: Option<u64>,
+        acknowledge_proxy_change: bool,
+    ) -> Result<ExecOutput> {
+        self.verify_or_ack_proxy_guard(name, "pre-exec", acknowledge_proxy_change)?;
         let target = self.ssh_target(name, forward_agent)?;
         target.exec_with_options(cmd, cwd, timeout_secs)
     }
@@ -916,7 +1042,18 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         workdir: Option<&str>,
         agent_cmd: Option<&str>,
     ) -> Result<ExecOutput> {
-        self.verify_cabin_proxy_guard(name, "pre-dispatch")?;
+        self.dispatch_with_guard(name, prompt, workdir, agent_cmd, false)
+    }
+
+    pub fn dispatch_with_guard(
+        &self,
+        name: &str,
+        prompt: &str,
+        workdir: Option<&str>,
+        agent_cmd: Option<&str>,
+        acknowledge_proxy_change: bool,
+    ) -> Result<ExecOutput> {
+        self.verify_or_ack_proxy_guard(name, "pre-dispatch", acknowledge_proxy_change)?;
         let target = self.ssh_target(name, true)?;
         let runner = agent_cmd.unwrap_or("pi -p");
         let quoted_prompt = shell_quote(prompt);

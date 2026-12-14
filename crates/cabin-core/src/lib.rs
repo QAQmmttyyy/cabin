@@ -20,6 +20,7 @@ pub use error::{CabinError, Result};
 pub use events::CabinEvent;
 pub use manager::{
     CabinManager, CabinStatus, CreateCabinRequest, DoctorReport, EnvCheck, GuestHealth,
+    ProxyInspector,
 };
 pub use net::{HostProxy, NetSyncReport, NetworkState};
 pub use proxy_guard::{

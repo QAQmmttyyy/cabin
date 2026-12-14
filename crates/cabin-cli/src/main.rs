@@ -30,16 +30,17 @@ fn print_help() {
                 [--base <vm>] [--cpu N] [--memory MB] [--project <p>]
                 [--ssh-user U] [--ssh-key K] [--mount tag:/path[:ro]]
                 [--share-audio] [--share-clipboard]
-  proxy-check [--save-baseline FILE]       只读检查宿主机代理风险或校验基线连续性
-              [--baseline-file FILE] [--phase NAME]
+  proxy-check [--save-baseline FILE]       只读检查宿主机代理风险、校验基线连续性或刷新舱基线
+              [--baseline-file FILE] [--phase NAME] [--refresh-cabin NAME]
   start <name> [--switch] [--wait SEC]     后台静默启动（默认启用宿主机代理风险保护）
                [--allow-proxy-risk]
   stop <name>                              优雅停止计算舱，释放宿主机内存
   snapshot <name> <tag> [--note TEXT]      创建秒级 APFS 写时复制快照
   rollback <name> <tag>                    秒级回滚到指定快照
-  exec <name> [-A|--forward-agent] -- CMD  在舱内执行 shell 命令
+  exec <name> [-A|--forward-agent]         在舱内执行 shell 命令
+              [--ack-proxy-change] -- CMD
   dispatch <name> <prompt>                 向舱内 Agent（默认 pi -p）派发任务
-                [--workdir DIR] [--agent-cmd CMD]
+                [--workdir DIR] [--agent-cmd CMD] [--ack-proxy-change]
   push <name> <local> <remote>             推送文件/目录到舱内
   pull <name> <remote> [--out PATH]        提取舱内产物到 ~/.cabin/artifacts/<name>/
   screen <name> [--out PATH]               零打扰抓取舱内桌面 PNG 预览图
@@ -154,6 +155,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
     if cmd == "proxy-check" {
         let mut save_baseline: Option<PathBuf> = None;
         let mut baseline_file: Option<PathBuf> = None;
+        let mut refresh_cabin: Option<String> = None;
         let mut phase = "pre-test".to_string();
         let mut allow_risk = StartProxyGuardOptions::from_env().allow_risky_start;
         let mut i = 0;
@@ -165,11 +167,35 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 "--baseline-file" => {
                     baseline_file = Some(PathBuf::from(next_val(rest, &mut i, "--baseline-file")?))
                 }
+                "--refresh-cabin" => {
+                    refresh_cabin = Some(next_val(rest, &mut i, "--refresh-cabin")?.to_string())
+                }
                 "--phase" => phase = next_val(rest, &mut i, "--phase")?.to_string(),
                 "--allow-proxy-risk" => allow_risk = true,
                 other => return Err(format!("未知参数: {other}")),
             }
             i += 1;
+        }
+
+        if let Some(cabin_name) = refresh_cabin {
+            let mgr = CabinManager::open().map_err(|e| e.to_string())?;
+            let baseline = mgr
+                .refresh_proxy_baseline(&cabin_name)
+                .map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&baseline)?;
+            } else if let Some(p) = &baseline.proxy {
+                println!(
+                    "✅ 已刷新计算舱 '{}' 的宿主机代理基线为 {}:{} (active={})",
+                    cabin_name, p.host, p.port, baseline.had_active_proxy
+                );
+            } else {
+                println!(
+                    "✅ 宿主机当前无活跃代理，已清除计算舱 '{}' 的旧代理基线",
+                    cabin_name
+                );
+            }
+            return Ok(ExitCode::SUCCESS);
         }
 
         let snapshot = inspect_host_proxy();
@@ -490,8 +516,10 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             }
         }
         "exec" => {
-            let name = req_pos(rest, 0, "exec <name> [-A] -- <cmd...>")?.to_string();
+            let name = req_pos(rest, 0, "exec <name> [-A] [--ack-proxy-change] -- <cmd...>")?
+                .to_string();
             let mut forward_agent = false;
+            let mut ack_proxy_change = false;
             let mut i = 1;
             let mut cmd_parts: Vec<String> = Vec::new();
             while i < rest.len() {
@@ -501,16 +529,25 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                     break;
                 } else if cmd_parts.is_empty() && (s == "-A" || s == "--forward-agent") {
                     forward_agent = true;
+                } else if cmd_parts.is_empty() && s == "--ack-proxy-change" {
+                    ack_proxy_change = true;
                 } else {
                     cmd_parts.push(rest[i].clone());
                 }
                 i += 1;
             }
             if cmd_parts.is_empty() {
-                return Err("用法: cabin exec <name> [-A] -- <command>".into());
+                return Err("用法: cabin exec <name> [-A] [--ack-proxy-change] -- <command>".into());
             }
             let out = mgr
-                .exec(&name, &cmd_parts.join(" "), forward_agent)
+                .exec_with_guard(
+                    &name,
+                    &cmd_parts.join(" "),
+                    forward_agent,
+                    None,
+                    None,
+                    ack_proxy_change,
+                )
                 .map_err(|e| e.to_string())?;
             if as_json {
                 print_json(&out)?;
@@ -531,6 +568,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             let prompt = req_pos(rest, 1, "dispatch <name> <prompt>")?;
             let mut workdir = None;
             let mut agent_cmd = None;
+            let mut ack_proxy_change = false;
             let mut i = 2;
             while i < rest.len() {
                 match rest[i].as_str() {
@@ -538,12 +576,19 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                     "--agent-cmd" => {
                         agent_cmd = Some(next_val(rest, &mut i, "--agent-cmd")?.to_string())
                     }
+                    "--ack-proxy-change" => ack_proxy_change = true,
                     other => return Err(format!("未知参数: {other}")),
                 }
                 i += 1;
             }
             let out = mgr
-                .dispatch(name, prompt, workdir.as_deref(), agent_cmd.as_deref())
+                .dispatch_with_guard(
+                    name,
+                    prompt,
+                    workdir.as_deref(),
+                    agent_cmd.as_deref(),
+                    ack_proxy_change,
+                )
                 .map_err(|e| e.to_string())?;
             if as_json {
                 print_json(&out)?;

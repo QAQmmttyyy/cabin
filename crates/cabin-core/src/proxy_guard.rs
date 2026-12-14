@@ -106,11 +106,21 @@ pub struct ProxyInterruption {
 
 impl ProxyInterruption {
     pub fn format_message(&self) -> String {
+        self.format_message_for_cabin(None)
+    }
+
+    pub fn format_message_for_cabin(&self, cabin: Option<&str>) -> String {
         let endpoint = format!("{}:{}", self.expected_proxy.host, self.expected_proxy.port);
         let joined = self.reasons.join("；");
+        let recovery_hint = match cabin {
+            Some(name) => format!(
+                "若为意外中断请在宿主机手动恢复代理后重试；若为主动切换/关闭代理，可执行 `cabin proxy-check --refresh-cabin {name}`（或在 exec/dispatch 显式传入 --ack-proxy-change / MCP acknowledge_proxy_change=true）确认并刷新基线，无需停止计算舱。"
+            ),
+            None => "若为意外中断请在宿主机手动恢复代理后重试；若为主动切换/关闭代理，请刷新基线后重试。".to_string(),
+        };
         format!(
-            "阶段 [{}] 检测到宿主机原活跃代理 {} 中断（{}）。已阻止后续测试与舱内执行，避免级联失败。Cabin 未自动修改或恢复宿主机网络/代理配置，请在宿主机手动恢复代理后重试。",
-            self.phase, endpoint, joined
+            "阶段 [{}] 检测到宿主机原活跃代理 {} 中断（{}）。已阻止后续测试与舱内执行，避免级联失败。Cabin 未自动修改或恢复宿主机网络/代理配置，{}",
+            self.phase, endpoint, joined, recovery_hint
         )
     }
 }

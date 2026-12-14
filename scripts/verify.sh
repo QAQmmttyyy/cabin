@@ -97,13 +97,50 @@ cargo build --release --bin cabin
 BIN="$ROOT/target/release/cabin"
 ls -lh "$BIN"
 
-echo "==> [6/7] CLI 沙箱端到端集成测试（独立 CABIN_HOME，零污染本机）"
+echo "==> [6/7] CLI 沙箱端到端集成测试（独立 CABIN_HOME + 代理保护全接线，零污染本机）"
 python3 - "$BIN" <<'PY'
-import json, os, subprocess, sys, tempfile
+import json, os, socket, stat, subprocess, sys, tempfile, threading
 bin_path = sys.argv[1]
+
+class EphemeralProxyListener:
+    def __init__(self):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+                conn.close()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+    def close(self):
+        self._stop.set()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=1.0)
+
+def write_exec(path: str, content: str) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
 with tempfile.TemporaryDirectory(prefix="cabin-cli-e2e-") as tmp:
     env = os.environ.copy()
     env["CABIN_HOME"] = tmp
+    env.pop("CABIN_ALLOW_PROXY_RISK", None)
     # blueprints --json
     bps = json.loads(subprocess.check_output([bin_path, "blueprints", "--json"], env=env, text=True))
     assert len(bps) >= 2 and any(b["id"] == "macos-gui-audio" for b in bps)
@@ -133,7 +170,121 @@ with tempfile.TemporaryDirectory(prefix="cabin-cli-e2e-") as tmp:
     assert bad_base.returncode != 0, bad_base.stdout
     bad_payload = json.loads(bad_base.stdout)
     assert bad_payload["ok"] is False and "未自动修改或恢复" in bad_payload["message"], bad_payload
-print("    ✅ CLI 沙箱集成测试通过（blueprints/list/doctor/proxy-check/错误码）")
+
+    # Release 二进制代理保护全接线验收（fake tart + fake ssh + 活跃本地回环代理）
+    fake_bin = os.path.join(tmp, "fake-bin")
+    os.makedirs(fake_bin, exist_ok=True)
+    state_file = os.path.join(tmp, "tart-state.json")
+    with open(state_file, "w", encoding="utf-8") as f:
+        json.dump({"vms": {"test-gold": {"source": "local", "running": False, "cpu": 2, "memory": 4096, "disk": 50, "size": 20}}}, f)
+    fake_tart = os.path.join(fake_bin, "tart")
+    write_exec(fake_tart, f"""#!/usr/bin/env python3
+import json, sys
+STATE = {state_file!r}
+def load():
+    with open(STATE, "r", encoding="utf-8") as f: return json.load(f)
+def save(d):
+    with open(STATE, "w", encoding="utf-8") as f: json.dump(d, f)
+a = sys.argv[1:]
+if a[0] == "--version": print("2.28.0-fake"); sys.exit(0)
+d = load(); vms = d["vms"]
+if a[0] == "list":
+    print(json.dumps([{{"Name": k, "Source": v["source"], "State": "running" if v["running"] else "stopped", "Running": v["running"], "Disk": v["disk"], "Size": v["size"]}} for k, v in sorted(vms.items())]))
+elif a[0] == "get":
+    v = vms[a[1]]
+    print(json.dumps({{"CPU": v["cpu"], "Memory": v["memory"], "Disk": v["disk"], "Size": str(v["size"]), "State": "running" if v["running"] else "stopped", "Running": v["running"], "Display": "1440x900", "OS": "darwin"}}))
+elif a[0] == "clone":
+    vms[a[2]] = dict(vms[a[1]]); vms[a[2]]["running"] = False; save(d)
+elif a[0] == "set":
+    save(d)
+elif a[0] == "run":
+    vms[a[-1]]["running"] = True; save(d)
+elif a[0] == "stop":
+    vms[a[1]]["running"] = False; save(d)
+elif a[0] == "delete":
+    vms.pop(a[1], None); save(d)
+elif a[0] == "rename":
+    vms[a[2]] = vms.pop(a[1]); save(d)
+elif a[0] == "ip":
+    if vms.get(a[1], {{}}).get("running"): print("192.168.64.99"); sys.exit(0)
+    sys.exit(1)
+""")
+    fake_ssh = os.path.join(fake_bin, "ssh")
+    write_exec(fake_ssh, """#!/usr/bin/env python3
+import sys
+a = sys.argv[1:]
+if ("-O" in a and "exit" in a) or ("-N" in a and "-R" in a): sys.exit(0)
+cmd = a[-1] if a else ""
+if "sw_vers -productVersion" in cmd:
+    print("OS=15.4\\nGOOGLE=ok\\nVNC=ok\\nGIT=2.47.0\\nNODE=v22.0.0\\nRUST=1.85.0\\nPI=1.0.0\\nAUDIO_CTL=ok\\nBLACKHOLE=ok")
+elif "nc -z -w 1 127.0.0.1" in cmd and "echo OK" in cmd:
+    print("OK")
+elif "curl -sI" in cmd and "google.com" in cmd:
+    print("HTTP/2 200")
+else:
+    print(f"CLI_FAKE_SSH:{cmd}")
+""")
+    with open(os.path.join(tmp, "config.json"), "w", encoding="utf-8") as f:
+        json.dump({"max_active_cabins": 1, "default_ssh_key": None, "tart_bin": fake_tart}, f)
+
+    listener = EphemeralProxyListener()
+    try:
+        wired_env = env.copy()
+        wired_env["PATH"] = f"{fake_bin}:{wired_env['PATH']}"
+        wired_env["HTTPS_PROXY"] = f"http://127.0.0.1:{listener.port}"
+        wired_env["HTTP_PROXY"] = f"http://127.0.0.1:{listener.port}"
+
+        subprocess.run([bin_path, "create", "demo", "--base", "test-gold"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
+
+        # 1. 启动前默认拦截活跃本地回环代理
+        blocked_start = subprocess.run([bin_path, "start", "demo", "--wait", "5"], env=wired_env, capture_output=True, text=True)
+        assert blocked_start.returncode != 0 and "宿主机代理保护阻止启动" in blocked_start.stderr, blocked_start.stderr
+        st0 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
+        assert st0["running"] is False, st0
+
+        # 2. --allow-proxy-risk 放行并落盘基线
+        subprocess.run([bin_path, "start", "demo", "--wait", "5", "--allow-proxy-risk"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
+        st1 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
+        assert st1["running"] is True, st1
+        guard_file = os.path.join(tmp, "logs", "demo-proxy-guard.json")
+        assert os.path.exists(guard_file), "missing persisted proxy baseline"
+
+        # 3. 活跃代理下运行中计算舱 snapshot 不得被误拦、不得丢失 running 状态
+        subprocess.run([bin_path, "snapshot", "demo", "pre-e2e"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
+        st2 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
+        assert st2["running"] is True and any(s["tag"] == "pre-e2e" for s in st2["snapshots"]), st2
+
+        # 4. 模拟运行期代理变化/中断：exec 熔断且给出脱困指令，但只读 check 仍可用并报告 warn
+        with open(guard_file, "w", encoding="utf-8") as f:
+            json.dump({"cabin": "demo", "recorded_at": 1, "had_active_proxy": True, "proxy": {"host": "127.0.0.1", "port": 1}, "system_proxy_enabled": True, "detected_clients": ["FlClashCore"]}, f)
+        blocked_exec = subprocess.run([bin_path, "exec", "demo", "--", "echo", "nope"], env=wired_env, capture_output=True, text=True)
+        assert blocked_exec.returncode != 0, blocked_exec.stdout
+        assert "--refresh-cabin demo" in blocked_exec.stderr and "--ack-proxy-change" in blocked_exec.stderr, blocked_exec.stderr
+
+        health = json.loads(subprocess.check_output([bin_path, "check", "demo", "--json"], env=wired_env, text=True))
+        pg_checks = [c for c in health["checks"] if c["id"] == "host_proxy_guard"]
+        assert len(pg_checks) == 1 and pg_checks[0]["status"] == "warn", health
+
+        # 5. 脱困路径 A：exec --ack-proxy-change 显式确认刷新基线并继续执行
+        ack_exec = subprocess.run([bin_path, "exec", "demo", "--ack-proxy-change", "--", "echo", "acked"], env=wired_env, capture_output=True, text=True)
+        assert ack_exec.returncode == 0 and "acked" in ack_exec.stdout, ack_exec.stderr
+
+        # 6. 脱困路径 B：proxy-check --refresh-cabin 显式刷新基线后普通 exec 恢复
+        with open(guard_file, "w", encoding="utf-8") as f:
+            json.dump({"cabin": "demo", "recorded_at": 1, "had_active_proxy": True, "proxy": {"host": "127.0.0.1", "port": 1}, "system_proxy_enabled": True, "detected_clients": []}, f)
+        assert subprocess.run([bin_path, "exec", "demo", "--", "echo", "still-blocked"], env=wired_env, capture_output=True).returncode != 0
+        refreshed = json.loads(subprocess.check_output([bin_path, "proxy-check", "--refresh-cabin", "demo", "--json"], env=wired_env, text=True))
+        assert refreshed["cabin"] == "demo", refreshed
+        ok_exec = subprocess.run([bin_path, "exec", "demo", "--", "echo", "recovered"], env=wired_env, capture_output=True, text=True)
+        assert ok_exec.returncode == 0 and "recovered" in ok_exec.stdout, ok_exec.stderr
+
+        # 7. rollback 停机并清理旧代理基线
+        subprocess.run([bin_path, "rollback", "demo", "pre-e2e"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
+        assert not os.path.exists(guard_file), "rollback must clear proxy baseline"
+    finally:
+        listener.close()
+
+print("    ✅ CLI 沙箱集成测试通过（blueprints/list/doctor/proxy-check/start拦截放行/snapshot保活/exec熔断与脱困/rollback清理）")
 PY
 
 echo "==> [7/7] MCP 全协议契约测试（协商 · Tools · Resources · Prompts · 错误码）"

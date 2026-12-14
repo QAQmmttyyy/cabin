@@ -179,7 +179,8 @@ pub fn tool_definitions() -> Value {
                     "command": { "type": "string" },
                     "cwd": { "type": "string", "description": "可选：舱内工作目录" },
                     "timeout_secs": { "type": "integer", "description": "可选：命令超时秒数，默认 120", "default": 120 },
-                    "forward_agent": { "type": "boolean", "description": "转发宿主机 SSH Agent 以拉取私有 Git 仓库", "default": false }
+                    "forward_agent": { "type": "boolean", "description": "转发宿主机 SSH Agent 以拉取私有 Git 仓库", "default": false },
+                    "acknowledge_proxy_change": { "type": "boolean", "description": "仅在确认宿主机代理已主动切换/关闭时设为 true，刷新当前计算舱代理基线并继续执行（无需停舱）", "default": false }
                 }
             }
         },
@@ -193,7 +194,8 @@ pub fn tool_definitions() -> Value {
                     "name": { "type": "string" },
                     "prompt": { "type": "string" },
                     "workdir": { "type": "string", "description": "舱内工作目录" },
-                    "agent_cmd": { "type": "string", "description": "自定义舱内执行器，默认 `pi -p`" }
+                    "agent_cmd": { "type": "string", "description": "自定义舱内执行器，默认 `pi -p`" },
+                    "acknowledge_proxy_change": { "type": "boolean", "description": "仅在确认宿主机代理已主动切换/关闭时设为 true，刷新当前计算舱代理基线并继续派发", "default": false }
                 }
             }
         },
@@ -590,8 +592,12 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
                 .get("forward_agent")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let ack_proxy_change = args
+                .get("acknowledge_proxy_change")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             manager
-                .exec_with_options(&name, &cmd, forward, cwd, timeout)
+                .exec_with_guard(&name, &cmd, forward, cwd, timeout, ack_proxy_change)
                 .map_err(|e| e.to_string())
                 .and_then(|out| {
                     let note = format!("$ {cmd} (exit={})", out.exit_code);
@@ -605,8 +611,12 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
             let prompt = req_str(&args, "prompt")?;
             let workdir = args.get("workdir").and_then(|v| v.as_str());
             let agent_cmd = args.get("agent_cmd").and_then(|v| v.as_str());
+            let ack_proxy_change = args
+                .get("acknowledge_proxy_change")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             manager
-                .dispatch(&name, &prompt, workdir, agent_cmd)
+                .dispatch_with_guard(&name, &prompt, workdir, agent_cmd, ack_proxy_change)
                 .map_err(|e| e.to_string())
                 .and_then(|out| {
                     let note = format!("派发任务 (exit={}): {prompt}", out.exit_code);

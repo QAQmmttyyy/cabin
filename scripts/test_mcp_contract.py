@@ -6,14 +6,25 @@ prompts/list+get、以及标准 JSON-RPC / Tool 错误码契约。
 """
 import json
 import os
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 
 
-def send_batch(cabin_bin: str, cabin_home: str, payloads: list[str]) -> list[dict]:
+def send_batch(
+    cabin_bin: str,
+    cabin_home: str,
+    payloads: list[str],
+    extra_env: dict[str, str] | None = None,
+) -> list[dict]:
     env = os.environ.copy()
     env["CABIN_HOME"] = cabin_home
+    env.pop("CABIN_ALLOW_PROXY_RISK", None)
+    if extra_env:
+        env.update(extra_env)
     p = subprocess.Popen(
         [cabin_bin, "mcp"],
         stdin=subprocess.PIPE,
@@ -22,9 +33,270 @@ def send_batch(cabin_bin: str, cabin_home: str, payloads: list[str]) -> list[dic
         text=True,
         env=env,
     )
-    out, err = p.communicate("\n".join(payloads) + "\n", timeout=15)
+    out, err = p.communicate("\n".join(payloads) + "\n", timeout=20)
     assert p.returncode == 0, f"cabin mcp exited {p.returncode}: {err}"
     return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+class EphemeralLoopbackProxy:
+    def __init__(self) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+                conn.close()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=1.0)
+
+
+def write_exec(path: str, content: str) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def verify_proxy_guard_mcp_wiring(cabin_bin: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="cabin-mcp-proxy-guard-") as tmp:
+        fake_bin = os.path.join(tmp, "fake-bin")
+        os.makedirs(fake_bin, exist_ok=True)
+        state_file = os.path.join(tmp, "tart-state.json")
+        with open(state_file, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "vms": {
+                        "test-gold": {
+                            "source": "local",
+                            "running": False,
+                            "cpu": 2,
+                            "memory": 4096,
+                            "disk": 50,
+                            "size": 20,
+                        }
+                    }
+                },
+                f,
+            )
+        fake_tart = os.path.join(fake_bin, "tart")
+        write_exec(
+            fake_tart,
+            f"""#!/usr/bin/env python3
+import json, sys
+STATE = {state_file!r}
+def load():
+    with open(STATE, "r", encoding="utf-8") as f: return json.load(f)
+def save(d):
+    with open(STATE, "w", encoding="utf-8") as f: json.dump(d, f)
+a = sys.argv[1:]
+if a[0] == "--version": print("2.28.0-fake"); sys.exit(0)
+d = load(); vms = d["vms"]
+if a[0] == "list":
+    print(json.dumps([{{"Name": k, "Source": v["source"], "State": "running" if v["running"] else "stopped", "Running": v["running"], "Disk": v["disk"], "Size": v["size"]}} for k, v in sorted(vms.items())]))
+elif a[0] == "get":
+    v = vms[a[1]]
+    print(json.dumps({{"CPU": v["cpu"], "Memory": v["memory"], "Disk": v["disk"], "Size": str(v["size"]), "State": "running" if v["running"] else "stopped", "Running": v["running"], "Display": "1440x900", "OS": "darwin"}}))
+elif a[0] == "clone":
+    vms[a[2]] = dict(vms[a[1]]); vms[a[2]]["running"] = False; save(d)
+elif a[0] == "set":
+    save(d)
+elif a[0] == "run":
+    vms[a[-1]]["running"] = True; save(d)
+elif a[0] == "stop":
+    vms[a[1]]["running"] = False; save(d)
+elif a[0] == "delete":
+    vms.pop(a[1], None); save(d)
+elif a[0] == "rename":
+    vms[a[2]] = vms.pop(a[1]); save(d)
+elif a[0] == "ip":
+    if vms.get(a[1], {{}}).get("running"): print("192.168.64.88"); sys.exit(0)
+    sys.exit(1)
+""",
+        )
+        fake_ssh = os.path.join(fake_bin, "ssh")
+        write_exec(
+            fake_ssh,
+            """#!/usr/bin/env python3
+import sys
+a = sys.argv[1:]
+if ("-O" in a and "exit" in a) or ("-N" in a and "-R" in a): sys.exit(0)
+cmd = a[-1] if a else ""
+if "sw_vers -productVersion" in cmd:
+    print("OS=15.4\\nGOOGLE=ok\\nVNC=ok\\nGIT=2.47.0\\nNODE=v22.0.0\\nRUST=1.85.0\\nPI=1.0.0\\nAUDIO_CTL=ok\\nBLACKHOLE=ok")
+elif "nc -z -w 1 127.0.0.1" in cmd and "echo OK" in cmd:
+    print("OK")
+elif "curl -sI" in cmd and "google.com" in cmd:
+    print("HTTP/2 200")
+else:
+    print(f"MCP_FAKE_SSH:{cmd}")
+""",
+        )
+        with open(os.path.join(tmp, "config.json"), "w", encoding="utf-8") as f:
+            json.dump({"max_active_cabins": 1, "default_ssh_key": None, "tart_bin": fake_tart}, f)
+
+        listener = EphemeralLoopbackProxy()
+        try:
+            extra_env = {
+                "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                "HTTPS_PROXY": f"http://127.0.0.1:{listener.port}",
+                "HTTP_PROXY": f"http://127.0.0.1:{listener.port}",
+            }
+            # 1. create -> start blocked -> start allowed -> snapshot keeps running
+            resps = send_batch(
+                cabin_bin,
+                tmp,
+                [
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "cabin_create",
+                                "arguments": {"name": "demo", "base_image": "test-gold"},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "cabin_start",
+                                "arguments": {"name": "demo", "wait_secs": 5},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 3,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "cabin_start",
+                                "arguments": {
+                                    "name": "demo",
+                                    "wait_secs": 5,
+                                    "allow_proxy_risk": True,
+                                },
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 4,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "cabin_snapshot",
+                                "arguments": {"name": "demo", "tag": "snap1"},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 5,
+                            "method": "resources/read",
+                            "params": {"uri": "cabin://cabins"},
+                        }
+                    ),
+                ],
+                extra_env=extra_env,
+            )
+            by_id = {r["id"]: r["result"] for r in resps}
+            assert "isError" not in by_id[1], by_id[1]
+            assert by_id[2].get("isError") is True and "宿主机代理保护阻止启动" in by_id[2]["content"][0]["text"], by_id[2]
+            assert "isError" not in by_id[3], by_id[3]
+            assert "isError" not in by_id[4], by_id[4]
+            cabins_after_snap = json.loads(by_id[5]["contents"][0]["text"])
+            assert cabins_after_snap[0]["running"] is True, cabins_after_snap
+            assert any(s["tag"] == "snap1" for s in cabins_after_snap[0]["snapshots"]), cabins_after_snap
+
+            # 2. 注入漂移基线 -> cabin_exec 拦截 -> cabin_check 可用 -> cabin_exec(acknowledge_proxy_change=true) 脱困
+            guard_file = os.path.join(tmp, "logs", "demo-proxy-guard.json")
+            with open(guard_file, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "cabin": "demo",
+                        "recorded_at": 1,
+                        "had_active_proxy": True,
+                        "proxy": {"host": "127.0.0.1", "port": 1},
+                        "system_proxy_enabled": True,
+                        "detected_clients": ["FlClashCore"],
+                    },
+                    f,
+                )
+            resps2 = send_batch(
+                cabin_bin,
+                tmp,
+                [
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 10,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "cabin_exec",
+                                "arguments": {"name": "demo", "command": "echo nope"},
+                            },
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 11,
+                            "method": "tools/call",
+                            "params": {"name": "cabin_check", "arguments": {"name": "demo"}},
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 12,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "cabin_exec",
+                                "arguments": {
+                                    "name": "demo",
+                                    "command": "echo recovered-via-mcp",
+                                    "acknowledge_proxy_change": True,
+                                },
+                            },
+                        }
+                    ),
+                ],
+                extra_env=extra_env,
+            )
+            by_id2 = {r["id"]: r["result"] for r in resps2}
+            assert by_id2[10].get("isError") is True and "acknowledge_proxy_change" in by_id2[10]["content"][0]["text"], by_id2[10]
+            assert "isError" not in by_id2[11], by_id2[11]
+            check_payload = json.loads(by_id2[11]["content"][0]["text"])
+            assert any(c["id"] == "host_proxy_guard" and c["status"] == "warn" for c in check_payload["checks"]), check_payload
+            assert "isError" not in by_id2[12], by_id2[12]
+            exec_payload = json.loads(by_id2[12]["content"][0]["text"])
+            assert exec_payload["exit_code"] == 0 and "recovered-via-mcp" in exec_payload["stdout"], exec_payload
+        finally:
+            listener.close()
 
 
 def main() -> None:
@@ -105,6 +377,8 @@ def main() -> None:
         missing = required_tools - set(tools.keys())
         assert not missing, f"missing MCP tools: {missing}"
         assert "allow_proxy_risk" in tools["cabin_start"]["inputSchema"]["properties"], tools["cabin_start"]
+        assert "acknowledge_proxy_change" in tools["cabin_exec"]["inputSchema"]["properties"], tools["cabin_exec"]
+        assert "acknowledge_proxy_change" in tools["cabin_dispatch"]["inputSchema"]["properties"], tools["cabin_dispatch"]
 
         # resources
         res_uris = {r["uri"] for r in by_id[4]["result"]["resources"]}
@@ -146,8 +420,11 @@ def main() -> None:
         )
         assert old[0]["result"]["protocolVersion"] == "2024-11-05"
 
+        # 3. MCP 代理保护真实进程接线端到端验收（start 拦截/放行 · snapshot 保活 · exec 熔断与脱困 · check 可用）
+        verify_proxy_guard_mcp_wiring(cabin_bin)
+
         print(
-            f"    ✅ MCP 全协议契约通过（{len(tools)} 工具 · {len(res_uris)} 基础资源 · {len(prompts)} 工作流 · 错误码完备）"
+            f"    ✅ MCP 全协议契约与代理保护接线通过（{len(tools)} 工具 · {len(res_uris)} 基础资源 · {len(prompts)} 工作流 · 错误码完备）"
         )
 
 
