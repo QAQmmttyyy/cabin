@@ -205,10 +205,10 @@ export function CabinWorkspace({
                 className="btn btn-primary"
                 disabled={isBusy}
                 onClick={onOpenSystemScreenSharing}
-                title="使用 macOS 原生屏幕共享窗口接管计算舱桌面"
+                title="通过 macOS 原生屏幕共享窗口手动接管桌面"
               >
                 <IconExternal size={13} />
-                {busyKey === `desktop-${cabin.name}` ? "打开中…" : "屏幕共享"}
+                {busyKey === `desktop-${cabin.name}` ? "打开中…" : "接管桌面"}
               </button>
               <button
                 type="button"
@@ -337,7 +337,7 @@ export function CabinWorkspace({
                 <div className="viewport-standby">
                   <div className="standby-title">正在同步舱内画面…</div>
                   <div className="standby-sub">
-                    运行中 · {cabin.ip || "分配地址中"} · 点击右下角「屏幕共享」通过 macOS 原生窗口接管操作
+                    运行中 · {cabin.ip || "分配地址中"} · 点击「接管桌面」通过 macOS 原生屏幕共享窗口操作
                   </div>
                 </div>
               )
@@ -405,10 +405,10 @@ export function CabinWorkspace({
                     type="button"
                     className="hud-btn primary"
                     onClick={onOpenSystemScreenSharing}
-                    title="使用 macOS 原生屏幕共享窗口接管桌面"
+                    title="通过 macOS 原生屏幕共享窗口手动接管桌面"
                   >
                     <IconExternal size={12} />
-                    屏幕共享
+                    接管桌面
                   </button>
                 </div>
               </div>
@@ -506,11 +506,11 @@ export function CabinWorkspace({
                 </div>
                 <div className="group-row">
                   <span className="group-row-label">
-                    系统屏幕共享凭据
+                    手动接管凭据（macOS 屏幕共享）
                     <span className="group-row-hint">
                       {cabin.vnc_url
-                        ? `${cabin.vnc_url} · 弹窗认证时输入下方账号密码`
-                        : "启动计算舱后点击「屏幕共享」呼出 macOS 原生接管窗口"}
+                        ? `${cabin.vnc_url} · 弹窗认证填下方凭据，类型选「标准」`
+                        : "启动计算舱后点击「接管桌面」拉起 macOS 原生屏幕共享窗口"}
                     </span>
                   </span>
                   <span className="group-row-value cred-value-wrap">
@@ -546,7 +546,7 @@ export function CabinWorkspace({
                         type="button"
                         className="btn btn-sm"
                         onClick={() =>
-                          onCopyText(vncPassword, "已复制系统屏幕共享密码")
+                          onCopyText(vncPassword, "已复制接管密码")
                         }
                       >
                         <IconCopy size={11} />
@@ -561,16 +561,21 @@ export function CabinWorkspace({
                         onClick={onOpenSystemScreenSharing}
                       >
                         <IconExternal size={11} />
-                        打开
+                        接管
                       </button>
                     )}
                   </span>
                 </div>
                 <div className="group-row">
-                  <span className="group-row-label">硬件隔离策略</span>
+                  <span className="group-row-label">
+                    硬件隔离策略
+                    <span className="group-row-hint">
+                      后台剪贴板设置仅作用于虚拟化底层，与屏幕共享窗口开关相互独立
+                    </span>
+                  </span>
                   <span className="group-row-value">
                     无窗后台 · {cabin.isolate_audio ? "音频隔离" : "共享音频"} ·{" "}
-                    {cabin.isolate_clipboard ? "剪贴板隔离" : "共享剪贴板"}
+                    {cabin.isolate_clipboard ? "后台剪贴板隔离" : "后台剪贴板共享"}
                   </span>
                 </div>
                 <div className="group-row">
@@ -596,6 +601,8 @@ export function CabinWorkspace({
               <ClipboardGuideCard
                 isolateClipboard={cabin.isolate_clipboard}
                 running={cabin.running}
+                sshUser={sshUser}
+                vncPassword={vncPassword}
                 onOpenSystemScreenSharing={onOpenSystemScreenSharing}
                 onOpenArtifacts={onOpenArtifacts}
                 onCopyText={onCopyText}

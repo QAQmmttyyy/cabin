@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { ConfirmSheet, type ConfirmDialogState } from "../components/ConfirmSheet";
 import { CreateCabinModal } from "../components/CreateCabinModal";
+import { buildProxyStartConfirm } from "../utils";
 import { MOCK_BLUEPRINTS } from "./fixtures";
 
 const meta: Meta = {
@@ -92,6 +93,32 @@ export const 配额满切换确认弹窗: StoryObj = {
   render: () => (
     <div style={{ height: "100vh", background: "#f6f6f7" }}>
       <ConfirmSheet dialog={confirmSwitch} onClose={() => {}} />
+    </div>
+  ),
+};
+
+const confirmProxyRisk: ConfirmDialogState = {
+  ...buildProxyStartConfirm("chatfly-dev", {
+    risk: "high",
+    blocked: true,
+    snapshot: {
+      proxy: { host: "127.0.0.1", port: 7890 },
+      system_proxy: { host: "127.0.0.1", port: 7890 },
+      env_proxy: { host: "127.0.0.1", port: 7890 },
+      system_proxy_enabled: true,
+      is_loopback: true,
+      reachable: true,
+      detected_clients: ["FlClash", "FlClashCore"],
+    },
+    reason: "",
+  }),
+  onConfirm: () => {},
+};
+
+export const 代理风险确认_一键放行启动: StoryObj = {
+  render: () => (
+    <div style={{ height: "100vh", background: "#f6f6f7" }}>
+      <ConfirmSheet dialog={confirmProxyRisk} onClose={() => {}} />
     </div>
   ),
 };

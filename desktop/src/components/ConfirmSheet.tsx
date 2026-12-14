@@ -32,6 +32,8 @@ export function ConfirmSheet({ dialog, busy = false, onClose }: ConfirmSheetProp
                 background: "var(--bg-subtle)",
                 border: "1px solid var(--hairline)",
                 fontSize: 12.5,
+                lineHeight: 1.55,
+                whiteSpace: "pre-line",
                 color: "var(--ink-secondary)",
               }}
             >

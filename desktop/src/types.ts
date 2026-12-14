@@ -160,3 +160,26 @@ export interface EmbeddedVncSession {
   password: string;
   ip: string;
 }
+
+export interface HostProxyInfo {
+  host: string;
+  port: number;
+}
+
+export interface HostProxySnapshot {
+  proxy?: HostProxyInfo | null;
+  system_proxy?: HostProxyInfo | null;
+  env_proxy?: HostProxyInfo | null;
+  system_proxy_enabled: boolean;
+  is_loopback: boolean;
+  reachable: boolean;
+  detected_clients: string[];
+}
+
+export interface StartProxyRiskAssessment {
+  risk: "none" | "low" | "high";
+  blocked: boolean;
+  snapshot: HostProxySnapshot;
+  reason: string;
+  hint?: string | null;
+}

@@ -1,306 +1,241 @@
-import { IconClipboard, IconCopy, IconExternal, IconFolder } from "../Icons";
+import { useState } from "react";
+import { IconClipboard, IconCopy, IconDisplay, IconFolder } from "../Icons";
+
+export type GuideSectionTab = "takeover" | "clipboard";
 
 export interface ClipboardGuideCardProps {
   isolateClipboard: boolean;
   running: boolean;
+  sshUser?: string;
+  vncPassword?: string;
+  initialTab?: GuideSectionTab;
   onOpenSystemScreenSharing: () => void;
   onOpenArtifacts: () => void;
   onCopyText?: (text: string, label: string) => void;
 }
 
-const GUEST_INBOX_PATH = "/Volumes/My Shared Files/inbox";
-
 export function ClipboardGuideCard({
   isolateClipboard,
-  running,
-  onOpenSystemScreenSharing,
+  sshUser = "admin",
+  vncPassword = "admin",
+  initialTab = "takeover",
   onOpenArtifacts,
   onCopyText,
 }: ClipboardGuideCardProps) {
+  const [activeTab, setActiveTab] = useState<GuideSectionTab>(initialTab);
+
   return (
-    <section className="clip-guide-card" aria-label="剪贴板与跨舱传输指南">
-      <div className="clip-guide-head">
-        <div className="clip-guide-title-wrap">
-          <IconClipboard size={14} />
-          <span className="clip-guide-title">剪贴板与跨舱传输指南</span>
-        </div>
-        <span className={`status-tag ${isolateClipboard ? "ok" : "warn"}`}>
-          <span className={`dot ${isolateClipboard ? "running" : "warn"}`} />
-          {isolateClipboard ? "剪贴板已隔离 · 保护宿主机" : "已开启剪贴板共享"}
-        </span>
-      </div>
-
-      {/* 图解区：宿主机 ↔ 屏幕共享编辑菜单 ↔ 计算舱 */}
-      <div className="clip-diagram-wrap">
-        <svg
-          className="clip-diagram-svg"
-          viewBox="0 0 680 154"
-          role="img"
-          aria-label="宿主机与计算舱剪贴板隔离及系统屏幕共享编辑菜单操作示意图"
-        >
-          {/* 左侧：宿主机 */}
-          <rect
-            x="10"
-            y="18"
-            width="166"
-            height="118"
-            rx="10"
-            fill="#ffffff"
-            stroke="rgba(0,0,0,0.13)"
-            strokeWidth="1"
-          />
-          <rect
-            x="10"
-            y="18"
-            width="166"
-            height="24"
-            rx="10"
-            fill="#f4f4f5"
-          />
-          <rect x="10" y="32" width="166" height="10" fill="#f4f4f5" />
-          <circle cx="24" cy="30" r="3" fill="rgba(0,0,0,0.22)" />
-          <circle cx="34" cy="30" r="3" fill="rgba(0,0,0,0.15)" />
-          <circle cx="44" cy="30" r="3" fill="rgba(0,0,0,0.15)" />
-          <text
-            x="104"
-            y="34"
-            textAnchor="middle"
-            fontSize="10.5"
-            fontWeight="600"
-            fill="#18181b"
-          >
-            宿主机 macOS
-          </text>
-          <rect
-            x="24"
-            y="54"
-            width="138"
-            height="34"
-            rx="6"
-            fill="#f8f8f9"
-            stroke="rgba(0,0,0,0.09)"
-          />
-          <text x="93" y="69" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#18181b">
-            你的宿主机剪贴板
-          </text>
-          <text x="93" y="82" textAnchor="middle" fontSize="9.5" fill="#71717a">
-            ⌘C / ⌘V 始终安全无污染
-          </text>
-          <text x="93" y="114" textAnchor="middle" fontSize="9.5" fill="#71717a">
-            工作代码 · 密码 · 文稿
-          </text>
-
-          {/* 右侧：计算舱 */}
-          <rect
-            x="504"
-            y="18"
-            width="166"
-            height="118"
-            rx="10"
-            fill="#ffffff"
-            stroke="rgba(0,0,0,0.13)"
-            strokeWidth="1"
-          />
-          <rect
-            x="504"
-            y="18"
-            width="166"
-            height="24"
-            rx="10"
-            fill="#18181b"
-          />
-          <rect x="504" y="32" width="166" height="10" fill="#18181b" />
-          <circle cx="518" cy="30" r="3" fill="rgba(255,255,255,0.45)" />
-          <circle cx="528" cy="30" r="3" fill="rgba(255,255,255,0.28)" />
-          <circle cx="538" cy="30" r="3" fill="rgba(255,255,255,0.28)" />
-          <text
-            x="600"
-            y="34"
-            textAnchor="middle"
-            fontSize="10.5"
-            fontWeight="600"
-            fill="#ffffff"
-          >
-            隔离计算舱 macOS
-          </text>
-          <rect
-            x="518"
-            y="54"
-            width="138"
-            height="34"
-            rx="6"
-            fill="#f8f8f9"
-            stroke="rgba(0,0,0,0.09)"
-          />
-          <text x="587" y="69" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#18181b">
-            舱内独立剪贴板
-          </text>
-          <text x="587" y="82" textAnchor="middle" fontSize="9.5" fill="#71717a">
-            AI Agent 自由复制粘贴
-          </text>
-          <text x="587" y="114" textAnchor="middle" fontSize="9.5" fill="#71717a">
-            GUI 自动化 · 测试脚本
-          </text>
-
-          {/* 左右连线 */}
-          <line
-            x1="176"
-            y1="72"
-            x2="218"
-            y2="72"
-            stroke="rgba(0,0,0,0.24)"
-            strokeWidth="1.3"
-            strokeDasharray={isolateClipboard ? "3 3" : "none"}
-          />
-          <line
-            x1="462"
-            y1="72"
-            x2="504"
-            y2="72"
-            stroke="rgba(0,0,0,0.24)"
-            strokeWidth="1.3"
-            strokeDasharray={isolateClipboard ? "3 3" : "none"}
-          />
-
-          {/* 中央：macOS 系统「屏幕共享」菜单栏实操示意 */}
-          <rect
-            x="218"
-            y="10"
-            width="244"
-            height="134"
-            rx="10"
-            fill="#ffffff"
-            stroke="rgba(0,0,0,0.16)"
-            strokeWidth="1"
-          />
-          {/* 模拟 macOS 顶部菜单条 */}
-          <rect x="218" y="10" width="244" height="24" rx="10" fill="#f4f4f5" />
-          <rect x="218" y="24" width="244" height="10" fill="#f4f4f5" />
-          <text x="231" y="26" fontSize="10" fontWeight="600" fill="#52525b">
-            屏幕共享
-          </text>
-          <text x="280" y="26" fontSize="10" fill="#71717a">
-            文件
-          </text>
-          <rect x="306" y="14" width="34" height="16" rx="4" fill="#18181b" />
-          <text x="323" y="25.5" textAnchor="middle" fontSize="10" fontWeight="600" fill="#ffffff">
-            编辑
-          </text>
-          <text x="348" y="26" fontSize="10" fill="#71717a">
-            显示
-          </text>
-          <text x="378" y="26" fontSize="10" fill="#71717a">
-            窗口
-          </text>
-
-          {/* 模拟「编辑」下拉菜单 */}
-          <rect
-            x="284"
-            y="38"
-            width="164"
-            height="94"
-            rx="7"
-            fill="#fafafa"
-            stroke="rgba(0,0,0,0.14)"
-          />
-          <rect x="290" y="44" width="152" height="24" rx="5" fill="#18181b" />
-          <text x="300" y="59.5" fontSize="10.5" fontWeight="600" fill="#ffffff">
-            ✓ 使用共享剪贴板
-          </text>
-          <text x="300" y="83" fontSize="10.5" fill="#18181b">
-            获取剪贴板（舱 → 宿主机）
-          </text>
-          <line x1="294" y1="92" x2="438" y2="92" stroke="rgba(0,0,0,0.08)" />
-          <text x="300" y="109" fontSize="10.5" fill="#18181b">
-            发送剪贴板（宿主机 → 舱）
-          </text>
-          <text x="300" y="124" fontSize="9" fill="#71717a">
-            打开系统屏幕共享即可按需触发
-          </text>
-
-          {/* 左侧标注胶囊 */}
-          <rect
-            x="226"
-            y="50"
-            width="50"
-            height="68"
-            rx="6"
-            fill="#f8f8f9"
-            stroke="rgba(0,0,0,0.08)"
-          />
-          <text x="251" y="72" textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#18181b">
-            {isolateClipboard ? "默认" : "已开"}
-          </text>
-          <text x="251" y="86" textAnchor="middle" fontSize="9.5" fontWeight="600" fill={isolateClipboard ? "#15803d" : "#b45309"}>
-            {isolateClipboard ? "隔离" : "共享"}
-          </text>
-          <text x="251" y="104" textAnchor="middle" fontSize="8.5" fill="#71717a">
-            可控闸门
-          </text>
-        </svg>
-      </div>
-
-      {/* 三步清晰指引（无省略号裁切） */}
-      <div className="clip-steps-grid">
-        <div className="clip-step">
-          <div className="clip-step-head">
-            <span className="clip-step-num">1</span>
-            <span className="clip-step-title">平时自动隔离</span>
+    <section className="guide-card" aria-label="使用指南">
+      <div className="guide-head">
+        <div className="guide-head-left">
+          <span className="guide-title">
+            {activeTab === "takeover" ? (
+              <IconDisplay size={14} />
+            ) : (
+              <IconClipboard size={14} />
+            )}
+            使用指南
+          </span>
+          <div className="guide-seg" role="tablist" aria-label="使用指南分类">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "takeover"}
+              className={`guide-seg-btn ${activeTab === "takeover" ? "active" : ""}`}
+              onClick={() => setActiveTab("takeover")}
+            >
+              手动接管
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "clipboard"}
+              className={`guide-seg-btn ${activeTab === "clipboard" ? "active" : ""}`}
+              onClick={() => setActiveTab("clipboard")}
+            >
+              剪贴板
+            </button>
           </div>
-          <p className="clip-step-desc">
-            计算舱后台运行时，舱内与宿主机剪贴板默认完全隔离，AI Agent 在舱内复制内容不会冲掉你宿主机刚复制的文本。
-          </p>
         </div>
 
-        <div className="clip-step">
-          <div className="clip-step-head">
-            <span className="clip-step-num">2</span>
-            <span className="clip-step-title">屏幕共享内按需互传</span>
+        {activeTab === "takeover" ? (
+          <span className="guide-head-hint">macOS 原生屏幕共享</span>
+        ) : (
+          <span className={`status-tag ${isolateClipboard ? "ok" : "warn"}`}>
+            <span className={`dot ${isolateClipboard ? "running" : "warn"}`} />
+            {isolateClipboard ? "后台已隔离" : "后台已共享"}
+          </span>
+        )}
+      </div>
+
+      {activeTab === "takeover" ? (
+        <div className="guide-takeover-grid">
+          {/* 步骤 1：凭据认证 */}
+          <div className="guide-step-col">
+            <div className="guide-visual" aria-hidden="true">
+              <div className="mini-auth-box">
+                <div className="mini-auth-row">
+                  <span className="mini-auth-k">名称</span>
+                  <span className="mini-auth-v mono">{sshUser}</span>
+                </div>
+                <div className="mini-auth-row">
+                  <span className="mini-auth-k">密码</span>
+                  <span className="mini-auth-v mono">•••••</span>
+                </div>
+                <div className="mini-auth-check">
+                  <span className="mini-checkbox checked">✓</span>
+                  <span>在钥匙串中记住</span>
+                </div>
+              </div>
+            </div>
+            <div className="guide-step-meta">
+              <div className="guide-step-title">
+                <span className="guide-num">1</span>
+                填写凭据登录
+              </div>
+              <p className="guide-step-desc">
+                点「接管桌面」后填入账号 <span className="mono">{sshUser}</span>{" "}
+                与密码；勾选记住后下次直连。
+              </p>
+              {onCopyText && (
+                <div className="guide-step-foot">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onCopyText(vncPassword, "已复制接管密码")}
+                  >
+                    <IconCopy size={11} />
+                    复制密码
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-          <p className="clip-step-desc">
-            进入系统「屏幕共享」后，在顶部菜单栏点 <strong>编辑</strong>：临时互传选「获取/发送剪贴板」，持续互通勾选「使用共享剪贴板」。
-          </p>
-          {running && (
-            <div className="clip-step-actions">
+
+          {/* 步骤 2：模式选择 */}
+          <div className="guide-step-col">
+            <div className="guide-visual" aria-hidden="true">
+              <div className="mini-mode-box">
+                <div className="mini-mode-opt selected">
+                  <span className="mini-radio on" />
+                  <span className="mini-mode-name">标准</span>
+                  <span className="mini-mode-tag ok">推荐</span>
+                </div>
+                <div className="mini-mode-opt muted">
+                  <span className="mini-radio" />
+                  <span className="mini-mode-name">高性能</span>
+                  <span className="mini-mode-tag">不支持</span>
+                </div>
+              </div>
+            </div>
+            <div className="guide-step-meta">
+              <div className="guide-step-title">
+                <span className="guide-num">2</span>
+                共享类型选「标准」
+              </div>
+              <p className="guide-step-desc">
+                若弹出类型选择框请选 <strong>标准</strong>；虚拟机不支持「高性能」模式。
+              </p>
+            </div>
+          </div>
+
+          {/* 步骤 3：原生操控 */}
+          <div className="guide-step-col">
+            <div className="guide-visual" aria-hidden="true">
+              <div className="mini-keys-box">
+                <div className="mini-kbd-row">
+                  <span className="mini-kbd">⌘</span>
+                  <span className="mini-kbd">中文</span>
+                  <span className="mini-kbd">⌥</span>
+                </div>
+                <div className="mini-keys-caption">原生快捷键 · 关窗不中断</div>
+              </div>
+            </div>
+            <div className="guide-step-meta">
+              <div className="guide-step-title">
+                <span className="guide-num">3</span>
+                开始操控桌面
+              </div>
+              <p className="guide-step-desc">
+                完整保留快捷键与中文输入；只需围观时用左侧「实时画面」即可。
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="guide-clip-grid">
+          {/* 左栏：两处开关相互独立 */}
+          <div className="guide-clip-pane">
+            <div className="guide-pane-label">两处开关相互独立（不同步）</div>
+            <div className="guide-switch-list">
+              <div className="guide-switch-row">
+                <div className="guide-switch-main">
+                  <span className="guide-switch-name">Cabin 后台隔离开关</span>
+                  <span className="guide-switch-sub">
+                    {isolateClipboard
+                      ? "虚拟化底层已阻断，后台 Agent 复制不污染宿主机"
+                      : "虚拟化底层已互通，舱内复制会同步到宿主机，注意防覆盖"}
+                  </span>
+                </div>
+                <span
+                  className={`mini-pill ${isolateClipboard ? "ok" : "warn"}`}
+                >
+                  {isolateClipboard ? "已隔离" : "已共享"}
+                </span>
+              </div>
+
+              <div className="guide-switch-row">
+                <div className="guide-switch-main">
+                  <span className="guide-switch-name">
+                    屏幕共享「使用共享的剪贴板」
+                  </span>
+                  <span className="guide-switch-sub">
+                    仅接管窗口打开期间生效，由 macOS 独立记忆
+                  </span>
+                </div>
+                <span className="mini-pill neutral">独立控制</span>
+              </div>
+            </div>
+
+            <div className="guide-inbox-bar">
+              <span>传文件或大段内容直接用共享收件箱，不碰剪贴板</span>
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={onOpenSystemScreenSharing}
+                onClick={onOpenArtifacts}
               >
-                <IconExternal size={11} />
-                打开屏幕共享
+                <IconFolder size={11} />
+                打开收件箱
               </button>
             </div>
-          )}
-        </div>
+          </div>
 
-        <div className="clip-step">
-          <div className="clip-step-head">
-            <span className="clip-step-num">3</span>
-            <span className="clip-step-title">文件与长代码走收件箱</span>
-          </div>
-          <p className="clip-step-desc">
-            需要跨舱传文件、截图或大段配置时，直接放入共享收件箱即可在舱内{" "}
-            <span className="mono">{GUEST_INBOX_PATH}</span> 立即读取。
-          </p>
-          <div className="clip-step-actions">
-            <button type="button" className="btn btn-sm" onClick={onOpenArtifacts}>
-              <IconFolder size={11} />
-              打开收件箱
-            </button>
-            {onCopyText && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => onCopyText(GUEST_INBOX_PATH, "已复制舱内收件箱路径")}
-              >
-                <IconCopy size={11} />
-                复制舱内路径
-              </button>
-            )}
+          {/* 右栏：屏幕共享「编辑」菜单速查 */}
+          <div className="guide-clip-pane">
+            <div className="guide-pane-label">
+              屏幕共享顶部「编辑」菜单速查
+            </div>
+            <div className="mini-menu-card">
+              <div className="mini-menu-item">
+                <span className="mini-menu-left">
+                  <span className="mini-checkbox" aria-hidden="true" />
+                  <span className="mini-menu-name">使用共享的剪贴板</span>
+                </span>
+                <span className="mini-menu-desc">勾=双向同步 · 关=隔离</span>
+              </div>
+              <div className="mini-menu-divider" />
+              <div className="mini-menu-item">
+                <span className="mini-menu-name">获取剪贴板</span>
+                <span className="mini-menu-desc">舱内 → 宿主机</span>
+              </div>
+              <div className="mini-menu-item highlight">
+                <span className="mini-menu-name">发送剪贴板</span>
+                <span className="mini-menu-desc">宿主机 → 舱内</span>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </section>
   );
 }

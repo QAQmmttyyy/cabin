@@ -2,7 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import ts from "typescript";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import * as esbuild from "esbuild";
 
 // 直接通过 TypeScript 编译器即时转译 src/utils.ts，零构建依赖运行单测
 const utilsSrcPath = path.resolve(import.meta.dirname, "../src/utils.ts");
@@ -112,15 +116,56 @@ test("产品收口与跨进程实时同步契约: 已移除内嵌接管、暴露
   );
   assert.match(appTsx, /listen<StateChangePayload>\("cabin:state-changed"/);
   assert.match(appTsx, /open_cabin_desktop/);
+  assert.match(appTsx, /check_start_proxy_risk/);
+  assert.match(appTsx, /allowProxyRisk/);
   assert.doesNotMatch(appTsx, /TakeoverOverlay/);
 
   const wsTsx = fs.readFileSync(
     path.join(compDir, "CabinWorkspace.tsx"),
     "utf8"
   );
-  assert.match(wsTsx, /系统屏幕共享凭据/);
+  assert.match(wsTsx, /手动接管凭据（macOS 屏幕共享）/);
+  assert.match(wsTsx, /接管桌面/);
+  assert.match(wsTsx, /后台剪贴板隔离/);
   assert.match(wsTsx, /ClipboardGuideCard/);
   assert.doesNotMatch(wsTsx, /onOpenTakeover/);
+});
+
+test("代理风险确认交互: 面向桌面端的人话弹窗且绝不泄漏 CLI/MCP 参数术语", () => {
+  assert.equal(
+    mod.isProxyStartupBlockedError("宿主机代理保护阻止启动：检测到活跃本地代理"),
+    true
+  );
+  assert.equal(mod.isProxyStartupBlockedError("普通网络超时"), false);
+
+  const spec = mod.buildProxyStartConfirm(
+    "chatfly-dev",
+    {
+      risk: "high",
+      blocked: true,
+      snapshot: {
+        proxy: { host: "127.0.0.1", port: 7890 },
+        system_proxy_enabled: true,
+        is_loopback: true,
+        reachable: true,
+        detected_clients: ["FlClash", "FlClashCore"],
+      },
+      reason: "raw",
+    },
+    null
+  );
+  assert.match(spec.title, /chatfly-dev/);
+  assert.match(spec.description, /127\.0\.0\.1:7890/);
+  assert.match(spec.description, /FlClash/);
+  assert.equal(spec.confirmLabel, "仍要启动");
+  const allText = `${spec.title}\n${spec.description}\n${spec.detail}`;
+  assert.doesNotMatch(allText, /--allow-proxy-risk/);
+  assert.doesNotMatch(allText, /CABIN_ALLOW_PROXY_RISK/);
+  assert.doesNotMatch(allText, /allow_proxy_risk/);
+
+  const switchSpec = mod.buildProxyStartConfirm("flyagent-dev", null, "chatfly-dev");
+  assert.equal(switchSpec.confirmLabel, "停止旧舱并仍要启动");
+  assert.match(switchSpec.detail, /chatfly-dev/);
 });
 
 test("样式变量完整性: styles.css 零未定义 CSS 变量引用", () => {
@@ -132,6 +177,87 @@ test("样式变量完整性: styles.css 零未定义 CSS 变量引用", () => {
   const used = [...css.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]);
   const missing = [...new Set(used.filter((v) => !defined.has(v)))];
   assert.deepEqual(missing, [], `styles.css 引用了未定义的 CSS 变量: ${missing.join(", ")}`);
+});
+
+test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及文案必须严格自洽", async () => {
+  const entry = path.resolve(
+    import.meta.dirname,
+    "../src/components/ClipboardGuideCard.tsx"
+  );
+  const built = await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    format: "cjs",
+    jsx: "transform",
+    jsxFactory: "React.createElement",
+    jsxFragment: "React.Fragment",
+    packages: "external",
+  });
+  const req = createRequire(import.meta.url);
+  const modObj = { exports: {} };
+  const fn = new Function("module", "exports", "require", "React", built.outputFiles[0].text);
+  fn(modObj, modObj.exports, req, React);
+  const { ClipboardGuideCard } = modObj.exports;
+
+  const takeoverHtml = renderToStaticMarkup(
+    React.createElement(ClipboardGuideCard, {
+      isolateClipboard: true,
+      running: true,
+      sshUser: "admin",
+      vncPassword: "secret",
+      initialTab: "takeover",
+      onOpenSystemScreenSharing: () => {},
+      onOpenArtifacts: () => {},
+      onCopyText: () => {},
+    })
+  );
+  assert.match(takeoverHtml, /使用指南/);
+  assert.match(takeoverHtml, /手动接管/);
+  assert.match(takeoverHtml, /剪贴板/);
+  assert.match(takeoverHtml, /填写凭据登录/);
+  assert.match(takeoverHtml, /共享类型选「标准」/);
+  assert.match(takeoverHtml, /开始操控桌面/);
+  assert.doesNotMatch(takeoverHtml, /获取剪贴板/);
+  assert.doesNotMatch(takeoverHtml, /发送剪贴板/);
+
+  const isolatedClipHtml = renderToStaticMarkup(
+    React.createElement(ClipboardGuideCard, {
+      isolateClipboard: true,
+      running: true,
+      sshUser: "admin",
+      vncPassword: "secret",
+      initialTab: "clipboard",
+      onOpenSystemScreenSharing: () => {},
+      onOpenArtifacts: () => {},
+      onCopyText: () => {},
+    })
+  );
+  assert.match(isolatedClipHtml, /后台已隔离/);
+  assert.match(isolatedClipHtml, /两处开关相互独立（不同步）/);
+  assert.match(isolatedClipHtml, /后台 Agent 复制不污染宿主机/);
+  assert.match(isolatedClipHtml, /使用共享的剪贴板/);
+  assert.match(isolatedClipHtml, /获取剪贴板/);
+  assert.match(isolatedClipHtml, /发送剪贴板/);
+  assert.doesNotMatch(isolatedClipHtml, /共享类型选「标准」/);
+  assert.doesNotMatch(isolatedClipHtml, /后台已共享/);
+
+  const sharedClipHtml = renderToStaticMarkup(
+    React.createElement(ClipboardGuideCard, {
+      isolateClipboard: false,
+      running: true,
+      sshUser: "admin",
+      vncPassword: "secret",
+      initialTab: "clipboard",
+      onOpenSystemScreenSharing: () => {},
+      onOpenArtifacts: () => {},
+      onCopyText: () => {},
+    })
+  );
+  assert.match(sharedClipHtml, /后台已共享/);
+  assert.match(sharedClipHtml, /虚拟化底层已互通/);
+  assert.doesNotMatch(sharedClipHtml, /后台已隔离/);
+  assert.doesNotMatch(sharedClipHtml, /后台 Agent 复制不污染宿主机/);
 });
 
 test("WKWebView 视觉红线: 禁止在组件中使用原生 <select> 标签", () => {

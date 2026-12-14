@@ -28,9 +28,14 @@ import type {
   NetworkState,
   OverviewPayload,
   SkillTargetStatus,
+  StartProxyRiskAssessment,
   StateChangePayload,
 } from "./types";
-import { callerLabel } from "./utils";
+import {
+  buildProxyStartConfirm,
+  callerLabel,
+  isProxyStartupBlockedError,
+} from "./utils";
 
 export function App() {
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
@@ -391,10 +396,10 @@ export function App() {
       const pass = cabin.vnc_password || "admin";
       notify(
         "ok",
-        `已拉起 macOS 系统屏幕共享（账号 ${user}），如需输入密码可点右侧复制`,
+        `已拉起 macOS 屏幕共享接管窗口（账号 ${user} · 连接类型请选「标准」），可点右侧复制密码`,
         {
           label: "复制密码",
-          onClick: () => copyText(pass, "已复制系统屏幕共享密码"),
+          onClick: () => copyText(pass, "已复制接管密码"),
         }
       );
     } catch (e) {
@@ -445,16 +450,67 @@ export function App() {
     );
     const needSwitch = activeCount >= maxActive && !!runningOther;
 
-    const doStart = () =>
-      runAction(`start-${cabin.name}`, async () => {
+    const executeStart = async (allowProxyRisk: boolean) => {
+      setBusyKey(`start-${cabin.name}`);
+      setBanner(null);
+      try {
         await invoke("start_cabin", {
           name: cabin.name,
           autoSwitch: needSwitch,
+          allowProxyRisk,
         });
+        await loadOverview(true);
         notify("ok", `计算舱 "${cabin.name}" 已就绪`);
         void loadNetworkState(cabin.name);
         if (tab === "activity") void loadEvents(cabin.name);
+      } catch (e) {
+        if (!allowProxyRisk && isProxyStartupBlockedError(e)) {
+          const spec = buildProxyStartConfirm(
+            cabin.name,
+            null,
+            needSwitch && runningOther ? runningOther.name : null
+          );
+          setConfirmDialog({
+            ...spec,
+            onConfirm: () => {
+              setConfirmDialog(null);
+              void executeStart(true);
+            },
+          });
+          return;
+        }
+        notify("err", String(e));
+      } finally {
+        setBusyKey(null);
+      }
+    };
+
+    // 启动前先快速评估宿主机代理风险：若命中保护，用清晰的图形确认框让用户一键放行，不再甩 CLI 报错
+    let proxyAssessment: StartProxyRiskAssessment | null = null;
+    try {
+      proxyAssessment = await invoke<StartProxyRiskAssessment>(
+        "check_start_proxy_risk",
+        { name: cabin.name }
+      );
+    } catch {
+      proxyAssessment = null;
+    }
+
+    if (proxyAssessment?.blocked) {
+      const spec = buildProxyStartConfirm(
+        cabin.name,
+        proxyAssessment,
+        needSwitch && runningOther ? runningOther.name : null
+      );
+      setConfirmDialog({
+        ...spec,
+        onConfirm: () => {
+          setConfirmDialog(null);
+          void executeStart(true);
+        },
       });
+      return;
+    }
 
     if (needSwitch && runningOther) {
       setConfirmDialog({
@@ -464,13 +520,13 @@ export function App() {
         confirmLabel: "停止旧舱并启动",
         onConfirm: () => {
           setConfirmDialog(null);
-          void doStart();
+          void executeStart(false);
         },
       });
       return;
     }
 
-    await doStart();
+    await executeStart(false);
   }
 
   async function handleCreateSubmit(values: CreateCabinFormValues) {

@@ -262,7 +262,7 @@ export function CreateCabinModal({
                   checked={isolateClipboard}
                   onChange={(e) => setIsolateClipboard(e.target.checked)}
                 />
-                <span>隔离剪贴板（舱内复制粘贴不污染宿主机剪贴板）</span>
+                <span>后台剪贴板隔离（阻断虚拟化底层自动同步，与系统屏幕共享窗口开关独立）</span>
               </label>
             </div>
           )}

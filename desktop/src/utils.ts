@@ -1,3 +1,5 @@
+import type { StartProxyRiskAssessment } from "./types";
+
 /** 校验计算舱名称是否符合核心层规范 */
 export function validateCabinName(raw: string, existingNames: string[]): string | null {
   const name = raw.trim();
@@ -124,4 +126,48 @@ export function callerLabel(caller: string): string {
 export function computeQuotaPct(activeCount: number, maxActive: number): number {
   if (maxActive <= 0) return 100;
   return Math.max(0, Math.min(100, Math.round((activeCount / maxActive) * 100)));
+}
+
+/** 判断后端错误是否为宿主机代理保护拦截 */
+export function isProxyStartupBlockedError(err: unknown): boolean {
+  const msg = String(err || "");
+  return (
+    msg.includes("宿主机代理保护阻止启动") ||
+    msg.includes("allow-proxy-risk") ||
+    msg.includes("allow_proxy_risk")
+  );
+}
+
+/** 构造面向桌面用户的宿主机代理风险确认弹窗文案（不暴露 CLI/MCP 参数术语） */
+export function buildProxyStartConfirm(
+  cabinName: string,
+  assessment?: StartProxyRiskAssessment | null,
+  switchFromCabin?: string | null
+): {
+  title: string;
+  description: string;
+  detail: string;
+  confirmLabel: string;
+} {
+  const proxy = assessment?.snapshot.proxy;
+  const proxyEndpoint = proxy ? `${proxy.host}:${proxy.port}` : "本机代理端口";
+  const clients = assessment?.snapshot.detected_clients ?? [];
+  const clientTag = clients.length > 0 ? `（${clients.join(" / ")}）` : "";
+
+  const detailParts: string[] = [];
+  if (switchFromCabin) {
+    detailParts.push(
+      `同时将先优雅停止正在运行的 "${switchFromCabin}"（完整保留其文件与快照），再启动 "${cabinName}"。`
+    );
+  }
+  detailParts.push(
+    "Cabin 不会修改你的系统代理设置；启动完成后仍会复核原代理连通性，若出现异常中断会及时提示。"
+  );
+
+  return {
+    title: `检测到宿主机活跃代理，确认启动 "${cabinName}"？`,
+    description: `当前宿主机正在使用本地代理 ${proxyEndpoint}${clientTag}。冷启动计算舱时，macOS 会创建虚拟网桥（vmenet），可能导致本地代理短暂波动几秒。`,
+    detail: detailParts.join("\n"),
+    confirmLabel: switchFromCabin ? "停止旧舱并仍要启动" : "仍要启动",
+  };
 }

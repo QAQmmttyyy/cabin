@@ -305,6 +305,12 @@ sys.exit(0)
         let mgr = env.open_manager(|| loopback_snap(7890, true, vec!["FlClash", "FlClashCore"]));
         env.create_demo(&mgr);
 
+        // 0. 桌面端启动前预检：停止态命中活跃本地代理必须返回 blocked=true
+        let pre = mgr.assess_start_proxy_risk("demo").expect("assess pre-start");
+        assert!(pre.blocked, "cold start under local proxy must report blocked");
+        assert_eq!(pre.snapshot.proxy.as_ref().map(|p| p.port), Some(7890));
+        assert!(pre.snapshot.detected_clients.iter().any(|c| c == "FlClash"));
+
         // 1. CabinManager::start_with_guard 默认拦截
         let err = mgr
             .start_with_guard("demo", false, 5, StartProxyGuardOptions::default())
@@ -359,6 +365,11 @@ sys.exit(0)
             allowed_resp["result"].get("isError").is_none(),
             "expected success: {allowed_resp}"
         );
+        // 3b. 运行中的计算舱再次预检不再拦截
+        let pre_running = mgr
+            .assess_start_proxy_risk("demo")
+            .expect("assess running cabin");
+        assert!(!pre_running.blocked, "already running cabin must not be blocked");
         assert!(mgr.status("demo").expect("status").running);
 
         let base = load_proxy_baseline(&env.paths, "demo")

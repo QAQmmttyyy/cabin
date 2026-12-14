@@ -12,7 +12,7 @@ use crate::net::{
 use crate::proxy_guard::{
     clear_proxy_baseline, evaluate_pre_start, format_blocked_message, inspect_host_proxy,
     load_proxy_baseline, save_proxy_baseline, verify_continuity, HostProxyBaseline,
-    HostProxySnapshot, ProxyRiskLevel, StartProxyGuardOptions,
+    HostProxySnapshot, PreStartAssessment, ProxyRiskLevel, StartProxyGuardOptions,
 };
 use crate::ssh::{close_control_master, shell_quote, ExecOutput, SshTarget};
 use crate::tart::{StartOptions, TartDriver, TartListItem};
@@ -701,6 +701,24 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             self.verify_baseline_now(name, baseline.as_ref(), "post-net-sync")?;
         }
         self.status(name)
+    }
+
+    /// 启动前评估宿主机代理风险（供桌面端在点击启动时决定是否先弹出确认提示）
+    pub fn assess_start_proxy_risk(&self, name: &str) -> Result<PreStartAssessment> {
+        let reg = Registry::load(&self.paths)?;
+        let rec = reg
+            .cabins
+            .get(name)
+            .cloned()
+            .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
+        let vms = self.tart.list()?;
+        let already_running = vms.iter().any(|v| v.name == rec.vm_name && v.running);
+        let pre_snapshot = self.inspect_proxy();
+        Ok(evaluate_pre_start(
+            &pre_snapshot,
+            already_running,
+            StartProxyGuardOptions::from_env(),
+        ))
     }
 
     /// 校验计算舱关联的宿主机代理基线是否仍连续可用（无代理或无基线时直接通过）

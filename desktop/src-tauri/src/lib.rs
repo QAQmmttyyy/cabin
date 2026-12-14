@@ -7,8 +7,8 @@ use cabin_core::{
     detect_skill_targets as core_detect_skill_targets, embedded_skill_markdown,
     install_cabin_skill as core_install_cabin_skill, resolve_cabin_bin, test_mcp_stdio,
     BlueprintSpec, BootstrapReport, CabinEvent, CabinManager, CabinStatus, CreateCabinRequest,
-    DoctorReport, GuestHealth, McpClientStatus, McpProbeResult, NetworkState, SkillTargetStatus,
-    SnapshotRecord,
+    DoctorReport, GuestHealth, McpClientStatus, McpProbeResult, NetworkState, PreStartAssessment,
+    SkillTargetStatus, SnapshotRecord, StartProxyGuardOptions,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -128,11 +128,33 @@ async fn create_cabin(req: UiCreateRequest) -> Result<CabinStatus, String> {
 }
 
 #[tauri::command]
-async fn start_cabin(name: String, auto_switch: bool) -> Result<CabinStatus, String> {
+async fn check_start_proxy_risk(name: String) -> Result<PreStartAssessment, String> {
+    run_blocking(move || {
+        let mgr = open_manager()?;
+        mgr.assess_start_proxy_risk(&name)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn start_cabin(
+    name: String,
+    auto_switch: bool,
+    allow_proxy_risk: Option<bool>,
+) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
         let t0 = Instant::now();
-        let res = mgr.start(&name, auto_switch, 90);
+        let allow_risk = allow_proxy_risk.unwrap_or(false);
+        let guard = if allow_risk {
+            StartProxyGuardOptions {
+                allow_risky_start: true,
+            }
+        } else {
+            StartProxyGuardOptions::from_env()
+        };
+        let res = mgr.start_with_guard(&name, auto_switch, 90, guard);
         mgr.record_activity(
             "desktop",
             "start",
@@ -140,6 +162,7 @@ async fn start_cabin(name: String, auto_switch: bool) -> Result<CabinStatus, Str
             res.is_ok(),
             t0.elapsed().as_millis() as u64,
             match &res {
+                Ok(_) if allow_risk => "确认代理风险后静默启动并就绪".into(),
                 Ok(_) => "静默启动并就绪".into(),
                 Err(e) => e.to_string(),
             },
@@ -815,6 +838,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_overview,
             create_cabin,
+            check_start_proxy_risk,
             start_cabin,
             stop_cabin,
             snapshot_cabin,
