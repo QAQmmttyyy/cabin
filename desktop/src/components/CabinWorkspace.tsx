@@ -465,7 +465,7 @@ export function CabinWorkspace({
                   <span className="group-row-label">虚拟实例与使用场景</span>
                   <span className="group-row-value">
                     <span>{scenario.title}</span>
-                    <span style={{ color: "var(--text-tertiary)" }}>·</span>
+                    <span style={{ color: "var(--ink-tertiary)" }}>·</span>
                     <span className="mono">{cabin.vm_name}</span>
                   </span>
                 </div>
@@ -694,7 +694,7 @@ export function CabinWorkspace({
                         <div
                           style={{
                             fontSize: 11.5,
-                            color: "var(--text-tertiary)",
+                            color: "var(--ink-tertiary)",
                             marginTop: 2,
                           }}
                         >
@@ -741,31 +741,35 @@ export function CabinWorkspace({
               ) : guestHealth ? (
                 <div className="group-card">
                   {guestHealth.checks.map((c) => (
-                    <div className="group-row" key={c.id}>
-                      <span className="group-row-label">
-                        {c.label}
-                        {c.hint && <span className="group-row-hint">{c.hint}</span>}
-                      </span>
-                      <span
-                        className={`group-row-value status-tag ${
-                          c.status === "ok"
-                            ? "ok"
-                            : c.status === "warn"
-                              ? "warn"
-                              : "err"
-                        }`}
-                      >
+                    <div className="check-row" key={c.id}>
+                      <div className="check-row-head">
+                        <span className="check-row-label">{c.label}</span>
                         <span
-                          className={`dot ${
+                          className={`check-row-status status-tag ${
                             c.status === "ok"
-                              ? "running"
+                              ? "ok"
                               : c.status === "warn"
                                 ? "warn"
-                                : "error"
+                                : "err"
                           }`}
-                        />
-                        {c.detail}
-                      </span>
+                        >
+                          <span
+                            className={`dot ${
+                              c.status === "ok"
+                                ? "running"
+                                : c.status === "warn"
+                                  ? "warn"
+                                  : "error"
+                            }`}
+                          />
+                          <span>{c.detail}</span>
+                        </span>
+                      </div>
+                      {c.hint && (
+                        <div className="check-row-hint">
+                          <span>{c.hint}</span>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

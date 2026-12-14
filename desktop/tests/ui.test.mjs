@@ -168,15 +168,91 @@ test("代理风险确认交互: 面向桌面端的人话弹窗且绝不泄漏 CL
   assert.match(switchSpec.detail, /chatfly-dev/);
 });
 
-test("样式变量完整性: styles.css 零未定义 CSS 变量引用", () => {
-  const css = fs.readFileSync(
-    path.resolve(import.meta.dirname, "../src/styles.css"),
-    "utf8"
-  );
+test("样式变量完整性: 全仓 styles.css 与全部 TSX 组件零未定义 CSS 变量引用", () => {
+  const srcDir = path.resolve(import.meta.dirname, "../src");
+  const css = fs.readFileSync(path.join(srcDir, "styles.css"), "utf8");
   const defined = new Set([...css.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]));
-  const used = [...css.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((m) => m[1]);
-  const missing = [...new Set(used.filter((v) => !defined.has(v)))];
-  assert.deepEqual(missing, [], `styles.css 引用了未定义的 CSS 变量: ${missing.join(", ")}`);
+  const missing = [];
+  function walk(dir) {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        walk(full);
+      } else if (/\.(css|tsx?)$/.test(ent.name)) {
+        const txt = fs.readFileSync(full, "utf8");
+        for (const m of txt.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)) {
+          if (!defined.has(m[1])) {
+            missing.push(`${path.relative(srcDir, full)} -> ${m[1]}`);
+          }
+        }
+      }
+    }
+  }
+  walk(srcDir);
+  assert.deepEqual(
+    [...new Set(missing)],
+    [],
+    `发现未定义的 CSS 变量引用: ${[...new Set(missing)].join(", ")}`
+  );
+});
+
+test("HostEnvView 真实渲染: 宿主机代理保护采用两层防裁切行且不向桌面端泄漏 CLI/MCP 参数", async () => {
+  const entry = path.resolve(
+    import.meta.dirname,
+    "../src/components/HostEnvView.tsx"
+  );
+  const built = await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    write: false,
+    format: "cjs",
+    jsx: "transform",
+    jsxFactory: "React.createElement",
+    jsxFragment: "React.Fragment",
+    packages: "external",
+  });
+  const req = createRequire(import.meta.url);
+  const modObj = { exports: {} };
+  const fn = new Function("module", "exports", "require", "React", built.outputFiles[0].text);
+  fn(modObj, modObj.exports, req, React);
+  const { HostEnvView } = modObj.exports;
+
+  const html = renderToStaticMarkup(
+    React.createElement(HostEnvView, {
+      loading: false,
+      busy: false,
+      onRefresh: () => {},
+      onBootstrap: () => {},
+      doctor: {
+        cabin_home: "/Users/demo/.cabin",
+        host_arch: "aarch64",
+        host_memory_gb: 16,
+        disk_free_gb: 120,
+        tart_bin: "tart",
+        tart_version: "2.43.0",
+        max_active_cabins: 1,
+        running_vms: [],
+        available_bases: ["chatfly-e2e-gold"],
+        registered_cabins: 1,
+        checks: [
+          {
+            id: "host_proxy",
+            label: "宿主机代理保护",
+            status: "warn",
+            detail: "检测到活跃本地代理 127.0.0.1:7890（进程: FlClash）",
+            hint: "可显式传入 --allow-proxy-risk（MCP: allow_proxy_risk=true 或 CABIN_ALLOW_PROXY_RISK=1）",
+          },
+        ],
+      },
+    })
+  );
+  assert.match(html, /class="check-row"/);
+  assert.match(html, /宿主机代理保护/);
+  assert.match(html, /127\.0\.0\.1:7890/);
+  assert.match(html, /冷启动时桌面端会自动弹出确认框/);
+  assert.doesNotMatch(html, /--allow-proxy-risk/);
+  assert.doesNotMatch(html, /CABIN_ALLOW_PROXY_RISK/);
+  assert.doesNotMatch(html, /allow_proxy_risk/);
 });
 
 test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及文案必须严格自洽", async () => {

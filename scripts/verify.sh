@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-echo "==> [1/7] 静态红线检查（零 unwrap/expect/panic · 零原生 confirm · 零内部文案残留）"
+echo "==> [1/9] 静态红线检查（零 unwrap/expect/panic · 零原生 confirm · 零内部文案残留）"
 python3 - <<'PY'
 import pathlib, re, sys
 
@@ -79,25 +79,29 @@ PY
 
 unset ALL_PROXY all_proxy || true
 
-echo "==> [2/7] Rust Clippy（-D warnings 零容忍，含 Desktop UI）"
+echo "==> [2/9] Rust Clippy（-D warnings 零容忍，含 Desktop UI）"
 cargo clippy --workspace --all-targets -- -D warnings
 (cd desktop/src-tauri && cargo clippy --all-targets -- -D warnings)
 
-echo "==> [3/7] Rust 单元与契约测试"
+echo "==> [3/9] Rust 单元与契约测试（含 Desktop 跨进程监听单测）"
 cargo test --workspace
+(cd desktop/src-tauri && cargo test)
 
-echo "==> [4/7] 前端逻辑单测 · TS 类型检查 · 生产构建 · Storybook 全状态构建"
+echo "==> [4/9] 前端逻辑单测 · TS 类型检查 · 生产构建 · Storybook 全状态构建"
 (cd desktop && npm test)
 (cd desktop && npm run build >/dev/null)
 (cd desktop && npm run build-storybook -- --quiet >/dev/null)
 echo "    ✅ 前端单测、Vite 生产构建与 Storybook 全状态编译全部通过"
 
-echo "==> [5/7] 构建 Release 单二进制"
+echo "==> [5/9] 全状态 UI DOM 几何与可读性审计（零溢界 · 零裁切 · 零重叠 · 零内部参数泄露）"
+node "$ROOT/scripts/audit_ui_layout.mjs"
+
+echo "==> [6/9] 构建 Release 单二进制"
 cargo build --release --bin cabin
 BIN="$ROOT/target/release/cabin"
 ls -lh "$BIN"
 
-echo "==> [6/7] CLI 沙箱端到端集成测试（独立 CABIN_HOME + 代理保护全接线，零污染本机）"
+echo "==> [7/9] CLI 沙箱端到端集成测试（独立 CABIN_HOME + 代理保护全接线，零污染本机）"
 python3 - "$BIN" <<'PY'
 import json, os, socket, stat, subprocess, sys, tempfile, threading
 bin_path = sys.argv[1]
@@ -287,8 +291,11 @@ else:
 print("    ✅ CLI 沙箱集成测试通过（blueprints/list/doctor/proxy-check/start拦截放行/snapshot保活/exec熔断与脱困/rollback清理）")
 PY
 
-echo "==> [7/7] MCP 全协议契约测试（协商 · Tools · Resources · Prompts · 错误码）"
+echo "==> [8/9] MCP 全协议契约测试（协商 · Tools · Resources · Prompts · 错误码）"
 python3 "$ROOT/scripts/test_mcp_contract.py" "$BIN"
+
+echo "==> [9/9] RTM 需求可追溯矩阵与质量棘轮校验"
+python3 "$ROOT/scripts/check_acceptance_ratchet.py"
 
 if [ "$RUN_LIVE" -eq 1 ]; then
   echo "==> [Tier 2] 实机计算舱通信与视觉验收门禁"

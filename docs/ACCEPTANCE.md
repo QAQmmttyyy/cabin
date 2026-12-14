@@ -8,10 +8,10 @@
 
 | 门禁层级 | 命令 | 耗时 | 适用时机 | 覆盖范围 |
 |---------|------|------|---------|---------|
-| **Tier 1 · 快速全量门禁** | `./scripts/verify.sh` | ~15s | 每次 commit / push（pre-push hook 强制） | 静态红线、Clippy 零警告、Rust 单测、前端逻辑单测、TS/Vite 构建、Storybook 构建、CLI 沙箱集成测试、MCP 全协议契约测试 |
+| **Tier 1 · 快速全量门禁** | `./scripts/verify.sh` | ~25s | 每次 commit / push（pre-push hook 强制） | 静态红线、Clippy 零警告、Rust 单测、前端逻辑单测、TS/Vite/Storybook 构建、全状态 DOM 几何防裁切审计、CLI 沙箱集成测试、MCP 契约测试、RTM 棘轮门禁 |
 | **Tier 2 · 实机通信门禁** | `./scripts/verify.sh --live [cabin]` | ~5s | 改动 SSH / 网络 / MCP 视觉 / 审计流后 | SSH ControlMaster 复用延迟 (<250ms)、命令超时熔断 (exit 124)、外网连通性与代理状态、MCP `cabin_screenshot` JPEG 图像契约、审计事件端到端落盘回读 |
 | **Tier 3 · 桌面 UI 冒烟门禁** | `./scripts/verify.sh --ui` | ~15s | 改动桌面界面、签名打包安装后 | `codesign --verify --deep --strict`、窗口存活、全视图无障碍树遍历与交互（主工作台/活动日志/快照/体检/终端/Agent与MCP/宿主机环境/新建弹窗）、截图取证 |
-| **Tier 4 · 全状态视觉评审（Storybook）** | `cd desktop && npm run storybook` | 实时 | 任意 UI / 交互改动前后的全状态核验 | 22 个交互式 Story 完整覆盖正常态、外网降级重连条、顶部通知条滚动不裁切、配额满切换、重名与超长镜像名防溢出、空底座引导、高危操作确认弹窗、全窗接管等全场景 |
+| **Tier 4 · 全状态视觉与 RTM 治理** | `docs/ACCEPTANCE-MATRIX.md` + `npm run storybook` | 实时 | 任意需求增改前后 | 26 个交互式 Story（覆盖正常态、外网降级、代理风险确认放行、宿主机代理保护长提示防裁切、分层使用指南等）与 26 条 RTM 验收项 1:1 追踪 |
 
 ---
 
@@ -21,10 +21,11 @@
    - 非测试 Rust 代码 **零** `.unwrap()` / `.expect()` / `panic!()`；
    - `cargo clippy --workspace --all-targets -- -D warnings` 及 Desktop Rust 侧均零警告；
    - 桌面前端禁止使用浏览器原生 `window.confirm` / `window.alert`。
-2. **文案与信息架构红线**
-   - 严禁在用户界面出现开发者内部视角文案（如 `Pi Skill`、原始 markdown 反引号等）；
-   - 所有主视图必须保证 `.main-body` 在任意窗口尺寸、顶部叠加通知条或外网降级条时完整可滚动，严禁内容卡片被压缩裁切；
-   - 所有弹窗内 `<select>` / `<input>` 严格约束在容器宽度内，禁止超长镜像名撑破布局。
+2. **文案、信息架构与可读性红线**
+   - 严禁在桌面 GUI 暴露开发者内部文案或 CLI/MCP 放行参数（如 `Pi Skill`、`--allow-proxy-risk`、`CABIN_ALLOW_PROXY_RISK`）；
+   - 全仓 `.css` 与 `.tsx` 零未定义 CSS 变量引用；
+   - 所有主视图、卡片列表行（`.group-row` / `.check-row`）在宽/窄双视口下必须保证零横向溢出、零右侧状态挤飞、零长提示横裁（由 `scripts/audit_ui_layout.mjs` 程序化硬断言守护）；
+   - 所有新增核心业务需求必须同步登记到 `docs/ACCEPTANCE-MATRIX.md` 并绑定真实测试证据，受 `scripts/check_acceptance_ratchet.py` 棘轮门禁约束。
 3. **网络与通信契约**
    - 正常联网态静默显示，不设冗余手动同步按钮；仅当外网异常降级时展示清晰提示条与「重新连接外网」操作；
    - SSH ControlMaster 复用后单次命令延迟 `< 250ms`；超时命令必须被强杀并返回 `exit_code = 124`，不得阻塞 MCP stdio；

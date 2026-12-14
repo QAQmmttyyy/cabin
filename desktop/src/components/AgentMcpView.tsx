@@ -125,7 +125,7 @@ export function AgentMcpView({
                     </span>
                   )
                 ) : (
-                  <span style={{ color: "var(--text-tertiary)" }}>
+                  <span style={{ color: "var(--ink-tertiary)" }}>
                     点击右上角「测试 MCP 通信」执行真实 stdio 握手
                   </span>
                 )}

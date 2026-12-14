@@ -1,6 +1,24 @@
 import { IconCopy, IconRefresh, IconSparkles } from "../Icons";
-import type { BootstrapReport, DoctorReport } from "../types";
+import type { BootstrapReport, DoctorReport, EnvCheck } from "../types";
 import { formatBaseImageLabel } from "../utils";
+
+function formatCheckHintForGui(check: EnvCheck): {
+  text: string;
+  copyable: boolean;
+} | null {
+  if (!check.hint) return null;
+  if (
+    check.id === "host_proxy" &&
+    (check.hint.includes("--allow-proxy-risk") ||
+      check.hint.includes("CABIN_ALLOW_PROXY_RISK"))
+  ) {
+    return {
+      text: "建议优先复用已在运行的计算舱；冷启动时桌面端会自动弹出确认框，确认风险后可一键继续启动。",
+      copyable: false,
+    };
+  }
+  return { text: check.hint, copyable: true };
+}
 
 export interface HostEnvViewProps {
   doctor?: DoctorReport;
@@ -106,7 +124,7 @@ export function HostEnvView({
                         ))}
                       </span>
                     ) : (
-                      <span style={{ color: "var(--text-tertiary)" }}>暂无本地系统镜像</span>
+                      <span style={{ color: "var(--ink-tertiary)" }}>暂无本地系统镜像</span>
                     )}
                   </span>
                 </div>
@@ -124,44 +142,52 @@ export function HostEnvView({
                   </span>
                 </div>
                 <div className="group-card">
-                  {doctor.checks.map((c) => (
-                    <div className="group-row" key={c.id}>
-                      <span className="group-row-label">
-                        {c.label}
-                        {c.hint && (
-                          <span className="group-row-hint">
-                            {c.hint}
-                            {onCopyHint && (
+                  {doctor.checks.map((c) => {
+                    const guiHint = formatCheckHintForGui(c);
+                    return (
+                      <div className="check-row" key={c.id}>
+                        <div className="check-row-head">
+                          <span className="check-row-label">{c.label}</span>
+                          <span
+                            className={`check-row-status status-tag ${
+                              c.status === "ok"
+                                ? "ok"
+                                : c.status === "warn"
+                                  ? "warn"
+                                  : "err"
+                            }`}
+                          >
+                            <span
+                              className={`dot ${
+                                c.status === "ok"
+                                  ? "running"
+                                  : c.status === "warn"
+                                    ? "warn"
+                                    : "error"
+                              }`}
+                            />
+                            <span>{c.detail}</span>
+                          </span>
+                        </div>
+                        {guiHint && (
+                          <div className="check-row-hint">
+                            <span>{guiHint.text}</span>
+                            {guiHint.copyable && onCopyHint && (
                               <button
                                 type="button"
                                 className="inline-copy-btn"
-                                onClick={() => onCopyHint(c.hint!)}
+                                onClick={() => onCopyHint(guiHint.text)}
                                 title="复制修复建议"
+                                aria-label="复制修复建议"
                               >
                                 <IconCopy size={11} />
                               </button>
                             )}
-                          </span>
+                          </div>
                         )}
-                      </span>
-                      <span
-                        className={`group-row-value status-tag ${
-                          c.status === "ok" ? "ok" : c.status === "warn" ? "warn" : "err"
-                        }`}
-                      >
-                        <span
-                          className={`dot ${
-                            c.status === "ok"
-                              ? "running"
-                              : c.status === "warn"
-                                ? "warn"
-                                : "error"
-                          }`}
-                        />
-                        {c.detail}
-                      </span>
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </>
