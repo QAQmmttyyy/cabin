@@ -319,9 +319,11 @@ async function auditManualPreview(cdp) {
           if (args.instance !== guest.instance_key) throw Error('wrong VM');
           guest.desktop_mode = args.mode;
         }
+        if (cmd === 'focus_native_window') window.focusArgs = args;
         if (cmd === 'stop_cabin' || cmd === 'start_cabin') {
           if (args.name !== 'demo') throw Error('wrong lifecycle target');
           guest.running = cmd === 'start_cabin';
+          guest.detachable = guest.running && guest.window_runtime;
           guest.running_mode = args.mode ?? null;
           if (guest.running) { guest.desktop_mode = args.mode; guest.running_pid = 71; guest.instance_key = 'vm-1'; }
           return structuredClone(guest);
@@ -615,6 +617,12 @@ async function auditManualPreview(cdp) {
   await step(`window.resumeReads = []; guest.preview_id = 'new-before-stop'; window.holdRead = true; syncCabin({})`);
   assert.equal(await run('resumeReads.length'), 1);
   await step(`window.lifecycleButton = text => Array.from(document.querySelectorAll('button')).find(b => !b.disabled && b.textContent.trim() === text); lifecycleButton('停止').click()`);
+  assert.ok(await run(`!calls.includes('stop_cabin') && !!lifecycleButton('确认停止') && document.querySelector('[role=alertdialog]').innerText.includes('中断')`));
+  assert.deepEqual(await run(`(${auditModalSurface})()`), []);
+  await step(`lifecycleButton('取消').click()`);
+  assert.ok(await run(`!calls.includes('stop_cabin') && guest.running`));
+  await step(`lifecycleButton('停止').click()`);
+  await step(`lifecycleButton('确认停止').click()`);
   assert.ok(await run(`calls.includes('stop_cabin') && !!lifecycleButton('启动计算舱')`));
   assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('已停止') && !document.querySelector('.hero-thumb-img')`));
   await step(`window.holdRead = true; lifecycleButton('启动计算舱').click()`);
@@ -678,6 +686,21 @@ async function auditManualPreview(cdp) {
   await retryRead();
   assert.ok(await recovered(413));
   assert.equal(await captures(), 9, '重读只访问已发布的缓存');
+  // detachableWindow: upgrade leaves a legacy process alone; next boot is silent.
+  await step(`guest.window_runtime=true; guest.running_mode.native=false; guest.desktop_mode.native=true; syncCabin({})`);
+  assert.ok(await run(`!lifecycleButton('接管') && !!lifecycleButton('屏幕共享') && !document.querySelector('[aria-label="打开窗口"]')`));
+  await step(`lifecycleButton('停止').click()`);
+  await step(`lifecycleButton('确认停止').click()`);
+  await step(`lifecycleButton('启动计算舱').click()`);
+  assert.deepEqual(await run('guest.running_mode'), {native:false, isolate_audio:false, isolate_clipboard:true});
+  assert.ok(await run(`!document.querySelector('.modal-backdrop') && document.querySelectorAll('[role=switch]').length===2 && document.body.innerText.includes('任务继续运行')`));
+  for (const selector of ['.topbar', '.viewport-hud']) {
+    await step(`window.focusArgs=null; Array.from(document.querySelectorAll('${selector} button')).find(b=>b.textContent.trim()==='接管').click()`);
+    assert.deepEqual(await run('focusArgs'), {name:'demo',instance:'vm-1',runningPid:71});
+  }
+  assert.equal(await run(`calls.filter(x=>x==='open_cabin_desktop').length`), shares);
+  assert.equal(await run(`calls.filter(x=>x==='start_cabin').length`), 2);
+  assert.equal(await captures(), 9);
   await step(`document.querySelector('[title="新建计算舱"]').click()`);
   const enter = name => step(`{
     const input = document.querySelector('.modal input.input');

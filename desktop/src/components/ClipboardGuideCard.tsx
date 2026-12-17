@@ -6,6 +6,8 @@ export type GuideSectionTab = "takeover" | "clipboard";
 export interface ClipboardGuideCardProps {
   isolateClipboard?: boolean;
   native?: boolean;
+  detachable?: boolean;
+  windowRuntime?: boolean;
   running: boolean;
   sshUser?: string;
   vncPassword?: string;
@@ -18,6 +20,8 @@ export interface ClipboardGuideCardProps {
 export function ClipboardGuideCard({
   isolateClipboard,
   native,
+  detachable,
+  windowRuntime,
   running,
   sshUser = "admin",
   vncPassword = "admin",
@@ -62,7 +66,7 @@ export function ClipboardGuideCard({
         </div>
 
         {activeTab === "takeover" ? (
-          <span className="guide-head-hint">{!running ? "尚未启动" : native ? "窗口运行" : "屏幕共享"}</span>
+          <span className="guide-head-hint">{!running ? "尚未启动" : detachable ? "随时接管" : native ? "窗口运行" : "屏幕共享"}</span>
         ) : !running || isolateClipboard == null ? null : (
           <span className={`status-tag ${isolateClipboard ? "ok" : "warn"}`}>
             <span className={`dot ${isolateClipboard ? "running" : "warn"}`} />
@@ -73,9 +77,12 @@ export function ClipboardGuideCard({
 
       {activeTab === "takeover" && (!running || native) ? (
         <div className="guide-clip-pane">
-          <p className="guide-step-desc">{native ? "点「接管」回到计算舱，不需要密码。暂时离开请最小化窗口，关闭窗口可能中断任务。" : "点「启动计算舱」，选择「打开窗口，手动操作」，再点「启动并接管」。只想让任务自行运行，就选「后台运行」。"}</p>
+          <p className="guide-step-desc">{detachable || (!running && windowRuntime)
+            ? "启动后点「接管」进入桌面，不需要密码。关闭窗口后任务继续运行，再点「接管」回到原来的桌面。要结束运行，请点「停止」。"
+            : native ? "点「接管」回到计算舱，不需要密码。本次关闭窗口会停止计算舱，暂时离开请最小化窗口。"
+            : "点「启动计算舱」，选择「打开窗口，手动操作」，再点「启动并接管」。只想让任务自行运行，就选「后台运行」。"}</p>
           <p className="guide-step-desc">听不到声音？先检查「共享声音」和计算舱音量。共享声音会同时接入麦克风，录音仍需要授权。</p>
-          <p className="guide-step-desc">修改上方开关会自动保存。运行中请先保存工作，再点「重启并应用」，也可等下次手动启动。</p>
+          <p className="guide-step-desc">声音和剪贴板设置会自动保存，下次启动生效。若要立即应用，请先保存工作再重启。</p>
         </div>
       ) : activeTab === "takeover" ? (
         <div className="guide-takeover-grid">
@@ -166,7 +173,7 @@ export function ClipboardGuideCard({
                 开始操控桌面
               </div>
               <p className="guide-step-desc">
-                只想看一眼，点「截图一次」。如果操作卡顿，下次启动时选「打开窗口」。
+                只想看一眼，点「截图一次」。{windowRuntime ? "下次启动后可直接点「接管」，关闭窗口不影响任务。" : "如果操作卡顿，下次启动时选「打开窗口」。"}
               </p>
             </div>
           </div>

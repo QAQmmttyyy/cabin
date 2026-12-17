@@ -363,8 +363,8 @@ test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而�
   assert.match(sheet, /双向同步/);
   assert.equal((sheet.match(/type="checkbox"/g) ?? []).length, 2);
   assert.doesNotMatch(sheet, /type="checkbox"[^>]*checked/);
-  const render = (running_mode) => renderToStaticMarkup(React.createElement(CabinWorkspace, {
-    cabin: { ...cabin, running_mode }, tab: 'overview', events: [], termEntries: [], busyKey: null,
+  const render = (running_mode, extra = {}) => renderToStaticMarkup(React.createElement(CabinWorkspace, {
+    cabin: { ...cabin, running_mode, ...extra }, tab: 'overview', events: [], termEntries: [], busyKey: null,
   }));
   const actual = render({ native: true, isolate_audio: false, isolate_clipboard: true });
   assert.equal((actual.match(/>接管<\/button>/g) ?? []).length, 2);
@@ -382,6 +382,17 @@ test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而�
   assert.match(actual, /当前开启/);
   assert.match(background, /输入账号与密码/);
   const saved = { native: false, isolate_audio: false, isolate_clipboard: true };
+  const detached = render(saved, { detachable: true, window_runtime: true, desktop_mode: { ...saved, native: true } });
+  assert.equal((detached.match(/>接管<\/button>/g) ?? []).length, 2);
+  assert.equal((detached.match(/role="switch"/g) ?? []).length, 2);
+  assert.match(detached, /关闭窗口.*继续运行/);
+  assert.doesNotMatch(detached, /重启并应用|最小化窗口|打开窗口|启动并接管/);
+  const old = render(saved, { window_runtime: true });
+  assert.match(old, /下次启动.*接管/);
+  assert.doesNotMatch(old, />接管<\/button>|打开窗口/);
+  const stopped = render(null, { running: false, window_runtime: true });
+  assert.match(stopped, /启动后.*接管/);
+  assert.doesNotMatch(stopped, /打开窗口|启动并接管/);
   const reopened = renderToStaticMarkup(React.createElement(LaunchSheet, { cabin: { ...cabin, desktop_mode: saved }}));
   assert.match(reopened, /后台启动/);
   assert.equal((reopened.match(/type="checkbox"[^>]*checked/g) ?? []).length, 1);

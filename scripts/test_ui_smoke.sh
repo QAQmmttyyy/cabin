@@ -160,7 +160,7 @@ SH
   [[ -n "$tab" ]] || { echo '❌ 未找到运行舱标签'; exit 1; }
   agent-desktop click "$tab" >/dev/null
   sleep 10
-  if "$cli" status "$target" --json | jq -e '.running_mode.native == true' >/dev/null; then
+  if "$cli" status "$target" --json | jq -e '.detachable == true or .running_mode.native == true' >/dev/null; then
     agent-desktop snapshot --window-id "$wid" --compact | jq -e '
       ([..|objects|select(.role=="button" and .name=="接管")]|length)==2 and
       (any(..|strings;contains("原生窗口") or contains("Tart 原生"))|not)' >/dev/null

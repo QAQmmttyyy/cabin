@@ -13,6 +13,8 @@ export interface LaunchMode {
 
 export interface CabinStatus {
   running_mode?: LaunchMode | null;
+  detachable?: boolean;
+  window_runtime?: boolean;
   running_pid?: number | null;
   desktop_mode?: LaunchMode | null;
   instance_key: string;

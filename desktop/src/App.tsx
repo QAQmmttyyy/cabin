@@ -859,18 +859,22 @@ export function App() {
               onConfirm: () => void handleStartCabin(activeCabin, mode, activeCabin.running_pid ?? undefined),
             })}
             onFocusNative={() => void runAction(`desktop-${activeCabin.name}`, async () => {
-              await invoke("focus_native_window", { name: activeCabin.name });
+              await invoke("focus_native_window", { name: activeCabin.name, instance: activeCabin.instance_key, runningPid: activeCabin.running_pid });
             })}
-            onStop={() =>
-              void runAction(`stop-${activeCabin.name}`, async () => {
+            onStop={() => setConfirmDialog({
+              title: `停止「${activeCabin.name}」？`,
+              description: "停止会中断正在执行的任务，未保存的内容可能丢失。请先保存工作。",
+              detail: activeCabin.detachable ? "只是暂时离开？关闭接管窗口即可，任务会继续运行。" : undefined,
+              confirmLabel: "确认停止", danger: true,
+              onConfirm: () => void runAction(`stop-${activeCabin.name}`, async () => {
                 if (liveTiles[activeCabin.name]) {
                   await handleToggleLiveTile(activeCabin.name);
                 }
-                await invoke("stop_cabin", { name: activeCabin.name });
+                await invoke("stop_cabin", { name: activeCabin.name, instance: activeCabin.instance_key, runningPid: activeCabin.running_pid });
                 notify("ok", `计算舱 "${activeCabin.name}" 已停止`);
                 if (tab === "activity") void loadEvents(activeCabin.name);
-              })
-            }
+              }),
+            })}
             onToggleLiveTile={() => void handleToggleLiveTile(activeCabin.name)}
             onCaptureThumb={() => void captureThumb(activeCabin.name)}
             onOpenSystemScreenSharing={() =>

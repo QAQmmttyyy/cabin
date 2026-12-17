@@ -94,9 +94,10 @@ export interface CabinWorkspaceProps {
 }
 
 function nextMode(cabin: CabinStatus): LaunchMode {
-  return cabin.desktop_mode ?? {
+  const saved = cabin.desktop_mode ?? {
     native: cabin.running_mode?.native ?? true, isolate_audio: true, isolate_clipboard: true,
   };
+  return cabin.window_runtime ? { ...saved, native: false } : saved;
 }
 
 export function LaunchSheet({ cabin, onStart, onClose }: Pick<CabinWorkspaceProps, "cabin" | "onStart"> & { onClose: () => void }) {
@@ -185,14 +186,15 @@ export function CabinWorkspace({
   const [launchFor, setLaunchFor] = useState<string | null>(null);
   const mode = cabin.running ? cabin.running_mode : null;
   const saved = nextMode(cabin);
-  const changes = [
+  const start = () => cabin.window_runtime ? onStart(saved) : setLaunchFor(cabin.name);
+  const changes = ([
     ['native', '打开窗口', '开启后可直接接管，关闭后在后台运行。'],
     ['isolate_audio', '共享声音', '同时使用这台 Mac 的扬声器和麦克风。'],
     ['isolate_clipboard', '共享剪贴板', '双向同步可能覆盖或泄露敏感内容，需舱内同步工具。'],
-  ] as const;
+  ] as const).filter(([key]) => key !== 'native' || !cabin.window_runtime);
   const pending = mode && changes.some(([key]) => saved[key] !== mode[key]);
   const canRestart = cabin.running_pid && cabin.desktop_mode;
-  const native = mode?.native === true;
+  const native = cabin.detachable || mode?.native === true;
   const openDesktop = native ? onFocusNative : onOpenSystemScreenSharing;
   const openTitle = native ? "回到计算舱，接管桌面" : "通过屏幕共享操作计算舱";
   const openLabel = native ? "接管" : "屏幕共享";
@@ -289,7 +291,7 @@ export function CabinWorkspace({
               type="button"
               className="btn btn-primary"
               disabled={isBusy}
-              onClick={() => setLaunchFor(cabin.name)}
+              onClick={start}
             >
               <IconPlay size={12} />
               {busyKey === `start-${cabin.name}`
@@ -404,7 +406,10 @@ export function CabinWorkspace({
                 <div className="viewport-standby">
                   <div className="standby-title">计算舱正在运行</div>
                   <div className="standby-sub">
-                    {native ? "点「接管」即可操作舱内桌面。" : "可用「屏幕共享」操作桌面。下次启动时选「打开窗口」即可直接接管。"}
+                    {cabin.detachable ? "随时点「接管」操作桌面。关闭窗口后，任务继续运行。"
+                      : native ? "点「接管」即可操作桌面。离开时请最小化，关闭窗口会停止此舱。"
+                      : cabin.window_runtime ? "本次可用「屏幕共享」。下次启动后可随时接管，无需重启。"
+                      : "可用「屏幕共享」操作桌面。下次启动时选「打开窗口」即可直接接管。"}
                     {cabin.preview_isolated && " 此舱不接收旧版截图，请升级 CLI 并重启旧 MCP，或点「截图一次」。"}
                   </div>
                 </div>
@@ -415,7 +420,7 @@ export function CabinWorkspace({
                 <div className="standby-sub">
                   {activeCount >= maxActive && runningOtherName
                     ? `当前宿主机活跃配额已满（${runningOtherName} 运行中）。切换前需确认停止旧舱。`
-                    : "启动时可以选择手动操作或后台运行。"}
+                    : cabin.window_runtime ? "启动后在后台运行，需要操作桌面时点「接管」。" : "启动时可以选择手动操作或后台运行。"}
                 </div>
                 <button
                   type="button"
@@ -427,7 +432,7 @@ export function CabinWorkspace({
                     borderColor: "rgba(255,255,255,0.18)",
                   }}
                   disabled={isBusy}
-                  onClick={() => setLaunchFor(cabin.name)}
+                  onClick={start}
                 >
                   <IconPlay size={12} />
                   {activeCount >= maxActive ? "切换并启动" : "启动计算舱"}
@@ -665,7 +670,7 @@ export function CabinWorkspace({
                   </span>
                   <span className="group-row-value">
                     {cabin.running && !mode ? "未能确认运行参数" : <>
-                      {native ? "窗口运行" : "后台运行"} · {(mode ?? cabin).isolate_audio ? "音频隔离" : "共享音频（输入和输出）"} ·{" "}
+                      {cabin.detachable ? "随时接管" : native ? "窗口运行" : "后台运行"} · {(mode ?? cabin).isolate_audio ? "音频隔离" : "共享音频（输入和输出）"} ·{" "}
                       {(mode ?? cabin).isolate_clipboard ? (native ? "剪贴板隔离" : "后台剪贴板隔离") : "共享剪贴板"}
                     </>}
                   </span>
@@ -693,6 +698,8 @@ export function CabinWorkspace({
               <ClipboardGuideCard
                   key={cabin.instance_key}
                   native={native}
+                  detachable={cabin.detachable}
+                  windowRuntime={cabin.window_runtime}
                   isolateClipboard={mode?.isolate_clipboard}
                   running={cabin.running}
                   sshUser={sshUser}

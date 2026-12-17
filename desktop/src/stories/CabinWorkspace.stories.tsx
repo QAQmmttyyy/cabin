@@ -131,6 +131,15 @@ type Story = StoryObj<typeof ShellFrame>;
 
 export const 运行中_外网正常含磁盘容量: Story = {};
 
+export const 随时接管_关窗不停机: Story = {
+  args: {
+    cabin: { ...MOCK_CABIN_RUNNING, window_runtime: true, detachable: true,
+      running_mode: { native: false, isolate_audio: true, isolate_clipboard: true } },
+    thumbUrl: undefined,
+    pinHudForPreview: true,
+  },
+};
+
 export const 原生窗口_共享音频: Story = {
   args: {
     cabin: { ...MOCK_CABIN_RUNNING, running_mode: { native: true, isolate_audio: false, isolate_clipboard: true } },

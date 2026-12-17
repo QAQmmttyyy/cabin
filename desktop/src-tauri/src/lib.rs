@@ -190,11 +190,11 @@ async fn start_cabin(
 }
 
 #[tauri::command]
-async fn stop_cabin(name: String) -> Result<CabinStatus, String> {
+async fn stop_cabin(name: String, instance: String, running_pid: Option<i32>) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
         let t0 = Instant::now();
-        let res = mgr.stop(&name);
+        let res = mgr.stop_checked(&name, Some((&instance, running_pid)));
         mgr.record_activity(
             "desktop",
             "stop",
@@ -282,8 +282,8 @@ async fn delete_cabin(name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn focus_native_window(name: String) -> Result<(), String> {
-    run_blocking(move || open_manager()?.focus_native(&name).map_err(|e| e.to_string())).await
+async fn focus_native_window(name: String, instance: String, running_pid: i32) -> Result<(), String> {
+    run_blocking(move || open_manager()?.focus_checked(&name, Some((&instance, running_pid))).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
