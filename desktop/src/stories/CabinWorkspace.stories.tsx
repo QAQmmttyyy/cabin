@@ -147,6 +147,10 @@ export const 运行中_顶部带通知条_验证完整滚动不裁切: Story = {
   },
 };
 
+export const 运行中_未手动截图: Story = {
+  args: { thumbUrl: undefined },
+};
+
 export const 运行中_视口悬浮HUD常显态: Story = {
   args: {
     pinHudForPreview: true,

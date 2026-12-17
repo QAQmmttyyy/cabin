@@ -26,6 +26,9 @@ export interface CabinStatus {
   snapshots: SnapshotRecord[];
   artifacts_dir: string;
   preview_path?: string | null;
+  preview_isolated?: boolean;
+  preview_unreadable?: boolean;
+  preview_id?: string | null;
 }
 
 export interface EnvCheck {
@@ -51,6 +54,7 @@ export interface NetworkState {
 }
 
 export interface CabinEvent {
+  preview_id?: string;
   ts: number;
   caller: string;
   action: string;
@@ -63,6 +67,8 @@ export interface CabinEvent {
 export interface StateChangePayload {
   reason: "registry" | "events" | "runtime" | string;
   latest_event?: CabinEvent | null;
+  preview_events?: CabinEvent[];
+  failed_previews?: string[];
 }
 
 export interface BannerNotice {

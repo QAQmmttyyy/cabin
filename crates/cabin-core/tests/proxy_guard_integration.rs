@@ -18,6 +18,7 @@ mod proxy_guard_integration {
 
     struct PathGuard {
         orig_path: String,
+        tart_home: Option<std::ffi::OsString>,
     }
 
     impl PathGuard {
@@ -25,13 +26,19 @@ mod proxy_guard_integration {
             let orig_path = std::env::var("PATH").unwrap_or_default();
             let next = format!("{}:{}", dir.display(), orig_path);
             std::env::set_var("PATH", next);
-            Self { orig_path }
+            let tart_home = std::env::var_os("TART_HOME");
+            std::env::set_var("TART_HOME", dir);
+            Self { orig_path, tart_home }
         }
     }
 
     impl Drop for PathGuard {
         fn drop(&mut self) {
             std::env::set_var("PATH", &self.orig_path);
+            match &self.tart_home {
+                Some(dir) => std::env::set_var("TART_HOME", dir),
+                None => std::env::remove_var("TART_HOME"),
+            }
         }
     }
 
@@ -294,6 +301,91 @@ sys.exit(0)
 
     fn no_proxy_snap() -> HostProxySnapshot {
         build_snapshot(None, None, false, vec![])
+    }
+
+    #[test]
+    fn recreate_never_reuses_capture() {
+        let _lock = PATH_LOCK.lock().expect("path lock");
+        let env = TestEnv::new("preview");
+        let _path_guard = PathGuard::prepend(&env.bin_dir);
+        let mgr = env.open_manager(no_proxy_snap);
+        let files = [env.paths.cabin_thumb("demo"), env.paths.cabin_preview("demo")];
+        env.create_demo(&mgr);
+        for path in &files { fs::write(path, b"old").unwrap(); }
+        let guard = fs::File::open(env.paths.sockets_dir().join("demo.preview.lock")).unwrap();
+        guard.try_lock().unwrap();
+        assert!(mgr.delete("demo").is_err());
+        drop(guard);
+        mgr.delete("demo").unwrap();
+        assert!(files.iter().all(|p| !p.exists()));
+        for path in &files { fs::write(path, b"orphan").unwrap(); }
+        env.create_demo(&mgr);
+        assert!(files.iter().all(|p| !p.exists()));
+        assert!(mgr.status("demo").unwrap().preview_path.is_none());
+        fs::create_dir_all(env.bin_dir.join("vms/cabin-demo")).unwrap();
+        let log = env.paths.cabin_log("demo");
+        fs::write(&log, b"").unwrap();
+        let generation = env.paths.preview_generation("demo").unwrap().unwrap();
+        for path in [env.paths.cabin_preview("demo"), env.paths.cabin_thumb("demo")] {
+            fs::write(&path, b"previous instance").unwrap();
+            use std::os::unix::fs::MetadataExt;
+            let meta = path.metadata().unwrap();
+            use sha2::{Digest, Sha256};
+            use base64::Engine;
+            let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(b"previous instance"));
+            let tag = format!("{generation}:{}:{}:1:{hash}", meta.dev(), meta.ino());
+            xattr::set(&path, "user.cabin.publication", tag.as_bytes()).unwrap();
+        }
+        assert!(mgr.cached_preview("demo").unwrap().is_some());
+        let vm = env.bin_dir.join("vms/cabin-demo");
+        fs::rename(&vm, env.bin_dir.join("previous")).unwrap();
+        fs::create_dir(&vm).unwrap();
+        assert!(mgr.cached_preview("demo").unwrap().is_none());
+        fs::remove_dir(&vm).unwrap();
+        fs::rename(env.bin_dir.join("previous"), &vm).unwrap();
+        assert!(mgr.cached_preview("demo").unwrap().is_some());
+        fs::remove_file(&log).unwrap(); // Legacy deletion unlinks the log, even within the same second.
+        fs::write(&log, b"").unwrap();
+        assert_ne!(env.paths.preview_generation("demo").unwrap().unwrap(), generation);
+        assert!(mgr.cached_preview("demo").unwrap().is_none());
+        assert!(mgr.status("demo").unwrap().preview_id.is_none());
+    }
+
+    #[test]
+    fn late_legacy_images_after_first_upgrade_are_not_adopted() {
+        let _lock = PATH_LOCK.lock().unwrap();
+        let env = TestEnv::new("upgrade");
+        let _path_guard = PathGuard::prepend(&env.bin_dir);
+        let mgr = env.open_manager(no_proxy_snap);
+        env.create_demo(&mgr);
+        fs::create_dir_all(env.bin_dir.join("vms/cabin-demo")).unwrap();
+        fs::write(env.paths.cabin_log("demo"), b"").unwrap();
+        let journal = env.paths.events_log();
+        mgr.record_activity("cli", "create", Some("demo"), true, 1, "create");
+        let valid = fs::read(&journal).unwrap();
+        let assert_isolated = || {
+            let upgraded = env.open_manager(no_proxy_snap);
+            for ext in ["png", "jpg"] {
+                for prefix in ["", ".managed-"] {
+                    fs::write(env.paths.previews_dir().join(format!("{prefix}demo.{ext}")), b"late").unwrap();
+                    assert!(upgraded.cached_preview("demo").unwrap().is_none());
+                    let status = upgraded.status("demo").unwrap();
+                    assert!(status.preview_path.is_none() && status.preview_id.is_none());
+                }
+            }
+        };
+        assert_isolated();
+        for bad in [b"\xff\n".as_slice(), b"{\n", b"\n"] {
+            fs::write(&journal, [bad, &valid].concat()).unwrap();
+            assert_isolated();
+        }
+        fs::write(&journal, &valid[..valid.len()-1]).unwrap();
+        assert_isolated();
+        fs::rename(&journal, journal.with_extension("jsonl.1")).unwrap();
+        assert_isolated();
+        mgr.record_activity("mcp", "cabin_delete", Some("DEMO"), true, 1, "deleted");
+        mgr.record_activity("cli", "create", Some("demo"), true, 1, "create");
+        assert_isolated();
     }
 
     #[test]

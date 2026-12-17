@@ -43,9 +43,10 @@ cabin list           # 查看现有计算舱与运行状态
      ```bash
      cabin exec <name> -- <command>
      cabin exec -A <name> -- git pull   # 仅转发宿主机 SSH Agent，绝不拷贝私钥入舱
-     cabin screen <name>                # 零焦点干扰抓屏到 ~/.cabin/previews/<name>.png
+     cabin screen <name> --json         # 成功后只读取本次响应的 preview_path，切勿拼接或复用旧缓存路径
      cabin net-sync <name>              # 异常断网时一键重建宿主机代理桥接
      ```
+   截图需显式请求，舱内可能询问录屏权限。所有舱只同步新版发布的截图，请同步升级桌面端与 CLI，并重启旧 MCP 服务。旧版返回的图片不会更新工作台。需要独立副本时，用 `--out` 指定文件或已有目录（目录内文件名为 `cabin_preview.png`），仍以响应中的 `preview_path` 为准。
 6. **交付产物到宿主机收件箱（`~/.cabin/artifacts/<name>/`）**：
    - 舱内直接写入 `/Volumes/My Shared Files/inbox/`，或从宿主机执行 `cabin pull <name> /remote/path/App.dmg`。
 7. **用完及时释放宿主机内存**：

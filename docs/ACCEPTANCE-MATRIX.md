@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`26` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`74` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -40,3 +40,51 @@
 | REQ-024 | 视觉红线 | 禁止在 WKWebView 组件中使用原生 `<select>` 与浏览器原生 `window.confirm/alert` | `desktop/src/components/CabinSelect.tsx` | `desktop/tests/ui.test.mjs::WKWebView 视觉红线` | unit | covered |
 | REQ-025 | 视觉红线 | 全状态 Storybook（26 Story × 宽/窄双视口）真实浏览器 DOM 几何硬审计：零水平溢出、零右侧状态挤飞、零文本横裁、零 CLI 术语泄露 | `scripts/audit_ui_layout.mjs` | `scripts/audit_ui_layout.mjs::AUDIT_EXPR` | dom-layout | covered |
 | REQ-026 | 真机交付 | 签名打包后的 `/Applications/Cabin.app` 真机 WKWebView 启动存活、无障碍树全视图遍历与截图取证 | `scripts/test_ui_smoke.sh` | `scripts/test_ui_smoke.sh::WKWebView 无障碍树存活` | live-ui | covered |
+| REQ-027 | 桌面隐私 | 启动、聚焦、CLI 同步、接管及空闲不请求舱内截图；点击截图一次才调用截图接口 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::auditManualPreview` | dom-layout | covered |
+| REQ-028 | 桌面隐私 | 签名候选包在运行舱启动及空闲超过原轮询周期，零截图尝试、缓存未改写，手动失败对照一次 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/test_ui_smoke.sh::check_manual_preview` | live-ui | covered |
+| REQ-029 | 桌面隐私 | 同名重建不继承已删除计算舱的 JPEG/PNG 缓存，截图写入与删除互斥 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::recreate_never_reuses_capture` | integration | covered |
+| REQ-030 | 桌面隐私 | 截图同步只确认已解码的对应版本，读取失败可本地重读，读取挂起不阻塞停舱与删除 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::auditManualPreview` | dom-layout | covered |
+| REQ-031 | 桌面隐私 | 并发写入与日志轮转期间每次截图发布仅通知一次 | `crates/cabin-core/src/events.rs` | `desktop/src-tauri/src/lib.rs::concurrent_publications_survive_rotation_once` | integration | covered |
+| REQ-032 | 真机交付 | 旧缓存超限时只影响预览；恢复文件后无需额外录屏即可重新显示 | `desktop/src-tauri/src/lib.rs` | `scripts/test_ui_smoke.sh::check_manual_preview` | live-ui | covered |
+| REQ-033 | 桌面隐私 | 真实旧版在首次升级前、后分别删除并重建，迟到的旧图不改变工作台；缺少旧版禁止通过 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::freeze_before_delete` | integration | covered |
+| REQ-034 | 真机交付 | 桌面安装与完整规范一致，两种接入提示拒绝旧固定路径 Skill | `desktop/src/utils.ts` | `scripts/test_ui_smoke.sh::buildSkillSetupPrompt` | live-ui | covered |
+| REQ-035 | 桌面隐私 | 目录导出返回可读的 PNG，非法目录式路径不得覆盖普通文件 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::cabin_preview.png` | integration | covered |
+| REQ-036 | 桌面隐私 | 跨舱创建、快照、删除期间恢复预览身份不改写注册表，截图版本与事件一致 | `crates/cabin-core/src/config.rs` | `scripts/verify.sh::before_registry` | integration | covered |
+| REQ-037 | 桌面隐私 | 旧版创建记录缺损、日志轮转或曾删除时，不以同秒时间戳推断迟到的旧图属于新舱 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::late_legacy_images_after_first_upgrade_are_not_adopted` | integration | covered |
+| REQ-038 | 桌面隐私 | 升级时旧 CLI 无删除事件且创建记录缺失，同秒重建和迁移期间替换注册文件均不得接收旧图 | `crates/cabin-core/src/config.rs` | `scripts/verify.sh::cli-race` | integration | covered |
+| REQ-039 | 桌面隐私 | 旧 CLI/MCP 删舱、清空收件箱、同名重建且创建历史缺失，迟到图片仍不参与预览 | `crates/cabin-core/src/config.rs` | `scripts/verify.sh::cli-clean` | integration | covered |
+| REQ-040 | 桌面隐私 | PNG 与 JPEG 双向发布后只修改旧文件时间，不得更换画面、路径或版本 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::touch_older` | integration | covered |
+| REQ-041 | 桌面隐私 | 旧版删除未能移除日志时，新实例也不能继承受管预览 | `crates/cabin-core/src/config.rs` | `scripts/verify.sh::prior_inode` | integration | covered |
+| REQ-042 | 桌面隐私 | 旧版导出、拉取或原地替换为另一张有效图片均拒绝展示，恢复原图即可重读 | `crates/cabin-core/src/manager.rs` | `scripts/test_ui_smoke.sh::in_place` | live-ui | covered |
+| REQ-043 | 真机交付 | 使用协议而非二进制相等判别新旧客户端 | `scripts/test_ui_smoke.sh` | `scripts/test_ui_smoke.sh::choose_clients` | live-ui | covered |
+| REQ-044 | 桌面隐私 | 后端真实文件读取挂起时概览仍反映停舱、另一舱启动和删除 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/src/manager.rs::desktop_lifecycle_does_not_wait_for_pixel_reads` | integration | covered |
+| REQ-045 | 桌面隐私 | 同批或跨批旧 MCP 无版本事件不能覆盖新版发布来源 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::confirmedCLI` | dom-layout | covered |
+| REQ-046 | 真机交付 | 超限、摘要不符均可关闭提示，不截图，新版本再次失败可重读 | `desktop/src/App.tsx` | `scripts/test_ui_smoke.sh::dismiss_failure` | live-ui | covered |
+| REQ-047 | 桌面隐私 | 在读取挂起时点击停止、再启动，按钮解除忙碌且迟到结果无效 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::lifecycleButton` | dom-layout | covered |
+| REQ-048 | 真机交付 | 元数据不可读无版本时关闭提示，经多次刷新不再弹出，恢复后新错误可提示 | `desktop/src/App.tsx` | `scripts/test_ui_smoke.sh::metadata_failure` | live-ui | covered |
+| REQ-049 | 桌面隐私 | macOS Base64 末尾换行不挤占合法 PNG、JPEG 字节预算，超限不覆盖 | `crates/cabin-core/src/ssh.rs` | `scripts/verify.sh::check_preview_boundary` | integration | covered |
+| REQ-050 | 真机交付 | 身份文件不可访问可关闭重读，真正缺失仍隔离旧图，恢复权限不截图 | `crates/cabin-core/src/config.rs` | `scripts/test_ui_smoke.sh::identity_failure` | live-ui | covered |
+| REQ-051 | 桌面隐私 | 外部停舱、删除、同名重建后概览首次失败，无需新事件或聚焦即可恢复，旧读取失效 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::recoverLifecycle` | dom-layout | covered |
+| REQ-052 | 真机交付 | 真实 CLI/MCP 发布时元数据暂不可读，仅恢复同版本后确认原始来源，不重复截图 | `desktop/src/App.tsx` | `scripts/test_ui_smoke.sh::recover_publication` | live-ui | covered |
+| REQ-053 | 桌面隐私 | 在途概览和像素都失效，连续两次失败期间不重新显示旧图 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::overviewFailures` | dom-layout | covered |
+| REQ-054 | 桌面隐私 | 运行态采样失败后首个正常样本触发刷新，元数据恢复无需额外事件 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::runtime_recovery_after_missing_sample` | integration | covered |
+| REQ-055 | 桌面隐私 | 稳定展示时外部启停、删除与重建立即撤销旧图，连续失败期间不得复现 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::stableLifecycle` | dom-layout | covered |
+| REQ-056 | 桌面隐私 | 每 350ms 普通 MCP 事件不打断 550ms 概览及图像确认 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::ordinaryAudit` | dom-layout | covered |
+| REQ-057 | 桌面隐私 | 已确认截图后同舱 MCP 再次失败立即清成功提示，保留像素且不重拍 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::failedMcpNotice` | dom-layout | covered |
+| REQ-058 | 桌面隐私 | 有轮转历史时启动缺少活动日志、消费后单独清理均不重放历史发布 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::cursor_does_not_replay_retained_segments` | integration | covered |
+| REQ-059 | 桌面隐私 | 事件日志原地截断后等长、增长和缩短回填均不漏发、重放 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::cursor_handles_in_place_refill` | integration | covered |
+| REQ-060 | 桌面隐私 | 发布后日志写入失败返回已提交图像及警告，工作台自然恢复，无额外截图 | `crates/cabin-core/src/manager.rs` | `scripts/test_ui_smoke.sh::post_commit_failure` | integration | covered |
+| REQ-061 | 桌面隐私 | 原地回填保留或重排部分历史记录时仅交付新增发布 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::cursor_preserves_consumed_publications` | integration | covered |
+| REQ-062 | 桌面隐私 | 等长替换、扩展或删除日志尾部不重报已展示截图，新版仍正确提示来源 | `desktop/src/App.tsx` | `scripts/test_ui_smoke.sh::retained_publication` | integration | covered |
+| REQ-063 | 桌面隐私 | 日志跨空快照、原子替换及启动前历史发布均按版本去重，新版只通知一次 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::publication_identity_survives_empty_poll_and_replacement` | integration | covered |
+| REQ-064 | 桌面隐私 | 失败后成功的历史回填不得撤销成功提示，新失败必须生效 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::failure_history_does_not_cancel_success` | integration | covered |
+| REQ-065 | 桌面隐私 | CLI/MCP 先展示或先收到发布时，普通尾事件只刷新活动，不覆盖截图确认 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::mixedPublication` | dom-layout | covered |
+| REQ-066 | 桌面隐私 | 同名旧 OpenSSH 主连接仍活跃时 CLI、MCP、桌面均直连当前目标，不复用旧画面（测试端点需 Go 1.26+） | `crates/cabin-core/src/ssh.rs` | `scripts/test_ui_smoke.sh::stale_master` | integration | covered |
+| REQ-067 | 桌面隐私 | 默认 CLI 截图失败恰好记录一次独立尝试，不更改旧画面，导出失败不得冒充预览尝试 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::check_cli_failures` | integration | covered |
+| REQ-068 | 桌面隐私 | 截图忽略 HostName 目标改写，当前目标不可用时三入口不得回退旧实例 | `crates/cabin-core/src/ssh.rs` | `scripts/test_ui_smoke.sh::redirected_host` | integration | covered |
+| REQ-069 | 桌面隐私 | 导出禁止覆盖配置、注册表、实例锚点、审计和跨舱锁文件，含目录别名 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::protected_exports` | integration | covered |
+| REQ-070 | 桌面隐私 | 非法导出在恢复锚点及截图前拒绝，保护受管符号链接目标并复核传输中重定向 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::export_preflight` | integration | covered |
+| REQ-071 | 桌面隐私 | 失败记录等待可恢复的日志锁竞争且只写一次，不可写时 CLI/MCP 明确报告 | `crates/cabin-core/src/events.rs` | `scripts/verify.sh::contended_failure` | integration | covered |
+| REQ-072 | 桌面隐私 | 悬空锁链接目标不能被当成导出文件或上级目录，含别名 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::dangling_locks` | integration | covered |
+| REQ-073 | 桌面隐私 | 导出保护当前舱、其他舱、默认配置和内建 SSH 身份路径及其别名 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::protected_keys` | integration | covered |
+| REQ-074 | 桌面隐私 | 导出在传输后重读默认密钥配置，新增身份、配置损坏或丢失均不得覆盖 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::reconfigured_export` | integration | covered |

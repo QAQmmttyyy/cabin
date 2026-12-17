@@ -78,16 +78,45 @@ impl CabinPaths {
         self.artifacts_root().join(name)
     }
 
+    pub(crate) fn tart_vms(&self) -> std::io::Result<PathBuf> {
+        std::env::var_os("TART_HOME").map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".tart")))
+            .map(|root| root.join("vms"))
+            .ok_or_else(|| std::io::Error::other("无法定位 Tart 目录"))
+    }
+
     pub fn previews_dir(&self) -> PathBuf {
         self.root.join("previews")
     }
 
+    // Legacy deletion can leave a writable log behind. Require the actual
+    // Tart VM directory as well; a rollback also replaces that directory.
+    pub fn preview_generation(&self, name: &str) -> std::io::Result<Option<String>> {
+        use std::os::unix::fs::MetadataExt;
+        use std::io::{Error, ErrorKind};
+        let metadata = |path: PathBuf| match path.symlink_metadata() {
+            Ok(meta) => Ok(Some(meta)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        let Some(vm) = metadata(self.tart_vms()?.join(cabin_vm_name(name)))? else { return Ok(None) };
+        let Some(log) = metadata(self.cabin_log(name))? else { return Ok(None) };
+        if !vm.is_dir() || !log.is_file() { return Ok(None); }
+        let identity = |m: fs::Metadata| -> std::io::Result<String> {
+            let birth = m.created()?.duration_since(UNIX_EPOCH).map_err(Error::other)?;
+            Ok(format!("{}:{}:{}", m.dev(), m.ino(), birth.as_nanos()))
+        };
+        Ok(Some(format!("{}:{}", identity(vm)?, identity(log)?)))
+    }
+
+    // Never read the legacy SCP destinations, even on an existing cabin:
+    // those writes carry no instance identity and can outlive a deletion.
     pub fn cabin_preview(&self, name: &str) -> PathBuf {
-        self.previews_dir().join(format!("{name}.png"))
+        self.previews_dir().join(format!(".managed-{name}.png"))
     }
 
     pub fn cabin_thumb(&self, name: &str) -> PathBuf {
-        self.previews_dir().join(format!("{name}.jpg"))
+        self.previews_dir().join(format!(".managed-{name}.jpg"))
     }
 }
 
@@ -110,19 +139,14 @@ pub struct BlueprintSpec {
     pub default_ssh_key: Option<String>,
 }
 
+pub(crate) fn ssh_identity_candidates(home: &Path) -> [PathBuf; 3] {
+    [home.join(".ssh/chatfly_e2e_ed25519"), home.join(".cabin/id_ed25519"), home.join(".ssh/id_ed25519")]
+}
+
 pub fn resolve_default_ssh_key() -> Option<String> {
-    let home = std::env::var("HOME").ok()?;
-    let candidates = [
-        format!("{home}/.ssh/chatfly_e2e_ed25519"),
-        format!("{home}/.cabin/id_ed25519"),
-        format!("{home}/.ssh/id_ed25519"),
-    ];
-    for c in &candidates {
-        if Path::new(c).exists() {
-            return Some(c.clone());
-        }
-    }
-    Some(format!("{home}/.cabin/id_ed25519"))
+    let candidates = ssh_identity_candidates(&PathBuf::from(std::env::var_os("HOME")?));
+    let selected = candidates.iter().find(|p| p.exists()).unwrap_or(&candidates[1]);
+    Some(selected.to_string_lossy().into_owned())
 }
 
 pub fn builtin_blueprints() -> Vec<BlueprintSpec> {
@@ -179,7 +203,7 @@ impl Default for GlobalConfig {
         let max_active = if host_gb >= 32 { 2 } else { 1 };
         let default_ssh_key = std::env::var("HOME")
             .ok()
-            .map(|h| PathBuf::from(h).join(".ssh/chatfly_e2e_ed25519"))
+            .map(|h| ssh_identity_candidates(Path::new(&h))[0].clone())
             .filter(|p| p.exists())
             .map(|p| p.to_string_lossy().to_string());
         Self {
@@ -193,7 +217,7 @@ impl Default for GlobalConfig {
 impl GlobalConfig {
     pub fn load(paths: &CabinPaths) -> Result<Self> {
         let f = paths.config_file();
-        if !f.exists() {
+        if !f.try_exists()? && !f.is_symlink() {
             return Ok(Self::default());
         }
         let raw = fs::read_to_string(f)?;

@@ -88,7 +88,23 @@ impl SshTarget {
         cwd: Option<&str>,
         timeout_secs: Option<u64>,
     ) -> Result<ExecOutput> {
-        let mut args = self.base_args(8, true);
+        self.exec_bounded(shell_cmd, cwd, timeout_secs, None)
+    }
+
+    fn exec_bounded(
+        &self,
+        shell_cmd: &str,
+        cwd: Option<&str>,
+        timeout_secs: Option<u64>,
+        capture_limit: Option<u64>,
+    ) -> Result<ExecOutput> {
+        let mut args = self.base_args(8, capture_limit.is_none());
+        if capture_limit.is_some() {
+            // A name-scoped ControlMaster can outlive the Tart instance.
+            // Use Tart's address directly: user HostName/ProxyJump rules must
+            // not retarget a screenshot to a different guest.
+            args.extend(["-F".into(), "/dev/null".into(), "-S".into(), "none".into(), "-o".into(), "ControlMaster=no".into()]);
+        }
         args.push(format!("{}@{}", self.user, self.host));
 
         let cd_prefix = match cwd {
@@ -121,26 +137,28 @@ impl SshTarget {
         let mut timed_out = false;
 
         // 并发抽取 stdout/stderr 避免大输出塞满管道死锁
-        let stdout_handle = child.stdout.take().map(|mut r| {
+        let oversized = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drain = |pipe: Box<dyn Read + Send>, limit: Option<u64>| {
+            let exceeded = oversized.clone();
             std::thread::spawn(move || {
                 let mut buf = Vec::new();
-                let _ = r.read_to_end(&mut buf);
+                let max = limit.unwrap_or(u64::MAX);
+                let _ = pipe.take(max.saturating_add(1)).read_to_end(&mut buf);
+                if buf.len() as u64 > max {
+                    exceeded.store(true, std::sync::atomic::Ordering::Release);
+                    buf.clear();
+                }
                 buf
             })
-        });
-        let stderr_handle = child.stderr.take().map(|mut r| {
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                let _ = r.read_to_end(&mut buf);
-                buf
-            })
-        });
+        };
+        let stdout_handle = child.stdout.take().map(|r| drain(Box::new(r), capture_limit));
+        let stderr_handle = child.stderr.take().map(|r| drain(Box::new(r), capture_limit.map(|_| 65536)));
 
         let status = loop {
             if let Some(st) = child.try_wait()? {
                 break Some(st);
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= deadline || oversized.load(std::sync::atomic::Ordering::Acquire) {
                 timed_out = true;
                 let _ = child.kill();
                 let _ = child.wait();
@@ -158,6 +176,9 @@ impl SshTarget {
             .map(|b| String::from_utf8_lossy(&b).to_string())
             .unwrap_or_default();
 
+        if oversized.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(CabinError::InvalidArgument("截图传输超过大小限制".into()));
+        }
         if timed_out {
             if !stderr.is_empty() && !stderr.ends_with('\n') {
                 stderr.push('\n');
@@ -214,10 +235,19 @@ impl SshTarget {
         Ok(())
     }
 
-    /// 零打扰抓取舱内桌面 PNG 截图（全分辨率，供 CLI / Agent 视觉排障）
-    pub fn capture_screen(&self, local_png: &Path) -> Result<()> {
-        let remote_tmp = "/tmp/cabin_preview.png";
-        let res = self.exec(&format!("screencapture -x -t png {remote_tmp}"))?;
+    /// Only the lock-owning parent publishes the image. SSH never gets a local
+    /// destination, so even an orphaned transfer cannot update a recreated VM.
+    pub(crate) fn capture(&self, thumbnail: bool) -> Result<Vec<u8>> {
+        use base64::Engine;
+        let capture = if thumbnail {
+            r#"screencapture -x -t jpg "$img" && sips -Z 960 -s formatOptions 72 "$img" --out "$img" >/dev/null"#
+        } else {
+            r#"screencapture -x -t png "$img""#
+        };
+        let cmd = format!(r#"d=$(mktemp -d) || exit 1; img="$d/image.{}"; trap 'rm -f "$img"; rmdir "$d"' EXIT; {capture} && /usr/bin/base64 -i "$img""#, if thumbnail { "jpg" } else { "png" });
+        // macOS base64 -i appends one LF even with line wrapping disabled.
+        let max_encoded = Self::preview_limit(thumbnail).div_ceil(3) * 4 + 1;
+        let res = self.exec_bounded(&cmd, None, Some(30), Some(max_encoded as u64))?;
         if res.exit_code != 0 {
             return Err(CabinError::CommandFailed {
                 cmd: "screencapture (guest)".into(),
@@ -225,23 +255,77 @@ impl SshTarget {
                 stderr: res.stderr.trim().to_string(),
             });
         }
-        self.pull(remote_tmp, local_png)
+        let image = base64::engine::general_purpose::STANDARD.decode(res.stdout.trim())
+            .map_err(|_| CabinError::InvalidArgument("截图传输失败".into()))?;
+        Self::validate_preview(&image, thumbnail)?;
+        Ok(image)
     }
 
-    /// 轻量 JPEG 缩略图抓取（宽度压缩到 960px，~60KB，专供桌面监控 UI & MCP 视觉工具）
-    pub fn capture_thumb(&self, local_jpg: &Path) -> Result<()> {
-        let remote_tmp = "/tmp/cabin_thumb.jpg";
-        let res = self.exec(&format!(
-            "screencapture -x -t jpg {remote_tmp} && sips -Z 960 -s formatOptions 72 {remote_tmp} --out {remote_tmp} >/dev/null 2>&1"
-        ))?;
-        if res.exit_code != 0 {
-            return Err(CabinError::CommandFailed {
-                cmd: "screencapture thumb (guest)".into(),
-                code: Some(res.exit_code),
-                stderr: res.stderr.trim().to_string(),
-            });
+    pub fn preview_limit(thumbnail: bool) -> usize {
+        if thumbnail { 1536 << 10 } else { 9 << 20 }
+    }
+
+    pub fn validate_preview(image: &[u8], thumbnail: bool) -> Result<()> {
+        if image.len() > Self::preview_limit(thumbnail) {
+            return Err(CabinError::InvalidArgument("截图大小超限".into()));
         }
-        self.pull(remote_tmp, local_jpg)
+        let valid = if thumbnail {
+            image.starts_with(b"\xff\xd8\xff") && image.ends_with(b"\xff\xd9")
+        } else {
+            image.starts_with(b"\x89PNG\r\n\x1a\n") && image.ends_with(b"IEND\xaeB`\x82")
+        };
+        if !valid { return Err(CabinError::InvalidArgument("舱内截图格式不完整".into())); }
+        if thumbnail {
+            // Standard image viewers conceal early scan termination with padded pixels.
+            use zune_jpeg::zune_core::{bytestream::ZCursor, options::DecoderOptions};
+            let options = DecoderOptions::default().set_strict_mode(true)
+                .set_max_width(960).set_max_height(960);
+            zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(image), options)
+                .decode().map_err(|_| CabinError::InvalidArgument("缩略图数据不完整".into()))?;
+            return Ok(());
+        }
+        // Check zlib's Adler-32 as well as the PNG chunk CRCs and consume IEND.
+        let invalid = || CabinError::InvalidArgument("舱内 PNG 数据不完整".into());
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(image));
+        decoder.ignore_checksums(false);
+        let mut reader = decoder.read_info().map_err(|_| invalid())?;
+        let info = reader.info();
+        if info.width > 8192 || info.height > 8192 || info.animation_control.is_some() ||
+            reader.output_buffer_size().is_none_or(|size| size > 64 << 20) {
+            return Err(invalid());
+        }
+        let mut expected = 0u64;
+        while let Some(row) = reader.next_interlaced_row().map_err(|_| invalid())? {
+            expected += row.data().len() as u64 + 1; // per-pass scanline + filter byte
+        }
+        reader.finish().map_err(|_| invalid())?;
+        // png can finish once the last pixel is available, before zlib has
+        // reached its end marker. Require a complete stream across all IDATs.
+        let mut chunks = &image[8..];
+        let mut compressed = Vec::new();
+        loop {
+            let len = u32::from_be_bytes(chunks.first_chunk().copied().ok_or_else(invalid)?) as usize;
+            let chunk = chunks.get(..len+12).ok_or_else(invalid)?;
+            chunks = &chunks[chunk.len()..];
+            match &chunk[4..8] {
+                b"IDAT" => compressed.extend_from_slice(&chunk[8..8+len]),
+                b"IEND" if len == 0 && chunks.is_empty() => break,
+                b"IEND" => return Err(invalid()),
+                _ => {}
+            }
+        }
+        let mut zlib = flate2::Decompress::new(true);
+        let mut buf = [0; 65536];
+        loop {
+            let before = (zlib.total_in(), zlib.total_out());
+            let status = zlib.decompress(&compressed[before.0 as usize..], &mut buf, flate2::FlushDecompress::None)
+                .map_err(|_| invalid())?;
+            if zlib.total_out() > expected { return Err(invalid()); }
+            if status == flate2::Status::StreamEnd { break; }
+            if before == (zlib.total_in(), zlib.total_out()) { return Err(invalid()); }
+        }
+        if zlib.total_in() != compressed.len() as u64 || zlib.total_out() != expected { return Err(invalid()); }
+        Ok(())
     }
 }
 

@@ -34,5 +34,5 @@
 ## 3. 演进里程碑
 
 - **M1（当前）**：纯 Rust 核心 + 单二进制 CLI (`cabin`) + 内置 stdio MCP (`cabin mcp`) + Agent Skill + 真实隔离 VM 端到端自测闭环。
-- **M2（下一阶段）**：Tauri 2 菜单栏 + 极简总控 UI（直接链接 `cabin-core` crate）：卡片列表、定时低耗桌面缩略图、一键启停/切换/快照回滚/弹出原生桌面接管/打开产物收件箱，并打成轻量 Developer ID 签名 `.dmg`。
+- **M2（下一阶段）**：Tauri 2 菜单栏 + 极简总控 UI（直接链接 `cabin-core` crate）：卡片列表、手动单次截图与本地缓存预览（状态同步不触发舱内截图）、一键启停/切换/快照回滚/弹出原生桌面接管/打开产物收件箱，并打成轻量 Developer ID 签名 `.dmg`。
 - **M3（演进）**：多舱分时任务队列（Time-Sharing Scheduler）、自定义 YAML 配方导入与凭据网关。

@@ -26,6 +26,8 @@ test("validateCabinName: 合法名称与非法/重名拦截", () => {
   assert.match(mod.validateCabinName("has space", []), /仅支持字母/);
   assert.match(mod.validateCabinName("a".repeat(49), []), /最长 48/);
   assert.match(mod.validateCabinName("chatfly-dev", ["chatfly-dev"]), /已存在/);
+  assert.match(mod.validateCabinName("DEMO", ["demo"]), /已存在.*不区分大小写/);
+  assert.equal(mod.validateCabinName("demo-b", ["demo"]), null);
 });
 
 test("formatBaseImageLabel: 缩短超长 OCI digest 避免撑破下拉框", () => {

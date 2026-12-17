@@ -73,6 +73,7 @@ export interface CabinWorkspaceProps {
   onStart: () => void;
   onStop: () => void;
   onToggleLiveTile: () => void;
+  capturing?: boolean;
   onCaptureThumb: () => void;
   onOpenSystemScreenSharing: () => void;
   onOpenSshTerminal: () => void;
@@ -117,6 +118,7 @@ export function CabinWorkspace({
   onStart,
   onStop,
   onToggleLiveTile,
+  capturing,
   onCaptureThumb,
   onOpenSystemScreenSharing,
   onOpenSshTerminal,
@@ -327,7 +329,10 @@ export function CabinWorkspace({
                 <div className="hero-media-layer">
                   <img
                     src={thumbUrl}
-                    alt={`${cabin.name} 实时预览`}
+                    alt={`${cabin.name} 上次截图`}
+                    onLoad={({ currentTarget: img }) => {
+                      img.alt = `${cabin.name} 上次截图 ${img.naturalWidth}×${img.naturalHeight}`;
+                    }}
                     className="hero-thumb-img"
                     onClick={onOpenSystemScreenSharing}
                     title="点击通过 macOS 系统屏幕共享接管桌面"
@@ -335,9 +340,11 @@ export function CabinWorkspace({
                 </div>
               ) : (
                 <div className="viewport-standby">
-                  <div className="standby-title">正在同步舱内画面…</div>
+                  <div className="standby-title">计算舱正在运行</div>
                   <div className="standby-sub">
-                    运行中 · {cabin.ip || "分配地址中"} · 点击「接管桌面」通过 macOS 原生屏幕共享窗口操作
+                    {cabin.preview_isolated
+                      ? "此舱不接收旧版本写入的截图。使用旧版时请升级 CLI 并重启旧 MCP，或点「截图一次」。"
+                      : "不自动截图。点「实时画面」查看，或「接管桌面」操作。"}
                   </div>
                 </div>
               )
@@ -369,11 +376,11 @@ export function CabinWorkspace({
 
             {cabin.running && (
               <div
-                className={`viewport-hud ${liveTile || pinHudForPreview ? "pinned" : ""}`}
+                className={`viewport-hud ${liveTile || !thumbUrl || pinHudForPreview ? "pinned" : ""}`}
               >
                 <div className="hud-pill">
                   <span className="dot running" />
-                  <span>{liveTile ? "实时画面" : "实时预览"}</span>
+                  <span>{liveTile ? "实时画面" : thumbUrl ? "上次截图" : "运行中"}</span>
                   {cabin.ip && (
                     <>
                       <span>·</span>
@@ -394,11 +401,12 @@ export function CabinWorkspace({
                     <button
                       type="button"
                       className="hud-btn"
+                      disabled={capturing}
                       onClick={onCaptureThumb}
-                      title="立即刷新画面"
+                      title="仅截取一次，舱内 macOS 可能会询问录屏权限"
                     >
                       <IconCamera size={12} />
-                      刷新
+                      {capturing ? "截图中…" : "截图一次"}
                     </button>
                   )}
                   <button

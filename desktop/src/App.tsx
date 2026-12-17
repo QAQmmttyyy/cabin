@@ -37,6 +37,9 @@ import {
   isProxyStartupBlockedError,
 } from "./utils";
 
+type CachedThumb = { id: string; url: string };
+type SyncNotice = { text: string; name?: string; id?: string };
+
 export function App() {
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [nav, setNav] = useState<NavMode>({ kind: "cabin", name: "" });
@@ -44,14 +47,23 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [banner, setBanner] = useState<BannerNotice | null>(null);
-  const [lastSyncNotice, setLastSyncNotice] = useState<string | null>(null);
+  const [lastSyncNotice, setLastSyncNotice] = useState<SyncNotice | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(
     null
   );
 
   // 视口静态预览与只读实时画面
-  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const [thumbs, setThumbs] = useState<Record<string, CachedThumb | null>>({});
+  const displayed = useRef(thumbs);
+  const dismissedPreview = useRef(new Map<string, string | null | undefined>());
+  useEffect(() => { displayed.current = thumbs; }, [thumbs]);
+  const [capturing, setCapturing] = useState<Record<string, boolean>>({});
+  const overviewSeq = useRef(0);
+  const acceptedOverview = useRef(0);
+  const overviewRetry = useRef<number | undefined>(undefined);
+  const manualPublications = useRef(new Map<string, number>());
+  const pendingPreviews = useRef(new Map<string, CabinEvent | null>());
   const [liveTiles, setLiveTiles] = useState<Record<string, EmbeddedVncSession>>({});
 
   // 网络、体检、审计流、交互式终端（含 cwd 目录记忆）、MCP & Skill & 初装自举
@@ -67,12 +79,9 @@ export function App() {
     null
   );
 
-  const pollLock = useRef(false);
   const activeCabinNameRef = useRef<string>("");
-  const liveTilesRef = useRef<Record<string, EmbeddedVncSession>>({});
   const syncInFlightRef = useRef(false);
-  const syncPendingRef = useRef(false);
-  const lastThumbSyncAtRef = useRef<number>(0);
+  const syncPendingRef = useRef<StateChangePayload | null | undefined>(undefined);
 
   const notify = useCallback(
     (
@@ -139,12 +148,78 @@ export function App() {
     }
   }, []);
 
+  const readPreview = useCallback(async (cabin: CabinStatus, seq: number) => {
+    const { name, preview_id } = cabin;
+    const publication = manualPublications.current.get(name);
+    const current = () => {
+      const pending = pendingPreviews.current.get(name);
+      return seq === acceptedOverview.current && manualPublications.current.get(name) === publication &&
+        (!pending?.preview_id || pending.preview_id === preview_id);
+    };
+    try {
+      let image = displayed.current[name];
+      if (!image || image.id !== preview_id) {
+        const fresh = await invoke<CachedThumb | null>("read_cached_thumb", { name });
+        if (!current()) return;
+        if (!fresh || fresh.id !== preview_id) throw Error("预览已变化");
+        const img = new Image();
+        img.src = fresh.url;
+        await img.decode();
+        if (!current()) return;
+        image = fresh;
+        dismissedPreview.current.delete(name);
+        setThumbs(prev => ({ ...prev, [name]: fresh }));
+      }
+      const event = pendingPreviews.current.get(name);
+      pendingPreviews.current.delete(name);
+      if (event?.ok && event.preview_id && event.preview_id === image.id) {
+        setLastSyncNotice({ name, id: image.id, text: `${callerLabel(event.caller)} 刚刚同步 · ${name} 截图` });
+      }
+    } catch {
+      if (!current()) return;
+      // Retain the publication until a retry decodes it, or a new version replaces it.
+      setThumbs(prev => ({ ...prev, [name]: null }));
+      setLastSyncNotice(prev => prev?.name === name ? null : prev);
+    }
+  }, []);
+
   const loadOverview = useCallback(
-    async (silent = false) => {
+    async function refresh(silent = false, retryMs = 1000) {
+      window.clearTimeout(overviewRetry.current);
       if (!silent) setLoading(true);
+      const seq = ++overviewSeq.current;
       try {
         const data = await invoke<OverviewPayload>("get_overview");
+        if (seq !== overviewSeq.current) return null;
+        acceptedOverview.current = seq;
         setOverview(data);
+        // A transient metadata failure can begin and end between two watcher
+        // samples. Retry it locally even if both samples look identical.
+        if (data.cabins.some(c => c.running && c.preview_unreadable)) {
+          overviewRetry.current = window.setTimeout(() => {
+            if (seq === overviewSeq.current) void refresh(true);
+          }, 3000);
+        }
+        // Lifecycle changes must never wait for a file read or image decoder.
+        const previews = data.cabins.filter(c => c.running && c.preview_path);
+        for (const [name, id] of dismissedPreview.current) {
+          if (!data.cabins.some(c => c.running && c.name === name && c.preview_id === id &&
+              (c.preview_unreadable || c.preview_path))) dismissedPreview.current.delete(name);
+        }
+        for (const [name, event] of pendingPreviews.current) {
+          const c = data.cabins.find(item => item.name === name);
+          // No identity is known during a metadata error. Keep the event, not
+          // the pixels, until we can compare the recovered publication ID.
+          if (c?.running && c.preview_unreadable && !c.preview_id) continue;
+          if (!c?.running || !c.preview_path || (event?.preview_id && event.preview_id !== c.preview_id)) {
+            pendingPreviews.current.delete(name);
+          }
+        }
+        setThumbs(prev => Object.fromEntries(previews.flatMap(c => {
+          const image = prev[c.name];
+          return image !== undefined && (image === null || image.id === c.preview_id) ? [[c.name, image]] : [];
+        })));
+        for (const cabin of previews) void readPreview(cabin, seq);
         // 若某计算舱被外部（如 MCP/CLI）停止或删除，自动回收其残留的只读实时流会话
         const runningSet = new Set(
           data.cabins.filter((c) => c.running).map((c) => c.name)
@@ -172,29 +247,41 @@ export function App() {
           return { kind: "cabin", name: "" };
         });
         for (const c of data.cabins) {
-          invoke<string | null>("read_cached_thumb", { name: c.name })
-            .then((url) => {
-              if (url) setThumbs((p) => ({ ...p, [c.name]: url }));
-            })
-            .catch(() => {});
           if (c.running) {
             void loadNetworkState(c.name);
           }
         }
         return data;
       } catch (e) {
+        if (seq !== overviewSeq.current) return null;
+        setLastSyncNotice(null);
+        const failed = [...pendingPreviews.current.keys()];
+        if (failed.length) {
+          const invalidate = failed.filter(name => !displayed.current[name] ||
+            displayed.current[name]?.id !== pendingPreviews.current.get(name)?.preview_id);
+          setThumbs(prev => ({ ...prev, ...Object.fromEntries(invalidate.map(name => [name, null])) }));
+        }
+        // The watcher consumes each change once. Retry a failed overview even
+        // when no further event arrives; a newer refresh supersedes this one.
+        overviewRetry.current = window.setTimeout(() => {
+          if (seq === overviewSeq.current) void refresh(true, Math.min(8000, retryMs * 2));
+        }, retryMs);
         if (!silent) notify("err", String(e));
         return null;
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [notify, loadNetworkState]
+    [notify, loadNetworkState, readPreview]
   );
 
   useEffect(() => {
     void loadOverview();
     void loadMcpAndSkills();
+    return () => {
+      ++overviewSeq.current;
+      window.clearTimeout(overviewRetry.current);
+    };
   }, [loadOverview, loadMcpAndSkills]);
 
   const activeCabin: CabinStatus | null =
@@ -206,58 +293,36 @@ export function App() {
     activeCabinNameRef.current = activeCabin?.name ?? "";
   }, [activeCabin?.name]);
 
-  useEffect(() => {
-    liveTilesRef.current = liveTiles;
-  }, [liveTiles]);
-
   // 跨进程实时同步核心：监听 Rust 后端推送的 MCP / CLI / Supervisor 状态变更 + 窗口聚焦兜底
   const syncFromExternal = useCallback(
     async (payload?: StateChangePayload) => {
       if (syncInFlightRef.current) {
-        syncPendingRef.current = true;
+        syncPendingRef.current = payload ?? null;
         return;
       }
       syncInFlightRef.current = true;
       try {
         const latest = payload?.latest_event;
-        if (latest && (latest.caller === "mcp" || latest.caller === "cli")) {
-          setLastSyncNotice(
-            `${callerLabel(latest.caller)} 刚刚同步 · ${latest.action}`
-          );
-        }
-
+        // 状态同步只读本机画面缓存，不能隐式触发舱内 SSH 录屏授权。
         const data = await loadOverview(true);
+        const screenshot = latest && ["screen", "cabin_screenshot"].includes(latest.action);
+        // readPreview can confirm an already displayed version synchronously.
+        // An ordinary trailing action belongs in the log, not over its notice.
+        if (data && !payload?.preview_events?.length && !pendingPreviews.current.size && latest?.ok &&
+            (latest.caller === "mcp" || latest.caller === "cli") && latest.action !== "screen_export" && !screenshot) {
+          setLastSyncNotice({ text: `${callerLabel(latest.caller)} 刚刚同步 · ${latest.action}` });
+        }
         const targetName =
           activeCabinNameRef.current || data?.cabins[0]?.name || "";
         if (targetName) {
           void loadEvents(targetName);
         }
-
-        // 若外部刚对当前运行舱执行了命令/截屏等操作，立即补刷最新画面帧（1.5s 节流保护）
-        const activeAfter = data?.cabins.find((c) => c.name === targetName);
-        const now = Date.now();
-        if (
-          activeAfter?.running &&
-          !liveTilesRef.current[activeAfter.name] &&
-          !pollLock.current &&
-          now - lastThumbSyncAtRef.current >= 1500
-        ) {
-          lastThumbSyncAtRef.current = now;
-          pollLock.current = true;
-          invoke<string>("capture_cabin_thumb", { name: activeAfter.name })
-            .then((url) =>
-              setThumbs((p) => ({ ...p, [activeAfter.name]: url }))
-            )
-            .catch(() => {})
-            .finally(() => {
-              pollLock.current = false;
-            });
-        }
       } finally {
         syncInFlightRef.current = false;
-        if (syncPendingRef.current) {
-          syncPendingRef.current = false;
-          void syncFromExternal();
+        if (syncPendingRef.current !== undefined) {
+          const next = syncPendingRef.current;
+          syncPendingRef.current = undefined;
+          void syncFromExternal(next ?? undefined);
         }
       }
     },
@@ -270,6 +335,49 @@ export function App() {
     let disposed = false;
 
     const scheduleSync = (payload?: StateChangePayload) => {
+      const event = payload?.latest_event;
+      const lifecycle = payload?.reason === 'registry' || payload?.reason === 'runtime' ||
+        (event?.ok && /^(cabin_)?(start|stop|create|delete|rollback)$/.test(event.action));
+      const publications = payload?.preview_events ?? (event ? [event] : []);
+      let hasPreview = false;
+      for (const publication of publications) {
+        if (publication.ok && publication.cabin && publication.preview_id && ['screen', 'cabin_screenshot'].includes(publication.action)) {
+          hasPreview = true;
+          pendingPreviews.current.set(publication.cabin, publication);
+        }
+      }
+      // A failed capture does not replace the pixels. Suppress both an existing
+      // notice and a late confirmation, even if another action ended the batch.
+      const failures = payload?.failed_previews ?? (event?.cabin && !event.ok &&
+        ['screen', 'cabin_screenshot'].includes(event.action) ? [event.cabin] : []);
+      for (const name of failures) {
+        const pending = pendingPreviews.current.get(name);
+        if (pending) pendingPreviews.current.set(name, { ...pending, ok: false });
+        setLastSyncNotice(prev => prev?.name === name ? null : prev);
+      }
+      // Activity alone must not invalidate, debounce or restart an in-flight
+      // state/preview read. Registry changes are flagged even in mixed batches.
+      if (payload?.reason === 'events' && !lifecycle && !hasPreview) {
+        const name = activeCabinNameRef.current;
+        if (name) void loadEvents(name);
+        if (event?.ok && ['cli', 'mcp'].includes(event.caller) && !pendingPreviews.current.size &&
+            !['screen', 'screen_export', 'cabin_screenshot'].includes(event.action)) {
+          setLastSyncNotice(prev => prev?.id ? prev : { text: `${callerLabel(event.caller)} 刚刚同步 · ${event.action}` });
+        }
+        return;
+      }
+      if (lifecycle) {
+        ++overviewSeq.current;
+        acceptedOverview.current = 0;
+        // An already displayed image is no safer than an in-flight one once
+        // the instance may have changed. Restore only from a fresh overview.
+        displayed.current = {};
+        // Keep existing error actions mounted until the new state resolves.
+        setThumbs(prev => Object.fromEntries(Object.entries(prev).filter(([, image]) => image === null)));
+      }
+      const legacyShot = event?.ok && !event.preview_id && ["screen", "cabin_screenshot"].includes(event.action);
+      if (event && event.action !== 'screen_export' && !legacyShot) setLastSyncNotice(null);
+      if (hasPreview) ++overviewSeq.current;
       if (debounceTimer !== null) {
         window.clearTimeout(debounceTimer);
       }
@@ -311,37 +419,7 @@ export function App() {
       window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [syncFromExternal]);
-
-  // 后台刷新当前运行舱缩略图
-  useEffect(() => {
-    if (!activeCabin || !activeCabin.running) return;
-    if (liveTiles[activeCabin.name]) return;
-
-    let cancelled = false;
-    const capture = async () => {
-      if (pollLock.current || cancelled) return;
-      pollLock.current = true;
-      try {
-        const url = await invoke<string>("capture_cabin_thumb", {
-          name: activeCabin.name,
-        });
-        if (!cancelled) {
-          setThumbs((p) => ({ ...p, [activeCabin.name]: url }));
-        }
-      } catch {
-        // 静默重试
-      } finally {
-        pollLock.current = false;
-      }
-    };
-    void capture();
-    const timer = window.setInterval(capture, 8000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [activeCabin?.name, activeCabin?.running, liveTiles]);
+  }, [syncFromExternal, loadEvents]);
 
   // 切换 Tab 时按需加载体检/审计流
   useEffect(() => {
@@ -372,6 +450,27 @@ export function App() {
       notify("err", String(e));
     } finally {
       setBusyKey(null);
+    }
+  }
+
+  async function showCaptured(name: string) {
+    if (!pendingPreviews.current.has(name)) pendingPreviews.current.set(name, null);
+    await loadOverview(true);
+  }
+
+  async function captureThumb(name: string) {
+    if (capturing[name] === true) return;
+    setBanner(null);
+    setCapturing(prev => ({ ...prev, [name]: true }));
+    try {
+      await invoke("capture_cabin_thumb", { name });
+      manualPublications.current.set(name, (manualPublications.current.get(name) ?? 0) + 1);
+      pendingPreviews.current.set(name, null);
+      await showCaptured(name);
+    } catch (e) {
+      notify("err", String(e));
+    } finally {
+      setCapturing(prev => ({ ...prev, [name]: false }));
     }
   }
 
@@ -710,8 +809,15 @@ export function App() {
             cabin={activeCabin}
             tab={tab}
             busyKey={busyKey}
-            banner={banner}
-            lastSyncNotice={lastSyncNotice}
+            banner={banner ?? (activeCabin.running && !dismissedPreview.current.has(activeCabin.name) &&
+              (thumbs[activeCabin.name] === null || activeCabin.preview_unreadable) ? {
+              kind: "err",
+              text: `${activeCabin.name} 预览读取失败。可重新读取，无需再次截图。`,
+              actionLabel: "重新读取",
+              onAction: () => void showCaptured(activeCabin.name),
+            } : null)}
+            lastSyncNotice={!lastSyncNotice?.id || (lastSyncNotice.name === activeCabin.name &&
+              thumbs[activeCabin.name]?.id === lastSyncNotice.id) ? lastSyncNotice?.text : null}
             activeCount={activeCount}
             maxActive={maxActive}
             runningOtherName={
@@ -719,7 +825,8 @@ export function App() {
                 (c) => c.running && c.name !== activeCabin.name
               )?.name
             }
-            thumbUrl={thumbs[activeCabin.name]}
+            thumbUrl={activeCabin.preview_unreadable ? undefined : thumbs[activeCabin.name]?.url}
+            capturing={capturing[activeCabin.name] === true}
             liveTile={liveTiles[activeCabin.name]}
             networkState={networkStates[activeCabin.name]}
             guestHealth={guestHealth[activeCabin.name]}
@@ -727,7 +834,13 @@ export function App() {
             termCwd={termCwds[activeCabin.name] || "~"}
             termEntries={termLogs[activeCabin.name] || []}
             onTabChange={setTab}
-            onDismissBanner={() => setBanner(null)}
+            onDismissBanner={() => {
+              if (banner) setBanner(null);
+              else {
+                dismissedPreview.current.set(activeCabin.name, activeCabin.preview_id);
+                setThumbs(prev => ({ ...prev, [activeCabin.name]: null }));
+              }
+            }}
             onStart={() => void handleStartCabin(activeCabin)}
             onStop={() =>
               void runAction(`stop-${activeCabin.name}`, async () => {
@@ -740,13 +853,7 @@ export function App() {
               })
             }
             onToggleLiveTile={() => void handleToggleLiveTile(activeCabin.name)}
-            onCaptureThumb={() =>
-              void invoke<string>("capture_cabin_thumb", {
-                name: activeCabin.name,
-              })
-                .then((u) => setThumbs((p) => ({ ...p, [activeCabin.name]: u })))
-                .catch((e) => notify("err", String(e)))
-            }
+            onCaptureThumb={() => void captureThumb(activeCabin.name)}
             onOpenSystemScreenSharing={() =>
               void handleOpenSystemScreenSharing(activeCabin)
             }

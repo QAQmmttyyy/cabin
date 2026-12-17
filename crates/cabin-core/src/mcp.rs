@@ -467,37 +467,21 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
     // 视觉截屏单独返回标准 MCP image 内容块
     if tool == "cabin_screenshot" {
         let name = req_str(&args, "name")?;
-        let res = (|| -> std::result::Result<Value, String> {
-            let path = manager.screen_thumb(&name).map_err(|e| e.to_string())?;
-            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-            let b64 = encode_base64(&bytes);
-            Ok(json!({
-                "content": [
-                    {
-                        "type": "image",
-                        "mimeType": "image/jpeg",
-                        "data": b64
-                    },
-                    {
-                        "type": "text",
-                        "text": format!("已截取计算舱 '{name}' 当前桌面画面（{} KB，已保存至 {}）", bytes.len() / 1024, path.display())
-                    }
-                ]
-            }))
-        })();
-        let ms = started.elapsed().as_millis() as u64;
-        manager.record_activity(
-            "mcp",
-            tool,
-            Some(&name),
-            res.is_ok(),
-            ms,
-            match &res {
-                Ok(_) => "截取桌面视觉画面".into(),
-                Err(e) => e.clone(),
-            },
-        );
-        return res;
+        let (bytes, warning) = manager.capture_thumb_bytes(&name).map_err(|e| e.to_string())?;
+        let path = manager.paths.cabin_thumb(&name);
+        return Ok(json!({
+            "content": [
+                {
+                    "type": "image",
+                    "mimeType": "image/jpeg",
+                    "data": encode_base64(&bytes)
+                },
+                {
+                    "type": "text",
+                    "text": format!("已截取计算舱 '{name}' 当前桌面画面（{} KB，已保存至 {}）{}", bytes.len() / 1024, path.display(), warning.unwrap_or_default())
+                }
+            ]
+        }));
     }
 
     let exec_res: std::result::Result<(Value, String), String> = match tool {

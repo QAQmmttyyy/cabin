@@ -1,9 +1,11 @@
 use crate::config::{now_unix, CabinPaths};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 
-const MAX_EVENTS_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_EVENTS_BYTES: u64 = 2 * 1024 * 1024;
+pub const EVENT_SEGMENTS: usize = 4;
+const MAX_RECORD: u64 = 16 * 1024;
 
 /// 结构化操作与通信审计事件（CLI / MCP / Desktop 共享，供总控台实时可观测）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,25 +19,74 @@ pub struct CabinEvent {
     pub ok: bool,
     pub duration_ms: u64,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_id: Option<String>,
+    /// Failed captures have no image version. Distinguish a new attempt from
+    /// replay of the same failure, even within one second with the same error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
+}
+
+// Stable across renames. The desktop takes the same lock while advancing its cursor.
+pub fn lock_events(paths: &CabinPaths) -> std::io::Result<fs::File> {
+    lock_for(paths, std::time::Duration::from_millis(750))
+}
+
+fn lock_for(paths: &CabinPaths, timeout: std::time::Duration) -> std::io::Result<fs::File> {
+    fs::create_dir_all(paths.logs_dir())?;
+    let lock = OpenOptions::new().create(true).append(true).open(paths.logs_dir().join("events.lock"))?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            Err(_) if std::time::Instant::now() >= deadline => return Err(std::io::ErrorKind::TimedOut.into()),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
+        }
+    }
+}
+
+pub(crate) struct EventWriter {
+    _guard: fs::File,
+    file: fs::File,
+}
+
+impl EventWriter {
+    pub(crate) fn open(paths: &CabinPaths) -> std::io::Result<Self> {
+        Self::with_guard(paths, lock_events(paths)?)
+    }
+
+    fn with_guard(paths: &CabinPaths, guard: fs::File) -> std::io::Result<Self> {
+        let log_path = paths.events_log();
+        if fs::metadata(&log_path).is_ok_and(|m| m.len() >= MAX_EVENTS_BYTES - MAX_RECORD) {
+            // Retention is independent of desktop liveness. Readers snapshot open
+            // descriptors under this lock, then do all parsing outside the lock.
+            for i in (1..EVENT_SEGMENTS).rev() {
+                let from = if i == 1 { log_path.clone() } else { log_path.with_extension(format!("jsonl.{}", i-1)) };
+                if from.try_exists()? { fs::rename(from, log_path.with_extension(format!("jsonl.{i}")))?; }
+            }
+        }
+        let mut file = OpenOptions::new().create(true).read(true).append(true).open(log_path)?;
+        // A crashed writer can leave half a record. Isolate it from the next one.
+        if file.metadata()?.len() != 0 {
+            let mut last = [0];
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+            if last[0] != b'\n' { file.write_all(b"\n")?; }
+        }
+        Ok(Self { _guard: guard, file })
+    }
+
+    pub(crate) fn append(mut self, event: &CabinEvent) -> std::io::Result<()> {
+        let mut line = serde_json::to_vec(event)?;
+        line.push(b'\n');
+        if line.len() as u64 > MAX_RECORD { return Err(std::io::ErrorKind::InvalidData.into()); }
+        self.file.write_all(&line)
+    }
 }
 
 pub fn append_event(paths: &CabinPaths, event: &CabinEvent) {
-    let _ = paths.ensure_dirs();
-    let log_path = paths.events_log();
-
-    // 简单防膨胀轮转
-    if let Ok(meta) = fs::metadata(&log_path) {
-        if meta.len() > MAX_EVENTS_BYTES {
-            let rotated = paths.logs_dir().join("events.jsonl.1");
-            let _ = fs::rename(&log_path, rotated);
-        }
-    }
-
-    if let Ok(line) = serde_json::to_string(event) {
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&log_path) {
-            let _ = writeln!(file, "{line}");
-        }
-    }
+    let _ = EventWriter::open(paths).and_then(|writer| writer.append(event));
 }
 
 pub fn record_event(
@@ -47,6 +98,13 @@ pub fn record_event(
     duration_ms: u64,
     summary: impl Into<String>,
 ) {
+    let _ = try_record_event(paths, caller, action, cabin, ok, duration_ms, summary);
+}
+
+pub(crate) fn try_record_event(
+    paths: &CabinPaths, caller: &str, action: &str, cabin: Option<&str>, ok: bool,
+    duration_ms: u64, summary: impl Into<String>,
+) -> std::io::Result<()> {
     let ev = CabinEvent {
         ts: now_unix(),
         caller: caller.to_string(),
@@ -55,8 +113,22 @@ pub fn record_event(
         ok,
         duration_ms,
         summary: truncate_summary(&summary.into(), 220),
+        preview_id: None,
+        attempt_id: (!ok && matches!(action, "screen" | "cabin_screenshot")).then(|| {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+            format!("{}-{ns:016x}-{:016x}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed))
+        }),
     };
-    append_event(paths, &ev);
+    // A failed capture has no new image for the runtime watcher to discover.
+    // Wait out transient contention, but never retry a possibly partial write.
+    let writer = if ev.attempt_id.is_some() {
+        EventWriter::with_guard(paths, lock_for(paths, std::time::Duration::from_secs(3))?)?
+    } else {
+        EventWriter::open(paths)?
+    };
+    writer.append(&ev)
 }
 
 pub fn list_events(
@@ -64,20 +136,39 @@ pub fn list_events(
     cabin_filter: Option<&str>,
     limit: usize,
 ) -> Vec<CabinEvent> {
-    let Ok(raw) = fs::read_to_string(paths.events_log()) else {
-        return Vec::new();
-    };
-    let mut items: Vec<CabinEvent> = raw
-        .lines()
-        .filter_map(|line| serde_json::from_str::<CabinEvent>(line).ok())
-        .filter(|ev| match cabin_filter {
-            Some(c) => ev.cabin.as_deref() == Some(c) || ev.cabin.is_none(),
-            None => true,
-        })
-        .collect();
-    items.reverse();
-    items.truncate(limit.clamp(1, 200));
+    let mut items = Vec::new();
+    let Ok(files) = event_files(paths) else { return items };
+    for (mut file, end) in files.into_iter().rev() {
+        let mut raw = Vec::new();
+        let start = end.saturating_sub(MAX_EVENTS_BYTES);
+        if file.seek(SeekFrom::Start(start)).is_err() || file.take(end-start).read_to_end(&mut raw).is_err() { continue; }
+        for line in raw.rsplit(|b| *b == b'\n') {
+            let Ok(ev) = serde_json::from_slice::<CabinEvent>(line) else { continue };
+            if cabin_filter.is_none() || ev.cabin.is_none() || ev.cabin.as_deref() == cabin_filter {
+                items.push(ev);
+                if items.len() >= limit.clamp(1, 200) { return items; }
+            }
+        }
+    }
     items
+}
+
+pub fn event_files(paths: &CabinPaths) -> std::io::Result<Vec<(fs::File, u64)>> {
+    let _guard = lock_events(paths)?;
+    let mut files = Vec::new();
+    for i in (0..EVENT_SEGMENTS).rev() {
+        let mut path = paths.events_log();
+        if i != 0 { path.set_extension(format!("jsonl.{i}")); }
+        match fs::File::open(path) {
+            Ok(file) => {
+                let len = file.metadata()?.len();
+                files.push((file, len));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(files)
 }
 
 fn truncate_summary(s: &str, max_chars: usize) -> String {

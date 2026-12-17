@@ -52,10 +52,10 @@ function cleanup() {
 }
 
 const killTimer = setTimeout(() => {
-  console.error("❌ audit_ui_layout 超时（60s），强制终止子进程");
+  console.error("❌ audit_ui_layout 超时（90s），强制终止子进程");
   cleanup();
   process.exit(124);
-}, 60_000);
+}, 90_000); // Includes real elapsed retry intervals for stop, deletion and recreation.
 killTimer.unref();
 
 const MIME = {
@@ -71,13 +71,13 @@ const MIME = {
   ".ico": "image/x-icon",
 };
 
-function startStaticServer() {
+function startStaticServer(root = SB_DIR) {
   return new Promise((resolve, reject) => {
     const srv = http.createServer((req, res) => {
       const urlPath = (req.url || "/").split("?")[0];
       const rel = urlPath === "/" ? "/index.html" : decodeURIComponent(urlPath);
-      const filePath = path.join(SB_DIR, rel);
-      if (!filePath.startsWith(SB_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      const filePath = path.join(root, rel);
+      if (!filePath.startsWith(root + path.sep) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
         res.writeHead(404);
         res.end("not found");
         return;
@@ -250,6 +250,368 @@ const AUDIT_EXPR = `(() => {
   return { issues, checkedRows };
 })()`;
 
+// Exercise the production React effects, including the old 8s polling period.
+async function auditManualPreview(cdp) {
+  const { srv, port } = await startStaticServer(path.join(ROOT, 'desktop', 'dist'));
+  server = srv;
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.calls = [];
+    window.guest = {name: 'demo', running: true, cpu: 2, memory_mb: 4096,
+      snapshots: [], blueprint: 'macos-gui-audio', disk_size_gb: '1'};
+    window.guests = [guest];
+    window.shotButton = () => Array.from(document.querySelectorAll('.hud-btn')).find(b => b.textContent.includes('截图'));
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: fn => fn,
+      invoke: async (cmd, args) => {
+        calls.push(cmd);
+        if (cmd === window.failNext) { window.failNext = null; throw Error('transient read failure'); }
+        if (cmd === 'plugin:event|listen') window.syncCabin = args.handler;
+        if (cmd === 'get_overview') {
+          if (window.overviewFailures > 0) { window.overviewFailures--; throw Error('transient overview'); }
+          const snapshot = {doctor: { checks: [], available_bases: ['test-gold'] }, cabins: structuredClone(guests)};
+          if (window.slowOverview) await new Promise(r => setTimeout(r, 550));
+          if (window.holdOverview) {
+            window.holdOverview = false;
+            return new Promise(resolve => window.releaseOverview = () => resolve(snapshot));
+          }
+          return snapshot;
+        }
+        if (cmd === 'get_cabin_network') return { online: true };
+        if (cmd === 'stop_cabin' || cmd === 'start_cabin') {
+          if (args.name !== 'demo') throw Error('wrong lifecycle target');
+          guest.running = cmd === 'start_cabin'; return structuredClone(guest);
+        }
+        if (cmd === 'read_cached_thumb' && window.holdRead) {
+          window.holdRead = false;
+          const current = {id: guest.preview_id, url: window.cached};
+          return new Promise(resolve => window.resumeReads.push(() => resolve(current)));
+        }
+        if (cmd === 'read_cached_thumb') return window.cached ? {id: guest.preview_id, url: window.cached} : null;
+        if (cmd === 'capture_cabin_thumb') return new Promise((resolve, reject) => {
+          window.complete = success => {
+            if (!success) return reject('capture failed');
+            guest.preview_path = 'demo.jpg';
+            guest.preview_id = 'manual-' + calls.length;
+            window.cached = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="'+calls.length+'" height="16"/>';
+            resolve();
+          };
+        });
+        return [];
+      }
+    };
+  ` });
+  await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  const run = async (expression) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    assert.ok(!r.exceptionDetails, r.exceptionDetails?.exception?.description);
+    return r.result.value;
+  };
+  for (let i = 0; i < 40; i++) {
+    if (await run(`!!window.syncCabin && !!document.querySelector('.viewport-hud')`)) break;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  const captures = () => run(`calls.filter(c => c === 'capture_cabin_thumb').length`);
+  assert.equal(await captures(), 0, '启动不得请求舱内录屏');
+  for (const trigger of ["window.dispatchEvent(new Event('focus'))", "document.dispatchEvent(new Event('visibilitychange'))",
+      "syncCabin({payload:{latest_event:{caller:'cli',action:'exec'}}})", "document.querySelector('.hud-btn.primary').click()"] ) {
+    await run(trigger + '; void 0');
+    await new Promise(r => setTimeout(r, 250));
+  }
+  assert.ok(await run(`calls.filter(c => c === 'get_overview').length >= 4 && calls.includes('open_cabin_desktop')`));
+  await new Promise(r => setTimeout(r, 8200));
+  assert.equal(await captures(), 0, '空闲、同步和接管不得自动截图');
+  const step = async expression => {
+    await run(expression + '; void 0');
+    await new Promise(r => setTimeout(r, 250));
+  };
+  for (const success of [false, true]) {
+    await step('shotButton().click()');
+    await step(`document.querySelector('.nav-row').click()`);
+    assert.ok(await run(`!document.querySelector('.viewport-hud')`));
+    await step(`document.querySelector('.sidebar-item').click()`);
+    assert.ok(await run('shotButton().disabled'));
+    await step('shotButton().click()');
+    assert.equal(await captures(), success ? 2 : 1, '返回工作台不得重复截图');
+    await step(`complete(${success})`);
+    assert.ok(await run('!shotButton().disabled'));
+  }
+  assert.ok(await run(`!!document.querySelector('.hero-thumb-img') && document.querySelector('.hud-pill').textContent.includes('上次截图')`));
+  assert.ok(await run(`!document.querySelector('.toast.err')`), '成功重试应清除旧错误');
+  for (const failure of ['get_overview', 'read_cached_thumb']) {
+    await step('shotButton().click()');
+    const count = await captures();
+    await step(`window.failNext = '${failure}'; complete(true)`);
+    assert.ok(await run(`document.querySelector('.toast.err')?.textContent.includes('预览读取失败')`));
+    await step(`Array.from(document.querySelectorAll('.toast button')).find(b => b.textContent.includes('重新读取')).click()`);
+    assert.equal(await captures(), count, '重读缓存不应再截图');
+    assert.ok(await run(`!document.querySelector('.toast.err') && document.querySelector('.hero-thumb-img').getAttribute('src') === window.cached && document.querySelector('.hero-thumb-img').naturalHeight === 16`));
+  }
+  // A failed focus refresh must not invalidate the first read for a new version.
+  await step(`window.resumeReads = []; window.holdRead = true; guest.preview_id = 'focus-344';
+    window.cached = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="344" height="16"/>'; syncCabin({})`);
+  assert.equal(await run('resumeReads.length'), 1);
+  await step(`window.failNext = 'get_overview'; window.dispatchEvent(new Event('focus'))`);
+  await step('resumeReads.shift()()');
+  assert.ok(await run(`document.querySelector('.hero-thumb-img')?.naturalWidth === 344 && !document.querySelector('.toast.err')`));
+  assert.equal(await captures(), 4);
+  const beforeOverlap = await captures();
+  const fixture = width => `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="16"/>`;
+  const broken = 'data:image/jpeg;base64,/9j/2Q==';
+  const recovered = width => run(`!document.querySelector('.toast.err') && document.querySelector('.hero-thumb-img')?.naturalWidth === ${width}`);
+  const failed = () => run(`!document.querySelector('.hero-thumb-img') && !document.body.innerText.includes('刚刚同步') && document.querySelector('.toast.err')?.textContent.includes('预览读取失败')`);
+  const retryRead = () => step(`Array.from(document.querySelectorAll('.toast button')).find(b => b.textContent.includes('重新读取')).click()`);
+  for (const [first, oldBad, newBad] of [[0,false,false],[1,false,false],[1,true,false],[1,false,true]]) {
+    await step('shotButton().click()');
+    await step(`window.resumeReads = []; window.holdRead = true; complete(true); window.cached = '${oldBad ? broken : fixture(77)}'`);
+    await step(`window.cached = '${newBad ? broken : fixture(203)}'; window.holdRead = true; window.dispatchEvent(new Event('focus'))`);
+    assert.equal(await run('resumeReads.length'), 2);
+    await step(`resumeReads[${first}]()`);
+    await step(`resumeReads[${1-first}]()`);
+    assert.ok(newBad ? await failed() : await recovered(203));
+  }
+  assert.equal(await captures(), beforeOverlap + 4);
+  await step(`window.cached = '${fixture(203)}'`);
+  await retryRead();
+  assert.ok(await recovered(203));
+  for (const [caller, action, width] of [['cli','screen',237], ['mcp','cabin_screenshot',246]]) {
+    await step(`guest.preview_id = 'retry-${width}'; window.cached = '${fixture(width)}'; window.failNext = 'get_overview'; syncCabin({payload:{latest_event:{caller:'${caller}', action:'${action}', cabin:'demo', ok:true, preview_id:'retry-${width}'}}})`);
+    assert.ok(await failed());
+    await retryRead();
+    assert.ok(await recovered(width));
+    assert.ok(await run(`document.body.innerText.includes('${caller.toUpperCase()} 刚刚同步 · demo 截图')`));
+    assert.equal(await captures(), beforeOverlap + 4);
+  }
+  const reads = () => run(`calls.filter(c => c === 'read_cached_thumb').length`);
+  const failedMcpNotice = async () => {
+    const before = await reads();
+    assert.ok(await recovered(246) && await run(`document.body.innerText.includes('MCP 刚刚同步 · demo 截图')`));
+    await step(`syncCabin({payload:{reason:'events',preview_events:[],failed_previews:['demo'],
+      latest_event:{caller:'mcp',action:'cabin_screenshot',cabin:'demo',ok:false,duration_ms:1,ts:1,summary:'failed'}}})`);
+    assert.ok(await recovered(246) && await run(`!document.body.innerText.includes('刚刚同步')`));
+    assert.equal(await reads(), before);
+    assert.equal(await captures(), beforeOverlap + 4);
+  };
+  await failedMcpNotice();
+  const beforeExec = await reads();
+  await step(`window.failNext = 'read_cached_thumb'; syncCabin({payload:{latest_event:{caller:'cli',action:'exec',cabin:'demo',ok:true}}})`);
+  assert.equal(await reads(), beforeExec, '普通同步不应重读已解码的同版本缓存');
+  assert.ok(await recovered(246));
+  await step(`window.failNext = 'get_overview'; window.dispatchEvent(new Event('focus'))`);
+  assert.ok(await recovered(246), '聚焦时概览失败不应丢掉已解码的画面');
+  await step(`syncCabin({payload:{latest_event:{caller:'mcp',action:'cabin_screenshot',cabin:'demo',ok:false}}})`);
+  assert.ok(await recovered(246) && await run(`!document.body.innerText.includes('刚刚同步')`));
+  for (const [caller, action] of [['cli','screen'],['mcp','cabin_screenshot']]) {
+    for (const fail of [false, true]) {
+      await step(`guest.preview_path = null; window.cached = null; syncCabin({})`);
+      await step(`window.failNext = 'get_overview'; syncCabin({payload:{latest_event:{caller:'cli',action:'screen_export',cabin:'demo',ok:true}}})`);
+      assert.ok(await run(`!!document.querySelector('.viewport-standby') && !document.querySelector('.toast.err')`));
+      await step(`window.holdOverview = true; window.dispatchEvent(new Event('focus'))`);
+      await step(`guest.preview_path = 'demo.jpg'; guest.preview_id = '${caller}-290'; window.cached = '${fixture(290)}'; syncCabin({payload:{latest_event:{caller:'${caller}',action:'${action}',cabin:'demo',ok:true,preview_id:'${caller}-290'}}})`);
+      await step(`window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange'))`);
+      await step(`window.failNext = ${fail ? "'get_overview'" : 'null'}; releaseOverview()`);
+      if (fail) {
+        assert.ok(await failed());
+        await retryRead();
+      } else assert.ok(await run(`document.body.innerText.includes('刚刚同步')`));
+      assert.ok(await recovered(290));
+      await step(`guest.preview_id = '${caller}-319'; window.cached = '${fixture(319)}'; window.failNext = ${fail ? "'get_overview'" : 'null'};
+        syncCabin({payload:{preview_events:[{caller:'${caller}',action:'${action}',cabin:'demo',ok:true,preview_id:'${caller}-319'}],
+          latest_event:{caller:'cli',action:'screen_export',cabin:'demo',ok:true}}});
+        window.dispatchEvent(new Event('focus'))`);
+      if (fail) {
+        assert.ok(await failed());
+        await retryRead();
+      } else assert.ok(await run(`document.body.innerText.includes('刚刚同步 · demo 截图')`));
+      assert.ok(await recovered(319));
+      assert.equal(await captures(), beforeOverlap + 4);
+    }
+  }
+  await step(`window.good = cached; guest.preview_id = 'bad-jpeg'; window.cached = 'data:image/jpeg;base64,/9j/2Q=='; syncCabin({})`);
+  assert.ok(await run(`!!document.querySelector('.viewport-standby') && !document.querySelector('.hero-thumb-img') && document.querySelector('.toast.err')?.textContent.includes('预览读取失败')`));
+  await step(`window.retryAction = document.querySelector('.toast-action-btn'); syncCabin({payload:{reason:'registry'}})`);
+  assert.ok(await run(`retryAction?.isConnected && retryAction.textContent.includes('重新读取')`), '概览刷新不应卸载仍有效的重读按钮');
+  await step(`window.cached = good; Array.from(document.querySelectorAll('.toast button')).find(b => b.textContent.includes('重新读取')).click()`);
+  assert.ok(await run(`!document.querySelector('.toast.err') && document.querySelector('.hero-thumb-img').naturalHeight === 16`));
+  assert.equal(await captures(), beforeOverlap + 4, '修复旧缓存不应截图');
+  // A newer JPEG cannot acknowledge an earlier PNG publication, even if
+  // it belongs to the same cabin. Use real image formats and distinct pixels.
+  await step(`window.picture = (type, width) => {
+    const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = 13;
+    const ctx = canvas.getContext('2d'); ctx.fillStyle = type === 'png' ? 'red' : 'blue';
+    ctx.fillRect(0,0,width,13); return canvas.toDataURL('image/' + type);
+  };
+  window.publish = id => syncCabin({payload:{latest_event:{caller:'cli',action:'screen',cabin:'demo',ok:true,preview_id:id}}});
+  guest.preview_path = 'demo.png'; guest.preview_id = 'png-1'; window.cached = picture('png',101);
+  window.failNext = 'read_cached_thumb'; publish('png-1')`);
+  assert.ok(await failed());
+  await retryRead();
+  assert.ok(await recovered(101) && await run(`document.body.innerText.includes('CLI 刚刚同步 · demo 截图')`));
+  await step(`guest.preview_path = 'demo.jpg'; guest.preview_id = 'desktop-2'; window.cached = picture('jpeg',102); publish('png-1')`);
+  assert.ok(await recovered(102) && await run(`!document.body.innerText.includes('刚刚同步')`));
+  await step(`guest.preview_unreadable = true; guest.preview_id = null; guest.preview_path = null; syncCabin({})`);
+  assert.ok(await failed());
+  await step(`document.querySelector('[aria-label="关闭提示"]').click()`);
+  for (let i = 0; i < 2; i++) {
+    await step(`window.dispatchEvent(new Event('focus'))`);
+    assert.ok(await run(`!document.querySelector('.toast.err') && !document.querySelector('.hero-thumb-img')`));
+  }
+  await step(`guest.preview_unreadable = false; guest.preview_id = 'desktop-2'; guest.preview_path = 'demo.jpg'; syncCabin({})`);
+  assert.ok(await recovered(102));
+  // An old MCP success has no publication id, even when batched after a new CLI shot.
+  await step(`window.legacy = {caller:'mcp',action:'cabin_screenshot',cabin:'demo',ok:true};
+    guest.preview_id = 'mixed'; window.cached = picture('png',118);
+    syncCabin({payload:{latest_event:legacy,preview_events:[{caller:'cli',action:'screen',cabin:'demo',ok:true,preview_id:'mixed'},legacy]}})`);
+  const confirmedCLI = () => run(`document.body.innerText.includes('CLI 刚刚同步 · demo 截图') && !document.body.innerText.includes('MCP 刚刚同步')`);
+  assert.ok(await recovered(118) && await confirmedCLI());
+  await step(`syncCabin({payload:{latest_event:legacy}})`);
+  assert.ok(await recovered(118) && await confirmedCLI());
+  await step(`window.resumeReads = []; window.holdRead = true; guest.preview_id='delayed-cli'; window.cached=picture('png',119); publish('delayed-cli')`);
+  assert.equal(await run('resumeReads.length'), 1);
+  await step(`syncCabin({payload:{latest_event:legacy}}); resumeReads.shift()()`);
+  assert.ok(await recovered(119) && await confirmedCLI());
+  const recoverLifecycle = async (change, expected) => {
+    await step(`guest.running=true; window.guests=[guest]; guest.preview_id='previous'; guest.preview_path='demo.png'; window.cached=picture('png',120); syncCabin({})`);
+    assert.ok(await recovered(120));
+    await step(`window.resumeReads=[]; window.holdRead=true; guest.preview_id='pending'; window.cached=picture('png',121); syncCabin({})`);
+    assert.equal(await run('resumeReads.length'), 1);
+    await step(`window.holdRead=true; syncCabin({})`);
+    assert.equal(await run('resumeReads.length'), 2);
+    await step(`window.holdOverview=true; syncCabin({})`);
+    await step(`window.overviewFailures=2; ${change}; syncCabin({payload:{reason:'registry'}}); releaseOverview()`);
+    assert.ok(await run(`overviewFailures === 1 && !document.querySelector('.hero-thumb-img')`));
+    // If the pre-event overview were accepted it would start another read.
+    await step('resumeReads.shift()()');
+    assert.ok(await run(`!document.querySelector('.hero-thumb-img')`));
+    await new Promise(r => setTimeout(r, 1100));
+    assert.ok(await run(`overviewFailures === 0 && !document.querySelector('.hero-thumb-img')`));
+    // No more events or user actions. Only the failed overview's retry can converge.
+    await new Promise(r => setTimeout(r, 2100));
+    assert.ok(await run(expected), change);
+    await step('resumeReads.shift()()');
+    assert.ok(await run(expected), '迟到读取不能恢复前实例');
+    assert.equal(await captures(), 8);
+  };
+  await recoverLifecycle('guest.running=false', `document.querySelector('.viewport-standby')?.innerText.includes('已停止') && !document.querySelector('.hero-thumb-img')`);
+  await recoverLifecycle('window.guests=[]', `!document.querySelector('.viewport-hud') && !document.querySelector('.hero-thumb-img')`);
+  await recoverLifecycle(`guest.preview_id='rebuilt'; window.cached=picture('png',122)`, `document.querySelector('.hero-thumb-img')?.naturalWidth === 122`);
+  const mixedPublication = async (caller, first, width) => {
+    const action = caller === 'cli' ? 'screen' : 'cabin_screenshot';
+    await step(`guest.running=true; window.guests=[guest]; guest.preview_id='mixed-${width}';
+      guest.preview_path='demo.png'; window.cached=picture('png',${width});
+      window.resumeReads=[]; window.holdRead=${!first};
+      if (${first}) syncCabin({payload:{reason:'runtime',preview_events:[],failed_previews:[]}})`);
+    if (first) assert.ok(await recovered(width));
+    const before = await run(`calls.filter(c => c==='list_cabin_events').length`);
+    await step(`syncCabin({payload:{reason:'events',failed_previews:[],
+      preview_events:[{caller:'${caller}',action:'${action}',cabin:'demo',ok:true,preview_id:guest.preview_id}],
+      latest_event:{caller:'mcp',action:'cabin_status',cabin:'demo',ok:true}}})`);
+    assert.ok(await run(`calls.filter(c => c==='list_cabin_events').length > ${before}`));
+    const history = `syncCabin({payload:{reason:'events',latest_event:null,preview_events:[],failed_previews:[]}})`;
+    if (!first) {
+      assert.equal(await run('resumeReads.length'), 1);
+      await step(history);
+      await step('resumeReads.shift()()');
+    }
+    const confirmed = () => run(`document.body.innerText.includes('${caller.toUpperCase()} 刚刚同步 · demo 截图') && !document.body.innerText.includes('刚刚同步 · cabin_status')`);
+    assert.ok(await recovered(width) && await confirmed(), `${caller} first=${first}`);
+    await step(history);
+    assert.ok(await confirmed());
+    await step(`syncCabin({payload:{reason:'events',preview_events:[],failed_previews:['demo'],latest_event:{caller:'mcp',action:'cabin_screenshot',cabin:'demo',ok:false}}})`);
+    assert.ok(await recovered(width) && await run(`!document.body.innerText.includes('刚刚同步 · demo 截图')`));
+    assert.equal(await captures(), 8);
+  };
+  for (const [i, caller] of ['cli', 'mcp'].entries()) {
+    await mixedPublication(caller, true, 130 + i * 2);
+    await mixedPublication(caller, false, 131 + i * 2);
+  }
+  // Start with a stable, acknowledged picture. Audit traffic must not hide
+  // lifecycle events, revoke healthy reads or postpone recovery indefinitely.
+  await step(`window.auditCount=0; window.ordinaryAudit = () => {
+    ++auditCount; syncCabin({payload:{reason:'events', preview_events:[],
+      latest_event:{caller:'mcp',action:'cabin_status',cabin:'demo',ok:true}}});
+  }; window.auditTimer=setInterval(ordinaryAudit,350)`);
+  const stableLifecycle = async (change, expected) => {
+    await step(`window.slowOverview=false; guest.running=true; window.guests=[guest]; guest.preview_id='stable'; guest.preview_path='demo.png'; window.cached=picture('png',127); publish('stable')`);
+    assert.ok(await recovered(127) && await confirmedCLI());
+    await step(`window.slowOverview=true; window.overviewFailures=2; window.beforeAudit=auditCount; ${change};
+      syncCabin({payload:{reason:'registry',latest_event:{caller:'mcp',action:'cabin_status',cabin:'demo',ok:true}}})`);
+    assert.ok(await run(`overviewFailures===1 && !document.querySelector('.hero-thumb-img')`));
+    await new Promise(r => setTimeout(r, 1200));
+    assert.ok(await run(`overviewFailures===0 && !document.querySelector('.hero-thumb-img')`));
+    await new Promise(r => setTimeout(r, 2500));
+    assert.ok(await run(`auditCount-beforeAudit>=9 && (${expected})`), change);
+    assert.equal(await captures(), 8);
+  };
+  await stableLifecycle('guest.running=false', `document.querySelector('.viewport-standby')?.innerText.includes('已停止') && !document.querySelector('.hero-thumb-img')`);
+  await stableLifecycle('window.guests=[]', `!document.querySelector('.viewport-hud') && !document.querySelector('.hero-thumb-img')`);
+  await stableLifecycle(`guest.preview_id='new-instance'; window.cached=picture('png',128)`, `document.querySelector('.hero-thumb-img')?.naturalWidth===128`);
+  await step(`guest.preview_id='during-traffic'; window.cached=picture('png',129); window.beforeAudit=auditCount;
+    syncCabin({payload:{reason:'events',latest_event:{caller:'cli',action:'screen',cabin:'demo',ok:true,preview_id:guest.preview_id}}})`);
+  await new Promise(r => setTimeout(r, 1100));
+  assert.ok(await run('auditCount-beforeAudit>=3') && await recovered(129) && await confirmedCLI());
+  await step(`clearInterval(auditTimer); window.slowOverview=false`);
+  // The watchdog saw the same healthy signature both times, while get_overview
+  // observed an error. Do not send any further IPC events to rescue the view.
+  await step(`guest.preview_unreadable=true; guest.preview_path=null; guest.preview_id=null; publish('self-recovered')`);
+  assert.ok(await failed());
+  await step(`guest.preview_unreadable=false; guest.preview_path='demo.png'; guest.preview_id='self-recovered'; window.cached=picture('png',123)`);
+  await new Promise(r => setTimeout(r, 3000));
+  assert.ok(await recovered(123) && await confirmedCLI());
+  for (const replacement of ['missing', 'different']) {
+    await step(`guest.preview_unreadable=true; guest.preview_path=null; guest.preview_id=null; publish('prior-publication')`);
+    assert.ok(await failed());
+    await step(`guest.preview_unreadable=false; guest.preview_path=${replacement === 'missing' ? 'null' : "'demo.jpg'"}; guest.preview_id=${replacement === 'missing' ? 'null' : "'replacement'"}; window.cached=picture('jpeg',125); syncCabin({})`);
+    assert.ok(await run(`!document.body.innerText.includes('刚刚同步')`));
+    await step(`guest.preview_id='prior-publication'; guest.preview_path='demo.png'; window.cached=picture('png',124); syncCabin({})`);
+    assert.ok(await recovered(124) && await run(`!document.body.innerText.includes('刚刚同步')`));
+  }
+  // Hold a cache read across stop and deletion. The lifecycle must move
+  // immediately, and releasing that old image must not repopulate the view.
+  await step(`window.resumeReads = []; guest.preview_id = 'new-before-stop'; window.holdRead = true; syncCabin({})`);
+  assert.equal(await run('resumeReads.length'), 1);
+  await step(`window.lifecycleButton = text => Array.from(document.querySelectorAll('button')).find(b => !b.disabled && b.textContent.trim() === text); lifecycleButton('停止').click()`);
+  assert.ok(await run(`calls.includes('stop_cabin') && !!lifecycleButton('启动计算舱')`));
+  assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('已停止') && !document.querySelector('.hero-thumb-img')`));
+  await step(`window.holdRead = true; lifecycleButton('启动计算舱').click()`);
+  assert.ok(await run(`calls.includes('start_cabin') && !!lifecycleButton('停止')`));
+  assert.equal(await run('resumeReads.length'), 2);
+  await step('resumeReads.shift()()');
+  assert.ok(await run(`!document.querySelector('.hero-thumb-img')`));
+  assert.equal(await run('resumeReads.length'), 1);
+  await step('window.guests = []; syncCabin({})');
+  assert.ok(await run(`!document.querySelector('.viewport-hud')`));
+  await step('window.guests = [guest]; guest.preview_path = null; guest.preview_id = null; window.cached = null; syncCabin({})');
+  await step('resumeReads.shift()()');
+  assert.ok(await run(`!!document.querySelector('.viewport-standby') && !document.querySelector('.hero-thumb-img') && !document.querySelector('.toast.err')`));
+  assert.equal(await captures(), 8, '重建同名舱不触发截图');
+  await step(`guest.preview_isolated = true; window.cached = picture('png',123); syncCabin({})`);
+  assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('升级 CLI') && !document.querySelector('.hero-thumb-img')`));
+  assert.equal(await captures(), 8);
+  await step(`guest.preview_id = 'older'; guest.preview_path = 'demo.png'; window.cached = picture('png',231); window.holdRead = true; syncCabin({})`);
+  assert.equal(await run('resumeReads.length'), 1);
+  await step(`shotButton().click()`);
+  await step(`window.failNext = 'get_overview'; complete(true); window.cached = picture('jpeg',413)`);
+  assert.ok(await failed());
+  await step('resumeReads.shift()()');
+  assert.ok(await failed(), '手动发布后旧读取不能移除重读提示');
+  await retryRead();
+  assert.ok(await recovered(413));
+  assert.equal(await captures(), 9, '重读只访问已发布的缓存');
+  await step(`document.querySelector('[title="新建计算舱"]').click()`);
+  const enter = name => step(`{
+    const input = document.querySelector('.modal input.input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${name}');
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+  }`);
+  await enter('DEMO');
+  assert.ok(await run(`document.querySelector('.modal .btn-primary').disabled && document.querySelector('.modal .field-error')?.innerText.includes('不区分大小写')`));
+  await enter('demo-new');
+  assert.ok(await run(`!document.querySelector('.modal .btn-primary').disabled && !document.querySelector('.modal .field-error')`));
+  await step(`document.querySelector('.modal .btn-primary').click()`);
+  assert.equal(await run(`calls.filter(c => c === 'create_cabin').length`), 1);
+  console.log('    ✅ 生产工作台：自动截图零次，导航防重入，成功与失败可重试，同名舱不复用旧图');
+}
+
 async function main() {
   const index = JSON.parse(fs.readFileSync(path.join(SB_DIR, "index.json"), "utf8"));
   const stories = Object.values(index.entries || {}).filter((e) => e.type === "story");
@@ -336,6 +698,8 @@ async function main() {
     }
   }
 
+  srv.close();
+  await auditManualPreview(cdp);
   cdp.close();
   cleanup();
 

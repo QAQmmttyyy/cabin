@@ -76,6 +76,14 @@ cabin open my-app-dev
 cabin pull my-app-dev ~/project/dist/App.dmg
 ```
 
+### 桌面预览与升级
+
+工作台只读取本地缓存，不会在后台申请录屏。需要新图时点击「截图一次」或使用 `cabin screen` / MCP `cabin_screenshot`。首次使用时，舱内 macOS 可能询问录屏权限。截图直接连接 Tart 返回的地址，不沿用 SSH 配置中的主机重定向或已有连接。`screen --out` 请选普通文件或目录，不要指向配置、注册表、日志、锁、虚拟机或预览管理目录。
+
+请同步升级桌面端与 CLI，并在接入的客户端中重启 Cabin MCP。所有舱只展示新版发布、可确认属于当前实例的截图。旧客户端仍可取回自己的图片，但其写入不会更新工作台。升级或更换启动日志后，点「截图一次」生成新预览即可，无需重启计算舱。JPEG 与 PNG 按发布顺序显示，手动修改文件时间不会切换画面。
+
+用 `cabin screen <name> --json` 返回的 `preview_path` 读取本次 PNG，不要拼接缓存路径。`--out` 可指定文件或已有目录；目录内的文件名为 `cabin_preview.png`。以 `/` 结尾的目标必须是已有目录。
+
 ## 接入 AI Agent（MCP）
 
 `cabin mcp` 内置标准 JSON-RPC 2.0 stdio MCP Server（16 个工具、`cabin://` 实时资源与 2 个工作流模板）。可在 `Cabin.app` 的 **Agent 与 MCP** 页一键写入，或手动加入客户端配置：
@@ -123,5 +131,7 @@ cabin pull my-app-dev ~/project/dist/App.dmg
 # 运行 Tier 1 门禁（Clippy、Rust 单测/集成测试、前端单测、Storybook DOM 几何审计、CLI 与 MCP 契约测试）
 ./scripts/verify.sh
 ```
+
+跨版本验收默认从 `d9a3412` 编译升级前的 CLI/MCP。浅克隆若不含该提交，需用 `CABIN_LEGACY_BIN` 指向保留的旧版可执行文件，否则门禁会报告 REQ-033 未执行并失败。
 
 内部架构与验收矩阵见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 与 [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md)。

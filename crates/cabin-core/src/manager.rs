@@ -4,7 +4,7 @@ use crate::config::{
     GlobalConfig, Registry, SnapshotRecord,
 };
 use crate::error::{CabinError, Result};
-use crate::events::{list_events as read_events, record_event, CabinEvent};
+use crate::events::{list_events as read_events, record_event, CabinEvent, EventWriter};
 use crate::net::{
     ensure_guest_network, probe_network_state, stop_proxy_tunnel, sync_guest_network,
     NetSyncReport, NetworkState,
@@ -17,11 +17,36 @@ use crate::proxy_guard::{
 use crate::ssh::{close_control_master, shell_quote, ExecOutput, SshTarget};
 use crate::tart::{StartOptions, TartDriver, TartListItem};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy)]
+enum Capture { Cli, Export, Mcp, Desktop }
+
+const PREVIEW_PUBLICATION: &str = "user.cabin.publication";
+
+fn publication_tag(key: &str, order: u64, bytes: &[u8]) -> String {
+    use base64::Engine;
+    let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(bytes));
+    format!("{key}{order}:{hash}")
+}
+
+fn publication_key(generation: &str, meta: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!("{generation}:{}:{}:", meta.dev(), meta.ino())
+}
+
+// Every publication is a fresh inode. Read the identity from the same open
+// file as the pixels, never by looking the name up a second time.
+pub fn preview_id(meta: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!("{}:{}:{}:{}:{}:{}:{}", meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec(),
+        meta.mtime(), meta.mtime_nsec(), meta.len())
+}
 
 pub type ProxyInspector = Arc<dyn Fn() -> HostProxySnapshot + Send + Sync>;
 
@@ -62,6 +87,9 @@ pub struct CabinStatus {
     pub snapshots: Vec<SnapshotRecord>,
     pub artifacts_dir: String,
     pub preview_path: Option<String>,
+    pub preview_id: Option<String>,
+    pub preview_isolated: bool,
+    pub preview_unreadable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -503,18 +531,264 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         }
     }
 
-    /// 抓轻量 JPEG 缩略图（给桌面监控 UI 秒级展示）
-    pub fn screen_thumb(&self, name: &str) -> Result<PathBuf> {
+    // CLI, desktop and MCP share the preview cache. Do not let an old
+    // capture finish writing after deletion or recreation of the same name.
+    fn lock_preview(&self, name: &str) -> Result<std::fs::File> {
+        validate_name(name)?;
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(self.paths.sockets_dir().join(format!("{name}.preview.lock")))?;
+        file.try_lock().map_err(|_| CabinError::InvalidArgument(format!("计算舱 {name} 正在截图或更改，请稍后重试")))?;
+        Ok(file)
+    }
+
+    fn clear_preview(&self, name: &str) -> Result<()> {
+        for path in [self.paths.cabin_preview(name), self.paths.cabin_thumb(name),
+            self.paths.previews_dir().join(format!("{name}.png")),
+            self.paths.previews_dir().join(format!("{name}.jpg"))] {
+            // Older builds could create a directory in place of a preview.
+            // Keep its contents, but move it out of the managed filename.
+            if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                let suffix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+                let backup = path.with_file_name(format!(".{name}-{suffix}.unmanaged"));
+                std::fs::rename(path, backup)?;
+                continue;
+            }
+            match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn export_path(&self, dest: &Path) -> Result<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        // Resolve symlinks, including dangling ones, without mkdir. Missing
+        // suffixes are prospective filenames, never permission to create them.
+        fn resolve(path: &Path, depth: usize) -> std::io::Result<PathBuf> {
+            if depth > 64 { return Err(std::io::Error::other("路径或链接层级过深")); }
+            match path.canonicalize() {
+                Ok(p) => Ok(p),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    let Some(parent) = path.parent() else { return Err(e) };
+                    if path.is_symlink() {
+                        return resolve(&parent.join(path.read_link()?), depth + 1);
+                    }
+                    let Some(name) = path.file_name() else { return Err(e) };
+                    Ok(resolve(parent, depth + 1)?.join(name))
+                }
+                Err(e) => Err(e),
+            }
+        }
+        let denied = || CabinError::InvalidArgument("自定义导出不能覆盖计算舱管理文件或 SSH 身份凭据".into());
+        let cwd = std::env::current_dir()?;
+        let absolute = cwd.join(dest);
+        if absolute.symlink_metadata().is_ok_and(|m| !m.is_file() || m.nlink() > 1) { return Err(denied()); }
+        let output = resolve(&absolute, 0)?;
+        let mut managed = vec![self.paths.tart_vms()?, self.tart.bin_path().to_owned()];
+        for path in [self.paths.config_file(), self.paths.registry_file()] {
+            managed.push(path.with_extension("json.tmp"));
+            managed.push(path);
+        }
+        for parent in [self.paths.logs_dir(), self.paths.sockets_dir(), self.paths.previews_dir()] {
+            for entry in std::fs::read_dir(&parent)? {
+                let entry = entry?;
+                if entry.file_type()?.is_symlink() { managed.push(entry.path()); }
+            }
+            managed.push(parent);
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        if let Some(h) = &home {
+            managed.push(h.join(".ssh"));
+            managed.extend(crate::config::ssh_identity_candidates(h));
+        }
+        // Re-read both sources on each validation, including just before
+        // rename. A credential may have been added while SSH was in flight.
+        let config = GlobalConfig::load(&self.paths)?;
+        let registry = Registry::load(&self.paths)?;
+        managed.extend(config.tart_bin.as_ref().map(PathBuf::from));
+        for key in registry.cabins.values().filter_map(|c| c.ssh_key.as_ref())
+            .chain(config.default_ssh_key.iter()).chain(self.config.default_ssh_key.iter()) {
+            if key.trim().is_empty() { continue; }
+            let path = match (key.strip_prefix("~/"), &home) {
+                (Some(tail), Some(h)) => h.join(tail),
+                _ => PathBuf::from(key),
+            };
+            managed.push(path);
+        }
+        let identity = |path: &Path| path.metadata().ok().map(|m| (m.dev(), m.ino()));
+        let ancestors: Vec<_> = output.ancestors().filter_map(identity).collect();
+        for path in managed {
+            let protected = resolve(&cwd.join(path), 0)?;
+            if identity(&protected).is_some_and(|id| ancestors.contains(&id)) ||
+                output.ancestors().any(|a| a.as_os_str().eq_ignore_ascii_case(protected.as_os_str())) {
+                return Err(denied());
+            }
+        }
+        Ok(output)
+    }
+
+    fn capture(&self, name: &str, dest: &Path, source: Capture) -> Result<(Vec<u8>, Option<String>)> {
+        if matches!(source, Capture::Export) { self.export_path(dest)?; }
+        let started = Instant::now();
+        self.capture_once(name, dest, source, started).map_err(|error| {
+            let (caller, action) = match source {
+                Capture::Cli => ("cli", "screen"),
+                Capture::Mcp => ("mcp", "cabin_screenshot"),
+                _ => return error,
+            };
+            match crate::events::try_record_event(&self.paths, caller, action, Some(name), false,
+                started.elapsed().as_millis() as u64, error.to_string()) {
+                Ok(()) => error,
+                Err(e) => CabinError::InvalidArgument(format!("{error}；截图失败审计记录未落盘：{e}")),
+            }
+        })
+    }
+
+    fn capture_once(&self, name: &str, dest: &Path, source: Capture, started: Instant) -> Result<(Vec<u8>, Option<String>)> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _guard = self.lock_preview(name)?;
+        let had_config = matches!(source, Capture::Export) && self.paths.config_file().try_exists()?;
+        let thumbnail = matches!(source, Capture::Mcp | Capture::Desktop);
+        // No registry mutation: a concurrent snapshot/create/delete of another
+        // cabin must not be able to overwrite the identity of this publication.
+        if !self.paths.cabin_log(name).try_exists()? {
+            // A user may have cleaned logs while Tart was running. Only an
+            // explicit request for a running cabin may recreate the anchor.
+            self.ssh_target(name, false)?;
+            std::fs::File::create_new(self.paths.cabin_log(name))?;
+        }
+        let generation = self.paths.preview_generation(name)?
+            .ok_or_else(|| CabinError::InvalidArgument("无法确认运行舱实例，请检查 Tart 目录和启动日志".into()))?;
         let target = self.ssh_target(name, false)?;
-        let dest = self.paths.cabin_thumb(name);
-        target.capture_thumb(&dest)?;
-        Ok(dest)
+        let bytes = target.capture(thumbnail)?;
+        let current = self.ssh_target(name, false)?;
+        if current.host != target.host || current.user != target.user || current.key != target.key
+            || self.paths.preview_generation(name)?.as_ref() != Some(&generation) {
+            return Err(CabinError::InvalidArgument("计算舱实例已变化，已丢弃旧截图".into()));
+        }
+        let export_path;
+        let dest = if matches!(source, Capture::Export) {
+            // Recheck after SSH: the directory may have been redirected.
+            export_path = self.export_path(dest)?;
+            if let Some(parent) = export_path.parent() { std::fs::create_dir_all(parent)?; }
+            &export_path
+        } else { dest };
+        let publication = match source {
+            Capture::Cli => Some(("cli", "screen", EventWriter::open(&self.paths)?)),
+            Capture::Mcp => Some(("mcp", "cabin_screenshot", EventWriter::open(&self.paths)?)),
+            Capture::Export | Capture::Desktop => None,
+        };
+        let tmp = dest.with_file_name(format!(".{name}-{}-{}.partial", std::process::id(), now_unix()));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let mut publish = || -> std::io::Result<()> {
+            file.write_all(&bytes)?;
+            // Both formats share one writer lock. Publish order and instance
+            // identity travel with the pixels in the same atomic rename.
+            if !matches!(source, Capture::Export) {
+                use xattr::FileExt;
+                let last = self.published_preview(name, &generation)?.map_or(0, |p| p.0);
+                let next = last.checked_add(1).ok_or_else(|| std::io::Error::other("截图版本溢出"))?;
+                let key = publication_key(&generation, &file.metadata()?);
+                let tag = publication_tag(&key, next, &bytes);
+                file.set_xattr(PREVIEW_PUBLICATION, tag.as_bytes())?;
+            }
+            if matches!(source, Capture::Export) && ((had_config && !self.paths.config_file().try_exists()?)
+                || !self.paths.registry_file().try_exists()?
+                || self.export_path(dest).map_err(std::io::Error::other)? != dest) {
+                return Err(std::io::Error::other("无法确认当前配置和导出位置，已取消导出"));
+            }
+            if self.paths.preview_generation(name)?.as_ref() != Some(&generation) {
+                return Err(std::io::Error::other("计算舱实例已变化，已丢弃旧截图"));
+            }
+            std::fs::rename(&tmp, dest)
+        };
+        if let Err(e) = publish() {
+            let _ = std::fs::remove_file(tmp);
+            return Err(e.into());
+        }
+        // Rename is the commit point. A later audit failure must never turn a
+        // committed image into a failed capture (or cause a caller to retry).
+        let mut warning = None;
+        if let Some((caller, action, writer)) = publication {
+            let result = file.metadata().and_then(|meta| writer.append(&CabinEvent {
+                ts: now_unix(), caller: caller.into(), action: action.into(), cabin: Some(name.into()),
+                ok: true, duration_ms: started.elapsed().as_millis() as u64, summary: "手动截屏".into(),
+                preview_id: Some(preview_id(&meta)), attempt_id: None,
+            }));
+            if let Err(e) = result {
+                warning = Some(format!("截图已保存，活动日志通知写入失败，无需重新截图：{e}"));
+            }
+        } else if matches!(source, Capture::Export) {
+            self.record_activity("cli", "screen_export", Some(name), true, started.elapsed().as_millis() as u64, "手动导出");
+        }
+        Ok((bytes, warning))
+    }
+
+    pub(crate) fn capture_thumb_bytes(&self, name: &str) -> Result<(Vec<u8>, Option<String>)> {
+        self.capture(name, &self.paths.cabin_thumb(name), Capture::Mcp)
+    }
+
+    pub fn screen_thumb(&self, name: &str) -> Result<PathBuf> {
+        self.capture(name, &self.paths.cabin_thumb(name), Capture::Desktop)?;
+        Ok(self.paths.cabin_thumb(name))
+    }
+
+    fn published_preview(&self, name: &str, generation: &str) -> std::io::Result<Option<(u64, PathBuf, String)>> {
+        let mut latest = None;
+        for path in [self.paths.cabin_preview(name), self.paths.cabin_thumb(name)] {
+            let meta = match path.symlink_metadata() {
+                Ok(meta) if meta.is_file() => meta,
+                Ok(_) => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            let Some(tag) = xattr::get(&path, PREVIEW_PUBLICATION)? else { continue };
+            let key = publication_key(generation, &meta);
+            let Some(order) = std::str::from_utf8(&tag).ok()
+                .and_then(|s| s.strip_prefix(&key))
+                .and_then(|s| s.split_once(':')?.0.parse::<u64>().ok()) else { continue };
+            if latest.as_ref().is_none_or(|(n, _, _)| order > *n) {
+                latest = Some((order, path, preview_id(&meta)));
+            }
+        }
+        Ok(latest)
+    }
+
+    fn latest_preview(&self, rec: &CabinRecord, verify: bool) -> Result<Option<(PathBuf, String)>> {
+        use std::io::Read;
+        use xattr::FileExt;
+        let Some(generation) = self.paths.preview_generation(&rec.name)? else { return Ok(None) };
+        let Some((order, path, id)) = self.published_preview(&rec.name, &generation)? else { return Ok(None) };
+        if !verify { return Ok(Some((path, id))); }
+        // A legacy --out or a pull can overwrite an inode without removing its
+        // attributes. Never fall back to the older format or adopt new pixels.
+        let file = std::fs::File::open(&path)?;
+        let meta = file.metadata()?;
+        let limit = SshTarget::preview_limit(path.extension().is_some_and(|e| e == "jpg")) as u64;
+        let invalid = || CabinError::InvalidArgument("预览已变化或超限，请重新读取".into());
+        if meta.len() > limit || preview_id(&meta) != id { return Err(invalid()); }
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        #[cfg(test)]
+        tests::pause_pixel_read(&path);
+        (&file).take(limit + 1).read_to_end(&mut bytes)?;
+        let key = publication_key(&generation, &meta);
+        let expected = publication_tag(&key, order, &bytes);
+        if file.get_xattr(PREVIEW_PUBLICATION)?.as_deref() != Some(expected.as_bytes())
+            || preview_id(&file.metadata()?) != id { return Err(invalid()); }
+        Ok((self.paths.preview_generation(&rec.name)?.as_ref() == Some(&generation)).then_some((path, id)))
+    }
+
+    pub fn cached_preview(&self, name: &str) -> Result<Option<(PathBuf, String)>> {
+        let reg = Registry::load(&self.paths)?;
+        let rec = reg.cabins.get(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
+        self.latest_preview(rec, true)
     }
 
     pub fn create(&self, req: CreateCabinRequest) -> Result<CabinStatus> {
-        validate_name(&req.name)?;
+        let _guard = self.lock_preview(&req.name)?;
         let mut reg = Registry::load(&self.paths)?;
-        if reg.cabins.contains_key(&req.name) {
+        if reg.cabins.keys().any(|n| n.eq_ignore_ascii_case(&req.name)) {
             return Err(CabinError::AlreadyExists(req.name));
         }
 
@@ -531,13 +805,14 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         let vms = self.tart.list()?;
         let base_image = resolve_base_image(&vms, req.base_image.as_deref(), &bp.preferred_bases)?;
         let vm_name = cabin_vm_name(&req.name);
-        if vms.iter().any(|v| v.name == vm_name) {
+        if vms.iter().any(|v| v.name.eq_ignore_ascii_case(&vm_name)) {
             return Err(CabinError::AlreadyExists(req.name));
         }
 
         let cpu = req.cpu.unwrap_or(bp.default_cpu);
         let memory_mb = req.memory_mb.unwrap_or(bp.default_memory_mb);
 
+        self.clear_preview(&req.name)?; // Also discard orphaned caches left by older releases.
         self.tart.clone_vm(&base_image, &vm_name)?;
         self.tart.set_resources(&vm_name, cpu, memory_mb)?;
         std::fs::create_dir_all(self.paths.cabin_artifacts(&req.name))?;
@@ -570,26 +845,48 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
         reg.cabins.insert(req.name.clone(), rec);
         reg.save(&self.paths)?;
-        self.status(&req.name)
+        self.lifecycle_status(&req.name)
     }
 
     pub fn list(&self) -> Result<Vec<CabinStatus>> {
+        self.list_cabins(true)
+    }
+
+    /// Desktop lifecycle polling needs only the candidate metadata. The
+    /// separate cached_preview command verifies pixels before display.
+    pub fn desktop_overview(&self) -> Result<Vec<CabinStatus>> {
+        self.list_cabins(false)
+    }
+
+    fn list_cabins(&self, verify: bool) -> Result<Vec<CabinStatus>> {
         let reg = Registry::load(&self.paths)?;
         let vms = self.tart.list()?;
         let mut out = Vec::with_capacity(reg.cabins.len());
         for rec in reg.cabins.values() {
-            out.push(self.build_status(rec, Some(&vms)));
+            out.push(self.build_status(rec, Some(&vms), verify));
         }
         Ok(out)
     }
 
     pub fn status(&self, name: &str) -> Result<CabinStatus> {
+        self.query_status(name, true)
+    }
+
+    /// VM operations must not wait for pixel I/O or expose unverified paths.
+    pub fn lifecycle_status(&self, name: &str) -> Result<CabinStatus> {
+        let mut status = self.query_status(name, false)?;
+        status.preview_path = None;
+        status.preview_id = None;
+        Ok(status)
+    }
+
+    fn query_status(&self, name: &str, verify: bool) -> Result<CabinStatus> {
         let reg = Registry::load(&self.paths)?;
         let rec = reg
             .cabins
             .get(name)
             .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
-        Ok(self.build_status(rec, None))
+        Ok(self.build_status(rec, None, verify))
     }
 
     /// 启动计算舱（默认硬件四隔离 + 宿主机活跃配额守卫 + 宿主机代理风险保护）
@@ -700,7 +997,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             let _ = self.ensure_network(name);
             self.verify_baseline_now(name, baseline.as_ref(), "post-net-sync")?;
         }
-        self.status(name)
+        self.lifecycle_status(name)
     }
 
     /// 启动前评估宿主机代理风险（供桌面端在点击启动时决定是否先弹出确认提示）
@@ -883,7 +1180,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             entry.daemon_pid = None;
         }
         reg.save(&self.paths)?;
-        self.status(name)
+        self.lifecycle_status(name)
     }
 
     /// 秒级 APFS 快照（若正在运行先短停确保文件系统一致性，再按原状态恢复）
@@ -988,16 +1285,16 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             entry.daemon_pid = None;
         }
         reg.save(&self.paths)?;
-        self.status(name)
+        self.lifecycle_status(name)
     }
 
     pub fn delete(&self, name: &str) -> Result<()> {
+        let _guard = self.lock_preview(name)?;
         let mut reg = Registry::load(&self.paths)?;
         let rec = reg
             .cabins
             .remove(name)
             .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
-
         if self
             .tart
             .get(&rec.vm_name)
@@ -1019,8 +1316,12 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         clear_proxy_baseline(&self.paths, name);
         close_control_master(&self.paths.ssh_control_socket(name));
         let _ = std::fs::remove_file(self.paths.cabin_log(name));
-        let _ = std::fs::remove_file(self.paths.cabin_preview(name));
         reg.save(&self.paths)?;
+        // The VM and registration are gone. Report housekeeping separately;
+        // create() also retries cleanup before reusing a name.
+        if let Err(e) = self.clear_preview(name) {
+            self.record_activity("core", "preview_cleanup", Some(name), false, 0, e.to_string());
+        }
         Ok(())
     }
 
@@ -1107,11 +1408,19 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
 
     /// 零打扰抓一张舱内桌面 PNG 预览图
     pub fn screen(&self, name: &str, out_path: Option<&Path>) -> Result<PathBuf> {
-        let target = self.ssh_target(name, false)?;
-        let dest = out_path
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| self.paths.cabin_preview(name));
-        target.capture_screen(&dest)?;
+        let dest = match out_path {
+            None => self.paths.cabin_preview(name),
+            Some(dir) if dir.is_dir() => dir.join("cabin_preview.png"),
+            Some(path) if matches!(path.as_os_str().as_encoded_bytes().rsplit(|c| *c == b'/').next(), Some(b"" | b"." | b"..")) => {
+                return Err(CabinError::InvalidArgument("目录形式的截图目标必须是已有目录".into()));
+            }
+            Some(path) => path.to_path_buf(),
+        };
+        let (_, warning) = self.capture(name, &dest, if out_path.is_some() { Capture::Export } else { Capture::Cli })?;
+        if let Some(message) = warning {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "{message}");
+        }
         Ok(dest)
     }
 
@@ -1215,7 +1524,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         Err(CabinError::BootTimeout(detail))
     }
 
-    fn build_status(&self, rec: &CabinRecord, cached_list: Option<&[TartListItem]>) -> CabinStatus {
+    fn build_status(&self, rec: &CabinRecord, cached_list: Option<&[TartListItem]>, verify: bool) -> CabinStatus {
         let (state, running, size_gb, disk_quota_gb, cpu, memory_mb) =
             match self.tart.get(&rec.vm_name) {
                 Ok(info) => (
@@ -1254,15 +1563,10 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         let vnc_url = ip
             .as_ref()
             .map(|addr| format!("vnc://{}@{}:5900", rec.ssh_user, addr));
-        let thumb = self.paths.cabin_thumb(&rec.name);
-        let preview = self.paths.cabin_preview(&rec.name);
-        let preview_path = if thumb.exists() {
-            Some(thumb.to_string_lossy().to_string())
-        } else if preview.exists() {
-            Some(preview.to_string_lossy().to_string())
-        } else {
-            None
-        };
+        let preview = self.latest_preview(rec, verify);
+        let preview_unreadable = preview.is_err();
+        let (preview_path, preview_id) = preview.ok().flatten()
+            .map(|(path, id)| (path.to_string_lossy().into_owned(), id)).unzip();
 
         CabinStatus {
             name: rec.name.clone(),
@@ -1289,6 +1593,9 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
                 .to_string_lossy()
                 .to_string(),
             preview_path,
+            preview_id,
+            preview_isolated: true,
+            preview_unreadable,
         }
     }
 }
@@ -1357,6 +1664,73 @@ fn probe_rfb_banner(ip: &str, timeout: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn pause_pixel_read(path: &Path) {
+        let hold = path.with_extension("hold");
+        if hold.exists() {
+            std::fs::write(path.with_extension("reading"), b"").unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while hold.exists() && Instant::now() < deadline { thread::sleep(Duration::from_millis(10)); }
+        }
+    }
+
+    #[test]
+    fn desktop_lifecycle_does_not_wait_for_pixel_reads() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("cabin-pixel-test-{}", std::process::id()));
+        let paths = CabinPaths::from_root(dir.clone());
+        paths.ensure_dirs().unwrap();
+        let tart = dir.join("tart");
+        fs::write(&tart, "#!/bin/sh\ncase $1 in list) echo '[]';; stop) rm \"${0%/*}/$2\";; run) for arg; do :; done; touch \"${0%/*}/$arg\";; get) if [ -f \"${0%/*}/$2\" ]; then echo '{\"Running\":true}'; else echo '{}'; fi;; esac\n").unwrap();
+        fs::set_permissions(&tart, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(paths.config_file(), serde_json::json!({"tart_bin":tart}).to_string()).unwrap();
+        let manager = Arc::new(CabinManager::open_with_paths(paths.clone()).unwrap()
+            .with_proxy_inspector(Arc::new(|| crate::proxy_guard::build_snapshot(None, None, false, vec![]))));
+        let original_home = std::env::var_os("TART_HOME");
+        std::env::set_var("TART_HOME", &dir);
+        let mut reg = Registry::load(&paths).unwrap();
+        for name in ["one", "two"] {
+            let vm = cabin_vm_name(name);
+            fs::create_dir_all(dir.join("vms").join(&vm)).unwrap();
+            fs::write(paths.cabin_log(name), b"").unwrap();
+            reg.cabins.insert(name.into(), serde_json::from_value(serde_json::json!({"name":name,"vm_name":vm,"blueprint":"test","base_image":"test","cpu":2,"memory_mb":4096,"ssh_user":"admin","created_at":1})).unwrap());
+        }
+        reg.save(&paths).unwrap();
+        fs::write(dir.join("cabin-one"), b"").unwrap();
+        let png = paths.cabin_preview("one");
+        let pixels = include_bytes!("../../../desktop/src-tauri/icons/128x128.png");
+        fs::write(&png, pixels).unwrap();
+        let key = publication_key(&paths.preview_generation("one").unwrap().unwrap(), &png.metadata().unwrap());
+        xattr::set(&png, PREVIEW_PUBLICATION, publication_tag(&key, 1, pixels).as_bytes()).unwrap();
+        assert!(manager.desktop_overview().unwrap()[0].running);
+        fs::write(png.with_extension("hold"), b"").unwrap();
+        let reader = manager.clone();
+        let pending = thread::spawn(move || reader.cached_preview("one"));
+        for _ in 0..100 {
+            if png.with_extension("reading").exists() { break; }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(png.with_extension("reading").exists());
+        assert!(!manager.stop("one").unwrap().running && !pending.is_finished());
+        manager.start("one", false, 0).unwrap();
+        for _ in 0..100 {
+            if dir.join("cabin-one").exists() { break; }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(manager.desktop_overview().unwrap()[0].running && !pending.is_finished());
+        assert!(!manager.stop("one").unwrap().running);
+        fs::write(dir.join("cabin-two"), b"").unwrap();
+        let overview = manager.desktop_overview().unwrap();
+        assert!(!overview[0].running && overview[1].running && !pending.is_finished());
+        manager.delete("one").unwrap();
+        assert_eq!(manager.desktop_overview().unwrap().len(), 1);
+        assert!(!pending.is_finished());
+        fs::remove_file(png.with_extension("hold")).unwrap();
+        assert!(matches!(pending.join().unwrap(), Err(CabinError::InvalidArgument(_))));
+        if let Some(home) = original_home { std::env::set_var("TART_HOME", home); } else { std::env::remove_var("TART_HOME"); }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn mk(name: &str, source: &str) -> TartListItem {
         TartListItem {
