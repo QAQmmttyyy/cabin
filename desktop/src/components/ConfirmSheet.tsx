@@ -17,45 +17,29 @@ export function ConfirmSheet({ dialog, busy = false, onClose }: ConfirmSheetProp
   if (!dialog) return null;
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
+      <div
+        className="modal modal-confirm"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        aria-describedby="confirm-description"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === "Escape" && !busy) onClose(); }}
+      >
         <div className="modal-head">
-          <h2>{dialog.title}</h2>
-          <p>{dialog.description}</p>
+          <div className="modal-title" id="confirm-title">{dialog.title}</div>
         </div>
-        {dialog.detail && (
-          <div className="modal-body">
-            <div
-              style={{
-                padding: "10px 12px",
-                borderRadius: 8,
-                background: "var(--bg-subtle)",
-                border: "1px solid var(--hairline)",
-                fontSize: 12.5,
-                lineHeight: 1.55,
-                whiteSpace: "pre-line",
-                color: "var(--ink-secondary)",
-              }}
-            >
-              {dialog.detail}
-            </div>
-          </div>
-        )}
+        <div className="modal-body" id="confirm-description">
+          <div className="confirm-description">{dialog.description}</div>
+          {dialog.detail && <div className="confirm-detail">{dialog.detail}</div>}
+        </div>
         <div className="modal-foot">
-          <button className="btn" disabled={busy} onClick={onClose}>
+          <button className="btn" autoFocus disabled={busy} onClick={onClose}>
             取消
           </button>
           <button
-            className={`btn ${dialog.danger ? "btn-danger" : "btn-primary"}`}
-            style={
-              dialog.danger
-                ? {
-                    background: "#b91c1c",
-                    borderColor: "#b91c1c",
-                    color: "#ffffff",
-                  }
-                : undefined
-            }
+            className={`btn ${dialog.danger ? "btn-danger-solid" : "btn-primary"}`}
             disabled={busy}
             onClick={() => {
               dialog.onConfirm();

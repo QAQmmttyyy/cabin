@@ -117,8 +117,23 @@ const confirmProxyRisk: ConfirmDialogState = {
 
 export const 代理风险确认_一键放行启动: StoryObj = {
   render: () => (
-    <div style={{ height: "100vh", background: "#f6f6f7" }}>
+    <div style={{ height: "100vh", background: "linear-gradient(90deg,#f6f6f7 23%,#000 23%)" }}>
       <ConfirmSheet dialog={confirmProxyRisk} onClose={() => {}} />
+    </div>
+  ),
+};
+
+export const 回滚确认_长快照名称: StoryObj = {
+  render: () => (
+    <div style={{ height: "100vh", background: "#000" }}>
+      <ConfirmSheet dialog={{
+        title: `回滚到快照「${"before-".repeat(6)}update」`,
+        description: "当前磁盘内容将被快照替换。请先备份要保留的文件。",
+        detail: "回滚不会删除这个快照。",
+        confirmLabel: "确认回滚",
+        danger: true,
+        onConfirm: () => {},
+      }} onClose={() => {}} />
     </div>
   ),
 };

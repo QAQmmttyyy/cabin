@@ -161,12 +161,16 @@ test("代理风险确认交互: 面向桌面端的人话弹窗且绝不泄漏 CL
   assert.match(spec.description, /FlClash/);
   assert.equal(spec.confirmLabel, "仍要启动");
   const allText = `${spec.title}\n${spec.description}\n${spec.detail}`;
+  assert.match(spec.title, /短暂断网/);
+  assert.match(spec.detail, /不会更改.*代理设置/);
+  assert.doesNotMatch(allText, /vmenet|虚拟网桥|冷启动/);
   assert.doesNotMatch(allText, /--allow-proxy-risk/);
   assert.doesNotMatch(allText, /CABIN_ALLOW_PROXY_RISK/);
   assert.doesNotMatch(allText, /allow_proxy_risk/);
 
   const switchSpec = mod.buildProxyStartConfirm("flyagent-dev", null, "chatfly-dev");
-  assert.equal(switchSpec.confirmLabel, "停止旧舱并仍要启动");
+  assert.equal(switchSpec.confirmLabel, "停止旧舱并启动");
+  assert.match(switchSpec.detail, /任务会中断.*保存/);
   assert.match(switchSpec.detail, /chatfly-dev/);
 });
 

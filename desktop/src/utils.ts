@@ -158,24 +158,23 @@ export function buildProxyStartConfirm(
   confirmLabel: string;
 } {
   const proxy = assessment?.snapshot.proxy;
-  const proxyEndpoint = proxy ? `${proxy.host}:${proxy.port}` : "本机代理端口";
   const clients = assessment?.snapshot.detected_clients ?? [];
-  const clientTag = clients.length > 0 ? `（${clients.join(" / ")}）` : "";
+  const proxyInfo = [clients.join(" / "), proxy && `${proxy.host}:${proxy.port}`].filter(Boolean).join(" · ");
 
   const detailParts: string[] = [];
   if (switchFromCabin) {
     detailParts.push(
-      `同时将先优雅停止正在运行的 "${switchFromCabin}"（完整保留其文件与快照），再启动 "${cabinName}"。`
+      `将先停止「${switchFromCabin}」，正在运行的任务会中断。请先保存工作。`
     );
   }
   detailParts.push(
-    "Cabin 不会修改你的系统代理设置；启动完成后仍会复核原代理连通性，若出现异常中断会及时提示。"
+    "不会更改这台 Mac 的代理设置。启动后会检查连接，若未恢复会提醒你。"
   );
 
   return {
-    title: `检测到宿主机活跃代理，确认启动 "${cabinName}"？`,
-    description: `当前宿主机正在使用本地代理 ${proxyEndpoint}${clientTag}。冷启动计算舱时，macOS 会创建虚拟网桥（vmenet），可能导致本地代理短暂波动几秒。`,
+    title: `启动「${cabinName}」可能短暂断网`,
+    description: `使用本机代理${proxyInfo ? `（${proxyInfo}）` : ""}的连接可能中断几秒。如果正在开会或传输文件，建议稍后再启动。`,
     detail: detailParts.join("\n"),
-    confirmLabel: switchFromCabin ? "停止旧舱并仍要启动" : "仍要启动",
+    confirmLabel: switchFromCabin ? "停止旧舱并启动" : "仍要启动",
   };
 }

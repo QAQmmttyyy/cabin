@@ -149,6 +149,42 @@ class CdpClient {
   }
 }
 
+// A transparent sheet can pass every bounding-box check on a light canvas.
+// Start at the backdrop, not .modal: a misspelled panel class must fail too.
+function auditModalSurface() {
+  const issues = [];
+  const rgb = color => color.match(/[\d.]+/g).map(Number);
+  const luminance = color => {
+    const [r, g, b] = rgb(color).map(n => n / 255).map(v =>
+      v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (const backdrop of document.querySelectorAll('.modal-backdrop')) {
+    const panel = backdrop.firstElementChild;
+    if (!panel) { issues.push('弹窗缺少面板'); continue; }
+    const style = getComputedStyle(panel);
+    const box = panel.getBoundingClientRect();
+    if ((rgb(style.backgroundColor)[3] ?? 1) !== 1 || style.opacity !== '1') {
+      issues.push('弹窗没有不透明底板：' + style.backgroundColor);
+    }
+    if (!panel.matches('.modal') || box.left < 0 || box.right > innerWidth || box.top < 0 || box.bottom > innerHeight ||
+        Math.abs(box.left + box.width / 2 - innerWidth / 2) > 1 || panel.scrollWidth > panel.clientWidth + 1) {
+      issues.push('弹窗容器缺失、未居中或越界：' + box.width + 'px');
+    }
+    for (const el of panel.querySelectorAll('.modal-head > *, .confirm-description, .confirm-detail, .modal-foot button:enabled')) {
+      const rect = el.getBoundingClientRect();
+      const text = getComputedStyle(el);
+      const bg = rgb(text.backgroundColor)[3] === 0 ? style.backgroundColor : text.backgroundColor;
+      const a = luminance(text.color), b = luminance(bg);
+      const ratio = (Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05);
+      if (ratio < 4.5 || text.opacity !== '1') issues.push('弹窗文字对比度不足：' + el.className + ' ' + ratio.toFixed(2));
+      if (!rect.height || rect.left < box.left || rect.right > box.right || rect.top < box.top || rect.bottom > box.bottom ||
+          el.scrollWidth > el.clientWidth + 1) issues.push('弹窗文字或操作越界：' + el.className);
+    }
+  }
+  return issues;
+}
+
 const AUDIT_EXPR = `(() => {
   const issues = [];
   const root = document.getElementById("storybook-root");
@@ -157,6 +193,7 @@ const AUDIT_EXPR = `(() => {
     return { issues, checkedRows: 0 };
   }
 
+  issues.push(...(${auditModalSurface})());
   // 1. 禁止 CLI/MCP 内部放行参数泄露到桌面 GUI
   const visibleText = root.innerText || "";
   for (const forbidden of ["--allow-proxy-risk", "CABIN_ALLOW_PROXY_RISK", "allow_proxy_risk="]) {
@@ -277,6 +314,7 @@ async function auditManualPreview(cdp) {
           return snapshot;
         }
         if (cmd === 'get_cabin_network') return { online: true };
+        if (cmd === 'check_start_proxy_risk') return window.proxyRisk ?? { blocked: false };
         if (cmd === 'save_desktop_mode') {
           if (args.instance !== guest.instance_key) throw Error('wrong VM');
           guest.desktop_mode = args.mode;
@@ -584,6 +622,15 @@ async function auditManualPreview(cdp) {
   assert.ok(await run(`Array.from(document.querySelectorAll('.modal label, .modal button')).every(e => {
     const r=e.getBoundingClientRect(); return r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight && e.scrollWidth<=e.clientWidth+1;
   })`));
+  assert.deepEqual(await run(`(${auditModalSurface})()`), []);
+  await step(`window.proxyRisk = {blocked:true,snapshot:{proxy:{host:'127.0.0.1',port:7890},detected_clients:['FlClash']}}; lifecycleButton('启动并接管').click()`);
+  assert.ok(await run(`!!lifecycleButton('仍要启动') && !calls.includes('start_cabin') &&
+    document.querySelector('[role=alertdialog]').innerText.includes('短暂断网') &&
+    getComputedStyle(document.querySelector('.hero-viewport')).backgroundColor === 'rgb(0, 0, 0)'`));
+  assert.deepEqual(await run(`(${auditModalSurface})()`), []);
+  await step(`lifecycleButton('取消').click(); window.proxyRisk = null`);
+  assert.ok(await run(`!document.querySelector('.modal-backdrop') && !calls.includes('start_cabin')`));
+  await step(`lifecycleButton('启动计算舱').click()`);
   await step(`document.querySelector('.modal input[type=checkbox]').click()`);
   await step(`lifecycleButton('启动并接管').click()`);
   assert.deepEqual(await run('guest.running_mode'), {native:true, isolate_audio:false, isolate_clipboard:true});
@@ -611,6 +658,7 @@ async function auditManualPreview(cdp) {
   assert.ok(await run(`!guest.desktop_mode.isolate_clipboard && guest.running_mode.isolate_clipboard && !!lifecycleButton('重启并应用')`));
   await step(`lifecycleButton('重启并应用').click()`);
   assert.ok(await run(`!!lifecycleButton('确认重启') && document.body.innerText.includes('未保存')`));
+  assert.deepEqual(await run(`(${auditModalSurface})()`), []);
   await step(`lifecycleButton('取消').click(); lifecycleButton('剪贴板').click()`);
   assert.ok(await run(`document.querySelector('.guide-card').innerText.includes('当前已隔离')`));
   await step(`lifecycleButton('恢复当前设置').click()`);

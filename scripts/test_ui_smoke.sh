@@ -12,6 +12,49 @@ echo "==> [UI-1] 校验 /Applications/Cabin.app 签名与包体完整性"
 codesign --verify --deep --strict "$APP"
 echo "    ✅ codesign 签名校验通过"
 
+# Signed WKWebView, real proxy assessment, disposable registry. Even a failed
+# preflight must never start the selected VM or change the user's proxy.
+check_proxy_dialog() (
+  root=$(cd "$(dirname "$0")/.." && pwd)
+  cli="$root/target/release/cabin"
+  cmp "$root/desktop/src-tauri/target/release/bundle/macos/Cabin.app/Contents/MacOS/cabin-desktop" "$APP/Contents/MacOS/cabin-desktop"
+  "$cli" proxy-check --json | jq -e '.blocked == true' >/dev/null || { echo '此项需要本机代理保护处于拦截状态'; exit 1; }
+  tmp=$(mktemp -d /tmp/cabin-dialog.XXXXXX)
+  pid=''
+  trap 'if [[ -n "$pid" && "$(ps -p "$pid" -o comm=)" == "$APP/Contents/MacOS/cabin-desktop" ]]; then kill -TERM "$pid"; fi; rm -rf "$tmp"' EXIT
+  "$cli" list --json | jq -e 'first(.[]|select(.running==false)) | {version:1,cabins:{(.name):{name,vm_name,cpu,memory_mb,base_image,blueprint,ssh_user,created_at:1}}}' > "$tmp/registry.json"
+  name=$(jq -er '.cabins|keys[0]' "$tmp/registry.json")
+  printf '%s\n' '#!/bin/sh' 'echo "$PPID" > "$CABIN_HOME/pid"' 'case "$1" in list|get|--version) exec tart "$@";; *) touch "$CABIN_HOME/blocked"; exit 1;; esac' > "$tmp/read-only"
+  chmod 700 "$tmp/read-only"
+  jq -n --arg bin "$tmp/read-only" '{tart_bin:$bin}' > "$tmp/config.json"
+  open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$PATH"
+  for _ in {1..40}; do [[ -s "$tmp/pid" ]] && break; sleep .2; done
+  pid=$(<"$tmp/pid")
+  [[ "$(ps -p "$pid" -o comm=)" == "$APP/Contents/MacOS/cabin-desktop" ]]
+  wid=$(agent-desktop list-windows --app Cabin | jq -er --argjson pid "$pid" 'first(.data[]|select(.pid==$pid and .visible)|.id)')
+  snapshot() { agent-desktop snapshot --window-id "$wid" --compact --include-bounds --timeout-ms 5000; }
+  press_button() {
+    local ref
+    ref=$(snapshot | jq -er --arg label "$1" 'first(..|objects|select(.role=="button" and (.name==$label or (.name//""|startswith($label+" "))))|.ref_id)')
+    agent-desktop click "$ref" >/dev/null
+    sleep .5
+  }
+  press_button "$name"
+  press_button '启动计算舱'
+  press_button '启动并接管'
+  snapshot | jq -e --arg name "$name" '
+    [..|objects|select(.role=="statictext" or .role=="button")] as $nodes |
+    ($nodes|map(.name)|join("")) as $text |
+    ($text|contains($name) and contains("短暂断网") and contains("可能中断几秒") and contains("不会更改") and contains("仍要启动")) and
+    ([$nodes[]|select(.name|contains("短暂断网"))|.bounds.width] | any(. > 0 and . <= 430))' >/dev/null
+  screencapture -x -o -l "${wid#w-}" "$OUT_DIR/proxy-dialog.png"
+  press_button '取消'
+  snapshot | jq -e 'any(..|objects; .name=="仍要启动")|not' >/dev/null
+  [[ ! -e "$tmp/blocked" ]]
+  echo '    ✅ 签名应用的代理确认标题、风险、操作与取消通过，未执行启动'
+)
+if [[ "${1:-}" == --proxy-only ]]; then check_proxy_dialog; exit 0; fi
+
 # 真实签名包 + 运行舱，隔离缓存与 SSH 边界，不申请舱内录屏权限。
 # 先让截图失败作为计数正对照，再返回已知图像，检查 WKWebView 实际解码尺寸。
 check_manual_preview() (
