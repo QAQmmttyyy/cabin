@@ -86,6 +86,10 @@ pub struct CabinStatus {
     pub isolate_clipboard: bool,
     pub running_mode: Option<crate::LaunchMode>,
     pub running_pid: Option<i32>,
+    /// Current process can open/close a window without stopping the VM.
+    pub detachable: bool,
+    /// Next start uses the independent window runtime (not the current process).
+    pub window_runtime: bool,
     pub desktop_mode: Option<crate::LaunchMode>,
     pub instance_key: String,
     pub snapshots: Vec<SnapshotRecord>,
@@ -588,7 +592,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         let absolute = cwd.join(dest);
         if absolute.symlink_metadata().is_ok_and(|m| !m.is_file() || m.nlink() > 1) { return Err(denied()); }
         let output = resolve(&absolute, 0)?;
-        let mut managed = vec![self.paths.tart_vms()?, self.tart.bin_path().to_owned()];
+        let mut managed = vec![self.paths.tart_vms()?, self.tart.bin_path().to_owned(), self.paths.root.join("runtime")];
         for path in [self.paths.config_file(), self.paths.registry_file()] {
             managed.push(path.with_extension("json.tmp"));
             managed.push(path);
@@ -935,6 +939,37 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         format!("{}:{node:?}", rec.created_at)
     }
 
+    // An explicit driver (including sandbox read-only wrappers) is authoritative.
+    // Unsupported Tart features must stay on the full upstream runner.
+    fn window_runner(&self, rec: &CabinRecord) -> Option<PathBuf> {
+        let current = self.paths.root.join("runtime/current");
+        if self.config.tart_bin.is_some() || !current.is_symlink() || !rec.mounts.is_empty() {
+            return None;
+        }
+        let dir = self.paths.tart_vms().ok()?.join(&rec.vm_name);
+        if dir.join("view.sock").as_os_str().len() >= 104
+            || ["manifest.json", "overlay.asif", "state.vzvmsave"].iter().any(|p| dir.join(p).exists())
+        { return None; }
+        let cfg: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("config.json")).ok()?).ok()?;
+        if cfg["version"] != 1 || cfg["os"] != "darwin" || cfg["arch"] != "arm64" || cfg["diskFormat"] != "raw" {
+            return None;
+        }
+        Some(current.join("CabinRuntime.app"))
+    }
+
+    fn checked_runner(&self, rec: &CabinRecord) -> Result<Option<PathBuf>> {
+        let Some(app) = self.window_runner(rec) else { return Ok(None) };
+        let app = app.canonicalize().map_err(|_| CabinError::InvalidArgument("运行引擎缺失，请重新安装或切回上一版。".into()))?;
+        let runtime = self.paths.root.join("runtime").canonicalize()?;
+        let bin = app.join("Contents/MacOS/tart");
+        if !app.starts_with(runtime) || !bin.is_file() || !Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict", "-R=identifier dev.cabin.runtime"]).arg(&app).status()?.success()
+        {
+            return Err(CabinError::InvalidArgument("运行引擎校验失败，未切换或重启计算舱。请重新安装或切回上一版。".into()));
+        }
+        Ok(Some(bin))
+    }
+
     pub fn save_desktop_mode(&self, name: &str, instance: &str, mode: crate::LaunchMode) -> Result<()> {
         let (_writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg.cabins.get_mut(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
@@ -969,7 +1004,12 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         if desktop.is_some_and(|(key, _)| key != self.instance_key(&rec)) {
             return Err(CabinError::InvalidArgument("计算舱已更换，未启动。".into()));
         }
-        if restart.is_some() && (!already_running || auto_switch || rec.desktop_mode != mode) {
+        let next_mode = |mut m: crate::LaunchMode| {
+            if desktop.is_some() && self.window_runner(&rec).is_some() { m.native = false; }
+            m
+        };
+        let mode = mode.map(next_mode);
+        if restart.is_some() && (!already_running || auto_switch || rec.desktop_mode.map(next_mode) != mode) {
             return Err(CabinError::InvalidArgument("运行状态或设置已变化，请刷新后再重启。".into()));
         }
         if already_running && restart.is_none() && mode.is_some() {
@@ -1001,6 +1041,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         };
 
         if !already_running || restart.is_some() {
+            let runner = self.checked_runner(&rec)?;
             let other_running: Vec<String> = vms
                 .iter()
                 .filter(|v| v.running && v.name != rec.vm_name)
@@ -1052,6 +1093,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
                     mounts,
                     log_file: self.paths.cabin_log(&rec.name),
                 },
+                runner.as_deref(),
             )?;
 
             if let Some(entry) = reg.cabins.get_mut(name) {
@@ -1235,22 +1277,31 @@ pub fn record_activity(
     record_event(&self.paths, caller, action, cabin, ok, duration_ms, summary);
 }
 
-pub fn stop(&self, name: &str) -> Result<CabinStatus> {
-    let (_writer, mut reg) = Registry::for_update(&self.paths)?;
-    stop_proxy_tunnel(&self.paths, name);
-    clear_proxy_baseline(&self.paths, name);
-    close_control_master(&self.paths.ssh_control_socket(name));
+    pub fn stop(&self, name: &str) -> Result<CabinStatus> {
+        self.stop_checked(name, None)
+    }
+
+    pub fn stop_checked(&self, name: &str, expected: Option<(&str, Option<i32>)>) -> Result<CabinStatus> {
+        let (_writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg
             .cabins
             .get(name)
             .cloned()
             .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
 
+        if let Some((instance, pid)) = expected {
+            if self.instance_key(&rec) != instance || crate::tart_window::running(&rec.vm_name).map(|p| p.0) != pid {
+                return Err(CabinError::InvalidArgument("运行实例已变化，请刷新后再停止。".into()));
+            }
+        }
         if let Ok(info) = self.tart.get(&rec.vm_name) {
             if info.running {
                 self.tart.stop(&rec.vm_name)?;
             }
         }
+        stop_proxy_tunnel(&self.paths, name);
+        clear_proxy_baseline(&self.paths, name);
+        close_control_master(&self.paths.ssh_control_socket(name));
         if let Some(entry) = reg.cabins.get_mut(name) {
             entry.daemon_pid = None;
         }
@@ -1539,12 +1590,19 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
     }
 
     pub fn focus_native(&self, name: &str) -> Result<()> {
+        self.focus_checked(name, None)
+    }
+
+    pub fn focus_checked(&self, name: &str, expected: Option<(&str, i32)>) -> Result<()> {
         let reg = Registry::load(&self.paths)?;
         let rec = reg.cabins.get(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
+        if expected.is_some_and(|(key, _)| self.instance_key(rec) != key) {
+            return Err(CabinError::InvalidArgument("计算舱已更换，请刷新后再接管。".into()));
+        }
         if !self.tart.get(&rec.vm_name)?.running {
             return Err(CabinError::NotRunning(name.into()));
         }
-        crate::tart_window::focus(&rec.vm_name)
+        crate::tart_window::focus(&rec.vm_name, &self.paths.tart_vms()?.join(&rec.vm_name), expected.map(|p| p.1))
     }
 
     /// 显式选择系统屏幕共享时使用，不是原生窗口的失败回退。
@@ -1676,6 +1734,8 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             isolate_clipboard: rec.isolate_clipboard,
             running_mode: process.map(|(_, m)| m),
             running_pid: process.map(|(pid, _)| pid),
+            detachable: process.is_some_and(|(pid, _)| crate::tart_window::detachable(pid, &rec.vm_name)),
+            window_runtime: self.window_runner(rec).is_some(),
             desktop_mode: rec.desktop_mode,
             instance_key: self.instance_key(rec),
             snapshots: rec.snapshots.clone(),

@@ -484,7 +484,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                     st.name,
                     st.ip.as_deref().unwrap_or("-")
                 );
-                if st.running_mode.is_some_and(|m| m.native) {
+                if st.detachable || st.running_mode.is_some_and(|m| m.native) {
                     println!("   接管: cabin open {}", st.name);
                 } else if st.vnc_url.is_some() {
                     println!("   屏幕共享: cabin open {} --vnc", st.name);
@@ -812,7 +812,7 @@ fn print_status_detail(st: &CabinStatus) {
     );
     if let Some(m) = st.running_mode {
         println!("本次启动   : {} · 音频{} · 剪贴板{}",
-            if m.native { "可直接接管" } else { "后台运行" },
+            if st.detachable { "随时接管，关窗不停机" } else if m.native { "可接管，关窗会停机" } else { "后台运行" },
             if m.isolate_audio { "隔离" } else { "共享" },
             if m.isolate_clipboard { "隔离" } else { "共享" });
     } else if st.running {

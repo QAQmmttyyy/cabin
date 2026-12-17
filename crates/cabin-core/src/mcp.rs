@@ -160,6 +160,14 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "cabin_open",
+            "description": "仅在用户明确要求手动接管时，打开正在运行的计算舱桌面并切到前台。自动化任务不得调用。不启动、不重启、不连接屏幕共享。",
+            "inputSchema": {
+                "type": "object", "required": ["name", "user_requested"],
+                "properties": {"name": {"type":"string"}, "user_requested": {"type":"boolean", "const":true}}
+            }
+        },
+        {
             "name": "cabin_stop",
             "description": "优雅停止运行中的计算舱并释放宿主机内存与复用通道。",
             "inputSchema": {
@@ -556,6 +564,14 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
                 .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
                 .map(|v| (v, format!("启动计算舱 {name}")))
         }
+        "cabin_open" => {
+            let name = req_str(&args, "name")?;
+            if args.get("user_requested").and_then(Value::as_bool) != Some(true) {
+                return Err("仅在用户明确要求接管时才可打开桌面".into());
+            }
+            manager.focus_native(&name).map_err(|e| e.to_string())?;
+            Ok((json!({"opened":"native"}), format!("接管计算舱 {name}")))
+        }
         "cabin_stop" => {
             let name = req_str(&args, "name")?;
             manager
@@ -749,7 +765,7 @@ mod tests {
     fn tool_definitions_are_valid_and_complete() {
         let defs = tool_definitions();
         let arr = defs.as_array().expect("tools array");
-        assert!(arr.len() >= 16);
+        assert!(arr.len() >= 17);
         assert!(arr.iter().any(|t| t["name"] == "cabin_screenshot"));
         assert!(arr.iter().any(|t| t["name"] == "cabin_events"));
         for item in arr {

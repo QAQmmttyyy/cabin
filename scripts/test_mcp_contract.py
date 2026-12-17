@@ -361,6 +361,7 @@ def main() -> None:
             "cabin_list",
             "cabin_create",
             "cabin_start",
+            "cabin_open",
             "cabin_stop",
             "cabin_exec",
             "cabin_dispatch",
@@ -376,6 +377,8 @@ def main() -> None:
         }
         missing = required_tools - set(tools.keys())
         assert not missing, f"missing MCP tools: {missing}"
+        assert "user_requested" in tools["cabin_open"]["inputSchema"]["required"]
+        assert tools["cabin_open"]["inputSchema"]["properties"]["user_requested"]["const"] is True
         assert "allow_proxy_risk" in tools["cabin_start"]["inputSchema"]["properties"], tools["cabin_start"]
         assert "acknowledge_proxy_change" in tools["cabin_exec"]["inputSchema"]["properties"], tools["cabin_exec"]
         assert "acknowledge_proxy_change" in tools["cabin_dispatch"]["inputSchema"]["properties"], tools["cabin_dispatch"]

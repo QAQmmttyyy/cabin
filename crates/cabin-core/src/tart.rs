@@ -125,8 +125,10 @@ impl TartDriver {
     }
 
     /// 窗口模式与音频、剪贴板独立；始终禁用 USB 配件。
-    pub fn spawn_isolated(&self, vm_name: &str, opts: &StartOptions) -> Result<u32> {
+    pub fn spawn_isolated(&self, vm_name: &str, opts: &StartOptions, runner: Option<&Path>) -> Result<u32> {
+        use std::os::unix::process::CommandExt;
         let mut args = opts.mode.flags();
+        if runner.is_some() { args.push("--cabin-window".into()); }
         for m in &opts.mounts {
             args.push(format!("--dir={m}"));
         }
@@ -142,7 +144,8 @@ impl TartDriver {
             .open(&opts.log_file)?;
         let log_err = log_out.try_clone()?;
 
-        let child = Command::new(&self.bin)
+        let child = Command::new(runner.unwrap_or(&self.bin))
+            .process_group(0)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::from(log_out))

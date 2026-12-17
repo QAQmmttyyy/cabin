@@ -407,7 +407,11 @@ sys.exit(0)
         mgr.start_with_guard("demo", false, 0, StartProxyGuardOptions::default()).unwrap();
         let next = cabin_core::LaunchMode { isolate_audio: true, ..mode };
         reopened.save_desktop_mode("demo", &key, next).unwrap();
+        assert!(mgr.stop_checked("demo", Some(("stale", None))).is_err());
+        assert!(mgr.stop_checked("demo", Some((&key, Some(99)))).is_err());
+        assert!(mgr.focus_checked("demo", Some(("stale", 99))).is_err());
         let after = mgr.status("demo").unwrap();
+        assert!(!after.window_runtime && !after.detachable);
         assert!(after.running && after.isolate_audio && after.isolate_clipboard);
         assert_eq!(after.desktop_mode, Some(next));
         let blocked = env.open_manager(|| loopback_snap(7890, true, vec!["FlClash"]));
