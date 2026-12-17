@@ -94,4 +94,4 @@
 | REQ-078 | 窗口模式 | 桌面设置持久化，不影响自动启动或打断当前任务；拒绝过期实例、未授权代理风险与错误进程 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::desktop_mode_is_persistent_and_never_restarts_on_save` | integration | covered |
 | REQ-079 | 窗口模式 | 两处接管和指南按真实状态展示；切换保存、重启取消、撤销与失败恢复 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::toggleSetting` | ui | covered |
 | REQ-080 | 窗口模式 | 黑色预览上确认框须有不透明底板，文字对比度 ≥4.5:1，标题、风险与操作在面板内可见，取消不放行 | `desktop/src/components/ConfirmSheet.tsx` | `scripts/audit_ui_layout.mjs::auditModalSurface` | ui | covered |
-| REQ-081 | 窗口模式 | 签名应用真实代理拦截，隔离注册表、只读虚拟机操作，检查风险与取消（`--proxy-only`） | `desktop/src/utils.ts` | `scripts/test_ui_smoke.sh::check_proxy_dialog` | ui | covered |
+| REQ-081 | 窗口模式 | 签名应用真实代理拦截，隔离注册表、只读虚拟机操作，检查风险、左右两侧底板实际像素与取消（`--proxy-only`） | `desktop/src/utils.ts` | `scripts/test_ui_smoke.sh::check_proxy_dialog` | ui | covered |

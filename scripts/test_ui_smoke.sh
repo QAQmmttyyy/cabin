@@ -18,7 +18,9 @@ check_proxy_dialog() (
   root=$(cd "$(dirname "$0")/.." && pwd)
   cli="$root/target/release/cabin"
   cmp "$root/desktop/src-tauri/target/release/bundle/macos/Cabin.app/Contents/MacOS/cabin-desktop" "$APP/Contents/MacOS/cabin-desktop"
-  "$cli" proxy-check --json | jq -e '.blocked == true' >/dev/null || { echo '此项需要本机代理保护处于拦截状态'; exit 1; }
+  # proxy-check exits 1 when protection is working as intended.
+  risk=$("$cli" proxy-check --json) || [[ $? == 1 ]]
+  jq -e '.blocked == true' <<<"$risk" >/dev/null || { echo '此项需要本机代理保护处于拦截状态'; exit 1; }
   tmp=$(mktemp -d /tmp/cabin-dialog.XXXXXX)
   pid=''
   trap 'if [[ -n "$pid" && "$(ps -p "$pid" -o comm=)" == "$APP/Contents/MacOS/cabin-desktop" ]]; then kill -TERM "$pid"; fi; rm -rf "$tmp"' EXIT
@@ -47,7 +49,8 @@ check_proxy_dialog() (
     ($nodes|map(.name)|join("")) as $text |
     ($text|contains($name) and contains("短暂断网") and contains("可能中断几秒") and contains("不会更改") and contains("仍要启动")) and
     ([$nodes[]|select(.name|contains("短暂断网"))|.bounds.width] | any(. > 0 and . <= 430))' >/dev/null
-  screencapture -x -o -l "${wid#w-}" "$OUT_DIR/proxy-dialog.png"
+  swiftc -parse-as-library "$root/scripts/check_proxy_dialog.swift" -o "$tmp/check-dialog"
+  "$tmp/check-dialog" "${wid#w-}" "$pid" "$OUT_DIR/proxy-dialog.png"
   press_button '取消'
   snapshot | jq -e 'any(..|objects; .name=="仍要启动")|not' >/dev/null
   [[ ! -e "$tmp/blocked" ]]
