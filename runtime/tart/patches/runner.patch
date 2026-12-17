@@ -1,0 +1,133 @@
+diff --git a/Sources/Config.swift b/Sources/Config.swift
+index a04ba82..806b976 100644
+--- a/Sources/Config.swift
++++ b/Sources/Config.swift
+@@ -25,6 +25,7 @@ struct Config {
+     try FileManager.default.createDirectory(at: tartTmpDir, withIntermediateDirectories: true)
+   }
+
++  #if !CABIN_RUNNER
+   func gc() throws {
+     for entry in try FileManager.default.contentsOfDirectory(at: tartTmpDir,
+                                                              includingPropertiesForKeys: [], options: []) {
+@@ -39,6 +40,7 @@ struct Config {
+     }
+   }
+
++  #endif
+   static func jsonEncoder() -> JSONEncoder {
+     let encoder = JSONEncoder()
+
+diff --git a/Sources/DiskImageFormat.swift b/Sources/DiskImageFormat.swift
+index 7ebd268..f6bf746 100644
+--- a/Sources/DiskImageFormat.swift
++++ b/Sources/DiskImageFormat.swift
+@@ -1,5 +1,5 @@
+ import Foundation
+-import ArgumentParser
++
+
+ enum DiskImageFormat: String, CaseIterable, Codable {
+   case raw = "raw"
+@@ -32,6 +32,7 @@ enum DiskImageFormat: String, CaseIterable, Codable {
+
+ }
+
++#if !CABIN_RUNNER
+ extension DiskImageFormat: ExpressibleByArgument {
+   init?(argument: String) {
+     self.init(rawValue: argument.lowercased())
+@@ -41,3 +42,4 @@ extension DiskImageFormat: ExpressibleByArgument {
+     return allCases.map { $0.rawValue }
+   }
+ }
++#endif
+diff --git a/Sources/VM.swift b/Sources/VM.swift
+index a33b307..366f98e 100644
+--- a/Sources/VM.swift
++++ b/Sources/VM.swift
+@@ -89,6 +89,7 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
+     virtualMachine.delegate = self
+   }
+
++  #if !CABIN_RUNNER
+   static func retrieveIPSW(remoteURL: URL) async throws -> URL {
+     // Check if we already have this IPSW in cache
+     var headRequest = URLRequest(url: remoteURL)
+@@ -249,13 +250,14 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
+     return try VM(vmDir: vmDir)
+   }
+
+-  func start(recovery: Bool, resume shouldResume: Bool, provisioning: GuestProvisioningOptions? = nil) async throws {
++  #endif
++  func start(recovery: Bool, resume shouldResume: Bool) async throws {
+     try network.run(sema)
+
+     if shouldResume {
+       try await resume()
+     } else {
+-      try await start(recovery, provisioning: provisioning)
++      try await start(recovery)
+     }
+   }
+
+@@ -291,11 +293,11 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
+   }
+
+   @MainActor
+-  private func start(_ recovery: Bool, provisioning: GuestProvisioningOptions? = nil) async throws {
++  private func start(_ recovery: Bool) async throws {
+     #if arch(arm64)
+       let startOptions = VZMacOSVirtualMachineStartOptions()
+       startOptions.startUpFromMacOSRecovery = recovery
+-      #if compiler(>=6.4)
++      #if !CABIN_RUNNER && compiler(>=6.4)
+         if let provisioning = provisioning, #available(macOS 27, *) {
+           try startOptions.setGuestProvisioning(provisioning.toVZMacGuestProvisioningOptions())
+         }
+@@ -406,13 +408,8 @@ class VM: NSObject, VZVirtualMachineDelegate, ObservableObject {
+     // [1]: https://github.com/cirruslabs/tart/pull/675
+     let cachingMode = caching ?? (vmConfig.os == .linux ? .cached : .automatic)
+     let attachment: VZStorageDeviceAttachment
+-    if vmDir.isStackedVM {
+-      attachment = try vmDir.diskImageStack().makeAttachment(
+-        readOnly: readOnly,
+-        cachingMode: cachingMode,
+-        synchronizationMode: sync
+-      )
+-    } else {
++    guard !vmDir.isStackedVM else { throw RuntimeError.VMConfigurationError("需要独立磁盘") }
++    do {
+       attachment = try VZDiskImageStorageDeviceAttachment(
+         url: vmDir.diskURL,
+         readOnly: readOnly,
+diff --git a/Sources/VMDirectory.swift b/Sources/VMDirectory.swift
+index 03672c8..ce4debb 100644
+--- a/Sources/VMDirectory.swift
++++ b/Sources/VMDirectory.swift
+@@ -2,7 +2,7 @@ import Foundation
+ import Virtualization
+ import CryptoKit
+
+-struct VMDirectory: Prunable {
++struct VMDirectory {
+   enum State: String {
+     case Running = "running"
+     case Suspended = "suspended"
+@@ -76,6 +76,10 @@ struct VMDirectory: Prunable {
+     }
+   }
+
++  var isStackedVM: Bool {
++    FileManager.default.fileExists(atPath: manifestURL.path) || FileManager.default.fileExists(atPath: overlayURL.path)
++  }
++  #if !CABIN_RUNNER
+   static func temporary() throws -> VMDirectory {
+     let tmpDir = try Config().tartTmpDir.appendingPathComponent(UUID().uuidString)
+     try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: false)
+@@ -514,4 +518,5 @@ struct VMDirectory: Prunable {
+   private func localDiskStorageSizeBytes() throws -> Int {
+     isStackedCachedImage ? 0 : try localDiskStorageURL.sizeBytes()
+   }
++  #endif
+ }

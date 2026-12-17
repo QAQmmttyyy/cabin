@@ -1,0 +1,7 @@
+# source-name sha256 archive-url
+upstream 3db4dc4097f8c4b052f5d04f3454556389c2e0b26d8aa395559a54f778d14c97 https://codeload.github.com/cirruslabs/tart/tar.gz/666e1bdd27a0201e7a0b1fc5c9457d4ed68a20d3
+Semaphore b68c5b5bd6103c239f37172a93f9d54cb04daec0d2bcae37457a81c57a079876 https://codeload.github.com/groue/Semaphore/tar.gz/refs/tags/0.1.0
+swift-nio 3c9989959eacf67730269baaf65b64306ff5efe91ad3a28cdffa90613c95559d https://codeload.github.com/apple/swift-nio/tar.gz/refs/tags/2.86.2
+swift-atomics 33d9f4fbaeddee4bda3af2be126791ee8acf3d3c24a2244457641a20d39aec12 https://codeload.github.com/apple/swift-atomics/tar.gz/refs/tags/1.2.0
+swift-collections 41f15c8768f726c0cd4f4b0c63eea7b241c11260b82c33f0b1f4bb8737cabe43 https://codeload.github.com/apple/swift-collections/tar.gz/refs/tags/1.1.4
+swift-system 23a08d21e2fd4cb110bac717724a594e2548d2943bb9e4bc6b1494d95fe6bdeb https://codeload.github.com/apple/swift-system/tar.gz/refs/tags/1.4.2
