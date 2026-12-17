@@ -4,7 +4,7 @@
 
 ## 1. 核心原则
 
-1. **手动原生窗口与自动化分开**：桌面启动选项与 CLI `--native` 共用 `start_with_mode`，不绕过代理保护、配额、收件箱和 USB 隔离。只有本次启动使用显式参数，运行中拒绝改模式。`tart_window` 从进程 argv 匹配唯一目标 VM，运行参数未知时不以注册表代替；`open` 只按 PID 激活并核对前台，`open --vnc` 另行走系统屏幕共享。共享音频包含输入和输出，剪贴板需要 Guest Agent，均非热插拔。
+1. **手动原生窗口与自动化分开**：桌面启动选项与 CLI `--native` 共用 `start_with_mode`，不绕过代理保护、配额、收件箱和 USB 隔离。只有本次启动使用显式参数，运行中拒绝改模式。`tart_window` 从进程 argv 匹配唯一目标 VM，运行参数未知时不以注册表代替；安装[独立运行引擎](../runtime/tart/README.md)后，`open` 根据目标 VM 的进程参数、config.json 独占锁、Unix 套接字对端 UID/PID 校验身份，在运行进程内创建或恢复唯一的 `VZVirtualMachineView` 并核对前台。旧版有窗进程只按 PID 激活，`open --vnc` 另行走系统屏幕共享。共享音频包含输入和输出，剪贴板需要 Guest Agent，均非热插拔。
 1. **硬件四隔离默认开启**：后台无窗启动（`--no-graphics`）+ 音频屏蔽（`--no-audio`）+ 剪贴板屏蔽（`--no-clipboard`）。舱内做任何 GUI 点击、桌面 E2E、音频播放都不会抢宿主机的鼠标、键盘、焦点和扬声器。
 2. **独立于任意 Agent 框架**：不绑定 Pi、不绑定 FlyAgent、不绑定 Claude Code。对外统一暴露 **单二进制 CLI**、**标准 stdio MCP Server（`cabin mcp`）** 与 **Skill**；UI（M2）只做极简状态监控与一键人工接管。
 3. **资源守卫与防搞坏护栏**：

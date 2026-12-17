@@ -74,12 +74,26 @@ struct Runner {
         let lock = try dir.lock()
         guard try lock.trylock() else { throw RuntimeError.Generic("计算舱已在运行") }
         try storage.unlock()
+        let desktop = Desktop(machine)
         if args[0] == "validate" {
-            try machine.configuration.validate()
-            print("Cabin VM configuration valid; no boot")
+            // Exercise the real native view without starting a guest or ordering a window front.
+            for _ in 0..<30 {
+                try autoreleasepool {
+                    let w = desktop.prepare()
+                    guard w === desktop.prepare(), !w.isVisible,
+                          let view = w.contentView as? VZVirtualMachineView,
+                          view.virtualMachine === machine.virtualMachine else {
+                        throw RuntimeError.Generic("桌面挂载失败")
+                    }
+                    w.performClose(nil)
+                    guard view.virtualMachine == nil, machine.virtualMachine.state == .stopped else {
+                        throw RuntimeError.Generic("桌面未独立关闭")
+                    }
+                }
+            }
+            print("Cabin VM configuration valid; no boot; 30 hidden native view cycles")
             return
         }
-        let desktop = Desktop(machine)
         app.delegate = desktop
         let socket = try WindowSocket(dir.baseURL.appendingPathComponent("view.sock").path) { desktop.show() }
         let task = Task { @MainActor in

@@ -180,7 +180,10 @@ pub fn sync_guest_network(
     }
     ssh_args.push(format!("{}@{}", target.user, target.host));
 
+    // The long-lived tunnel belongs to the VM, not to the desktop's launchd group.
+    use std::os::unix::process::CommandExt;
     let child = Command::new("ssh")
+        .process_group(0)
         .args(&ssh_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

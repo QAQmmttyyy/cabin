@@ -229,6 +229,7 @@ elif a[0] == "clone":
 elif a[0] == "set":
     save(d)
 elif a[0] == "run":
+    (pathlib.Path(os.environ['CABIN_HOME'])/'vm-group').write_text(str(os.getpgrp() == os.getpid()))
     (pathlib.Path(os.environ['CABIN_HOME'])/'boot-argv.json').write_text(json.dumps(a))
     vms[a[-1]]["running"] = True; save(d)
 elif a[0] == "stop":
@@ -250,7 +251,11 @@ elif a[0] == "ip":
     write_exec(fake_ssh, """#!/usr/bin/env python3
 import sys
 a = sys.argv[1:]
-if ("-O" in a and "exit" in a) or ("-N" in a and "-R" in a): sys.exit(0)
+if "-N" in a and "-R" in a:
+    import os, pathlib
+    (pathlib.Path(os.environ['CABIN_HOME'])/'tunnel-group').write_text(str(os.getpgrp() == os.getpid()))
+    sys.exit(0)
+if "-O" in a and "exit" in a: sys.exit(0)
 cmd = a[-1] if a else ""
 if "screencapture" in cmd:
     import base64, os, pathlib, time
@@ -320,6 +325,10 @@ else:
         subprocess.run([bin_path, "start", "demo", "--wait", "5", "--allow-proxy-risk"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
         st1 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
         assert st1["running"] is True, st1
+        # A healthy probe intentionally skips tunnel creation; exercise explicit rebuild.
+        subprocess.run([bin_path, 'net-sync', 'demo'], env=wired_env, check=True, stdout=subprocess.DEVNULL, timeout=10)
+        for label in ['vm-group', 'tunnel-group']:
+            assert (pathlib.Path(tmp)/label).read_text() == 'True', f'{label} must not share parent process group'
         assert {'--no-graphics','--no-usb-accessories','--no-audio','--no-clipboard'} <= set(json.loads((pathlib.Path(tmp)/'boot-argv.json').read_text()))
         guard_file = os.path.join(tmp, "logs", "demo-proxy-guard.json")
         assert os.path.exists(guard_file), "missing persisted proxy baseline"

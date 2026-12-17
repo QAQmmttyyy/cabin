@@ -31,7 +31,7 @@ cabin list           # 查看现有计算舱与运行状态
    cabin start <name> --switch
    ```
    启动时自动挂载共享收件箱 `~/.cabin/artifacts/<name>` → 舱内 `/Volumes/My Shared Files/inbox`，并自动桥接宿主机外网代理。
-   仅用户要求手动操作时，停止状态优先 `cabin start <name> --native`，运行中先查 `cabin status <name> --json` 的 `running_mode`。`native: true` 时用 `cabin open <name>` 激活，不重启、不走屏幕共享。`null` 不能推断已隔离。后台舱不能热切换，须用户保存工作并同意停舱；只有明确需要屏幕共享时才用 `cabin open <name> --vnc`。原生默认隔离音频、剪贴板；仅经明确授权才加 `--share-audio`（输入及输出）或 `--share-clipboard`（双向，需要 Guest Agent），仅本次启动有效。已有共享会话不等同于静默隔离舱。
+   仅用户明确要求手动操作时，用 `cabin status <name> --json` 判断实际能力。`detachable:true` 表示当前可随时 `cabin open <name>` 或 `cabin_open(name, user_requested:true)` 接管，关闭窗口不停止任务。`window_runtime:true` 只代表下次启动支持；旧进程 `detachable:false` 且 `running_mode.native:true` 仍可接管，但只能最小化，关窗会停机。旧后台舱不能热切换，禁止为了接管擅自重启。`running_mode:null` 不能推断已隔离。停止状态默认 `cabin start <name>` 后按需 `open`，`--native` 仅用于明确要求立即显示窗口。`--vnc` 只在明确需要屏幕共享时使用。仅经明确授权才加 `--share-audio`（输入及输出）或 `--share-clipboard`（双向，需要 Guest Agent），仅本次启动有效，接管不改变共享状态。
 4. **高风险操作前打 APFS 秒级快照**：
    ```bash
    cabin snapshot <name> before-change

@@ -28,11 +28,23 @@ check_proxy_dialog() (
   name=$(jq -er '.cabins|keys[0]' "$tmp/registry.json")
   printf '%s\n' '#!/bin/sh' 'echo "$PPID" > "$CABIN_HOME/pid"' 'case "$1" in list|get|--version) exec tart "$@";; *) touch "$CABIN_HOME/blocked"; exit 1;; esac' > "$tmp/read-only"
   chmod 700 "$tmp/read-only"
-  jq -n --arg bin "$tmp/read-only" '{tart_bin:$bin}' > "$tmp/config.json"
-  open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$PATH"
+  if [[ ${1:-} == --window-only ]]; then
+    # Probe the installed independent-window path. The sandbox has no disk or
+    # NVRAM, and even the metadata driver can only issue read-only operations.
+    CABIN_HOME="$tmp" bash "$root/scripts/install-runtime.sh" "$HOME/.cabin/runtime/current/CabinRuntime.app" >/dev/null
+    [[ -L "$tmp/runtime/current" ]] || exit 1
+    mkdir -p "$tmp/store/vms/cabin-$name"
+    jq -n '{version:1,os:"darwin",arch:"arm64",diskFormat:"raw"}' > "$tmp/store/vms/cabin-$name/config.json"
+    printf '%s\n' '#!/bin/sh' 'echo "$PPID" > "$CABIN_HOME/pid"' 'case "$1" in list|get|--version) unset TART_HOME; exec "$REAL_TART" "$@";; *) touch "$CABIN_HOME/blocked"; exit 1;; esac' > "$tmp/tart"
+    chmod 700 "$tmp/tart"
+    open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$tmp:$PATH" --env "REAL_TART=$(command -v tart)" --env "TART_HOME=$tmp/store"
+  else
+    jq -n --arg bin "$tmp/read-only" '{tart_bin:$bin}' > "$tmp/config.json"
+    open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$PATH"
+  fi
   for _ in {1..40}; do [[ -s "$tmp/pid" ]] && break; sleep .2; done
   pid=$(<"$tmp/pid")
-  [[ "$(ps -p "$pid" -o comm=)" == "$APP/Contents/MacOS/cabin-desktop" ]]
+  [[ "$(ps -p "$pid" -o comm=)" == "$APP/Contents/MacOS/cabin-desktop" ]] || exit 1
   wid=$(agent-desktop list-windows --app Cabin | jq -er --argjson pid "$pid" 'first(.data[]|select(.pid==$pid and .visible)|.id)')
   snapshot() { agent-desktop snapshot --window-id "$wid" --compact --include-bounds --timeout-ms 5000; }
   press_button() {
@@ -42,8 +54,11 @@ check_proxy_dialog() (
     sleep .5
   }
   press_button "$name"
+  if [[ ${1:-} == --window-only ]]; then
+    snapshot | jq -e '[..|objects|.name? // empty]|join("")|contains("启动后") and contains("接管") and contains("共享声音") and contains("共享剪贴板") and (contains("打开窗口")|not)' >/dev/null
+  fi
   press_button '启动计算舱'
-  press_button '启动并接管'
+  if [[ ${1:-} != --window-only ]]; then press_button '启动并接管'; fi
   snapshot | jq -e --arg name "$name" '
     [..|objects|select(.role=="statictext" or .role=="button")] as $nodes |
     ($nodes|map(.name)|join("")) as $text |
@@ -53,10 +68,10 @@ check_proxy_dialog() (
   "$tmp/check-dialog" "${wid#w-}" "$pid" "$OUT_DIR/proxy-dialog.png"
   press_button '取消'
   snapshot | jq -e 'any(..|objects; .name=="仍要启动")|not' >/dev/null
-  [[ ! -e "$tmp/blocked" ]]
+  [[ ! -e "$tmp/blocked" && ! -e "$tmp/logs/$name.log" ]]
   echo '    ✅ 签名应用的代理确认标题、风险、操作与取消通过，未执行启动'
 )
-if [[ "${1:-}" == --proxy-only ]]; then check_proxy_dialog; exit 0; fi
+if [[ "${1:-}" == --proxy-only || "${1:-}" == --window-only ]]; then check_proxy_dialog "$1"; exit 0; fi
 
 # 真实签名包 + 运行舱，隔离缓存与 SSH 边界，不申请舱内录屏权限。
 # 先让截图失败作为计数正对照，再返回已知图像，检查 WKWebView 实际解码尺寸。
@@ -708,8 +723,12 @@ def walk(n):
 walk(d["data"]["tree"])
 joined = " | ".join(names)
 assert "直接接管" not in joined, f"发现已废弃的内嵌直接接管残留文案: {joined}"
-for expected in ["新建计算舱", "Agent 与 MCP", "宿主机环境", "屏幕共享账号与密码", "使用指南", "手动接管", "剪贴板", "共享声音", "共享剪贴板", "打开窗口"]:
+for expected in ["新建计算舱", "Agent 与 MCP", "宿主机环境", "屏幕共享账号与密码", "使用指南", "手动接管", "剪贴板", "共享声音", "共享剪贴板"]:
     assert expected in joined, f"missing expected UI element '{expected}' in: {joined}"
+if "随时接管" in joined or "启动后点「接管」" in joined or "下次启动后可直接点「接管」" in joined:
+    assert "打开窗口" not in joined and "启动并接管" not in joined, joined
+else:
+    assert "打开窗口" in joined, joined
 print(f"    ✅ WKWebView 无障碍树存活，共检测 {len(names)} 个控件（含接管凭据与分层使用指南）")
 PY
 

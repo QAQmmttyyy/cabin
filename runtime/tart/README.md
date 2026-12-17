@@ -1,0 +1,23 @@
+# Cabin 独立窗口引擎（本机内部使用）
+
+仅替换符合条件的 `run`，不覆盖 PATH 中的 Tart。镜像、克隆、删除、查询、停止、快照继续使用官方命令。每台运行中的 VM 有一个独立进程，持有官方 `config.json` PID 锁。管理界面退出不发送停止信号。仅点击接管时创建 `VZVirtualMachineView`，关窗释放显示视图，不调用 `stop`、`suspend` 或重新挂载设备。
+
+## 从仓库根目录构建、验证、选择
+
+```sh
+scripts/build-runtime.sh                 # 最后一行是候选 .app 路径
+app=/path/to/CabinRuntime.app
+scripts/test-runtime.sh "$app" "$HOME/.tart/vms/一台已停止的macOS舱"
+scripts/install-runtime.sh "$app"        # 仅选择自己构建并验过的本机产物
+```
+
+- 需要 Apple Silicon、macOS 13+ 及 Xcode（本机使用 16.2）。首次下载存入 `target/runtime/archives`，每次均校验 SHA-256 后才解包；SwiftPM 只用本地依赖。签名为本机 ad-hoc，授权仅 `com.apple.security.virtualization`，使用共享 NAT，不请求桥接权限。校验签名和标识不等于验证外部发布者身份，勿安装他人提供的运行引擎。
+- 测试仅复制配置和 NVRAM，配空白稀疏盘。验证原生视图生命周期时不显示窗口、不启动客户机。已获前台操作许可且已有专用测试舱时，另跑 `scripts/test-takeover-live.sh window-qa-demo --allow-foreground`，需本机辅助功能权限、收件箱和 SSH；不自动启停或切舱。离线验证不能替代这一步。
+- 安装目录为 `${CABIN_HOME:-$HOME/.cabin}/runtime/tart-2.43.0-<指纹>/CabinRuntime.app`，`current` 是原子切换的软链接。重跑安装脚本指向旧版即可回退；移走 `current` 软链接则下次改用官方运行方式。保留仍有进程使用的版本。回退不会重新启动运行中的 VM。桌面、CLI、MCP 需同步更新；已启动的旧 MCP 需在其客户端重新连接。
+- 仅支持独立 RAW 磁盘、arm64 macOS、标准收件箱。显式 `tart_bin`、自定义挂载、已挂起、堆叠盘及过长的 Unix 路径使用官方启动方式。不能将旧进程热迁移。接管请求使用 VM 目录下 `view.sock`（0600），只接受同 UID 的打开请求；客户端核对该进程、命令行、Unix 对端和 PID 锁。旧进程 `detachable:false` 时遵循旧的窗口规则。
+
+## 升级维护
+
+`upstream.lock` 固定 [Tart 2.43.0](https://github.com/cirruslabs/tart/tree/666e1bdd27a0201e7a0b1fc5c9457d4ed68a20d3) 及运行依赖。`patches/runner.patch` 只裁掉完整 CLI 专用的映像安装、参数解析、堆叠盘和预配置分支。`Runner.swift` 和 `Window.swift` 是 Cabin 自己的进程入口和窗口控制器。使用上游 VM、文件锁、平台设备和 ControlSocket；隔离的 Swift 包固定兼容 Xcode 16.2 的 SwiftNIO，不复用完整 CLI 的 38 个传递依赖。
+
+升级时在独立分支核对上游 LICENSE、`Commands/Run.swift`、`VM.swift`、存储锁、网络及设备变动；更新 commit 和归档摘要、版本常量、补丁和依赖。先离线回归，再在一次性舱验收启动、接管、关窗、访客任务、网络、快照和停止；通过前不得自动切换。上游支持同等能力后优先移除补丁。Tart 按 [FSL-1.1-ALv2](LICENSE) 授权；保留来源声明及所有许可，未经独立核查不得作为商业竞品分发。

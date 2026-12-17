@@ -1004,8 +1004,9 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         if desktop.is_some_and(|(key, _)| key != self.instance_key(&rec)) {
             return Err(CabinError::InvalidArgument("计算舱已更换，未启动。".into()));
         }
+        let silent_desktop = desktop.is_some() && self.window_runner(&rec).is_some();
         let next_mode = |mut m: crate::LaunchMode| {
-            if desktop.is_some() && self.window_runner(&rec).is_some() { m.native = false; }
+            if silent_desktop { m.native = false; }
             m
         };
         let mode = mode.map(next_mode);
@@ -1013,7 +1014,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             return Err(CabinError::InvalidArgument("运行状态或设置已变化，请刷新后再重启。".into()));
         }
         if already_running && restart.is_none() && mode.is_some() {
-            return Err(CabinError::InvalidArgument("计算舱已运行。窗口、音频和剪贴板仅在启动时生效，请先保存工作并停止计算舱。".into()));
+            return Err(CabinError::InvalidArgument("计算舱已运行。要操作桌面请点「接管」；声音和剪贴板更改需要重启。".into()));
         }
 
         let pre_snapshot = self.inspect_proxy();
@@ -1329,8 +1330,12 @@ pub fn record_activity(
             .get(&rec.vm_name)
             .map(|i| i.running)
             .unwrap_or(false);
-        let previous_mode = crate::tart_window::running(&rec.vm_name).map(|(_, m)| m);
+        let mut previous_mode = crate::tart_window::running(&rec.vm_name).map(|(_, m)| m);
         if was_running {
+            // A snapshot should never steal focus, even if the original start used --native.
+            if self.checked_runner(&rec)?.is_some() {
+                if let Some(mode) = &mut previous_mode { mode.native = false; }
+            }
             self.tart.stop(&rec.vm_name)?;
             thread::sleep(Duration::from_secs(1));
         }

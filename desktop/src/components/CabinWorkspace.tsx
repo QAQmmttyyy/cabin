@@ -409,7 +409,7 @@ export function CabinWorkspace({
                     {cabin.detachable ? "随时点「接管」操作桌面。关闭窗口后，任务继续运行。"
                       : native ? "点「接管」即可操作桌面。离开时请最小化，关闭窗口会停止此舱。"
                       : cabin.window_runtime ? "本次可用「屏幕共享」。下次启动后可随时接管，无需重启。"
-                      : "可用「屏幕共享」操作桌面。下次启动时选「打开窗口」即可直接接管。"}
+                      : "可用「屏幕共享」操作桌面。下次启动时选「打开窗口」即可接管。"}
                     {cabin.preview_isolated && " 此舱不接收旧版截图，请升级 CLI 并重启旧 MCP，或点「截图一次」。"}
                   </div>
                 </div>

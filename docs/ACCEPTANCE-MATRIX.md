@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`81` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`85` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -95,3 +95,7 @@
 | REQ-079 | 窗口模式 | 两处接管和指南按真实状态展示；切换保存、重启取消、撤销与失败恢复 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::toggleSetting` | ui | covered |
 | REQ-080 | 窗口模式 | 黑色预览上确认框须有不透明底板，文字对比度 ≥4.5:1，标题、风险与操作在面板内可见，取消不放行 | `desktop/src/components/ConfirmSheet.tsx` | `scripts/audit_ui_layout.mjs::auditModalSurface` | ui | covered |
 | REQ-081 | 窗口模式 | 签名应用真实代理拦截，隔离注册表、只读虚拟机操作，检查风险、左右两侧底板实际像素与取消（`--proxy-only`） | `desktop/src/utils.ts` | `scripts/test_ui_smoke.sh::check_proxy_dialog` | ui | covered |
+| REQ-082 | 窗口模式 | 独立接管先验证 Unix 对端 UID、PID 和配置独占锁，拒绝无锁、错进程与未就绪响应 | `crates/cabin-core/src/tart_window.rs` | `crates/cabin-core/src/tart_window.rs::window_socket_requires_same_peer_and_vm_lock` | unit | covered |
+| REQ-083 | 窗口模式 | 新引擎静默启动、两个接管入口不重启不走屏幕共享；旧进程不误报，停止前确认及取消 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::detachableWindow` | ui | covered |
+| REQ-084 | 窗口模式 | 签名引擎验证真实配置、30 轮隐藏视图挂载和释放，不启动客体；堆叠及挂起磁盘不得误用 | `runtime/tart/Runner.swift` | `scripts/test-runtime.sh::30 hidden native view cycles` | integration | covered |
+| REQ-085 | 窗口模式 | 仅用户请求可通过 MCP 接管，默认启动不打开窗口 | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::user_requested` | integration | covered |

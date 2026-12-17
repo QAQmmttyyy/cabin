@@ -11,29 +11,32 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     init(_ machine: VM) { self.machine = machine }
 
+    func prepare() -> NSWindow {
+        if let window { return window }
+        let view = VZVirtualMachineView()
+        if #available(macOS 14, *) {
+            view.automaticallyReconfiguresDisplay = machine.config.displayRefit ?? true
+        }
+        view.virtualMachine = machine.virtualMachine
+        let display = machine.config.display
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: display.width, height: display.height),
+                         styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        w.title = "\(machine.name.dropFirst(6)) — Cabin"
+        w.isReleasedWhenClosed = false
+        w.isRestorable = false
+        w.tabbingMode = .disallowed
+        w.collectionBehavior = [.fullScreenPrimary]
+        w.delegate = self
+        w.contentView = view
+        w.center()
+        w.setFrameAutosaveName("Cabin-\(machine.name)")
+        window = w
+        return w
+    }
+
     func show() -> Bool {
         guard machine.virtualMachine.state == .running, !closingFullScreen else { return false }
-        if window == nil {
-            let view = VZVirtualMachineView()
-            if #available(macOS 14, *) {
-                view.automaticallyReconfiguresDisplay = machine.config.displayRefit ?? true
-            }
-            view.virtualMachine = machine.virtualMachine
-            let display = machine.config.display
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: display.width, height: display.height),
-                             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-            w.title = "\(machine.name.dropFirst(6)) — Cabin"
-            w.isReleasedWhenClosed = false
-            w.isRestorable = false
-            w.tabbingMode = .disallowed
-            w.collectionBehavior = [.fullScreenPrimary]
-            w.delegate = self
-            w.contentView = view
-            w.center()
-            w.setFrameAutosaveName("Cabin-\(machine.name)")
-            window = w
-        }
-        guard let w = window else { return false }
+        let w = prepare()
         if w.isMiniaturized { w.deminiaturize(nil) }
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -54,6 +57,16 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.target = self
         }
         NSApp.mainMenu = menu
+        // An accessory app has no visible menu bar. Keep Cmd-W/Q local even
+        // when the VM view is first responder; never install a global monitor.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               let key = event.charactersIgnoringModifiers, ["w", "q"].contains(key) {
+                self?.dismiss()
+                return nil
+            }
+            return event
+        }
     }
 
     @objc private func dismiss() { window?.performClose(nil) }

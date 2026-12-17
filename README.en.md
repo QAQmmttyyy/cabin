@@ -45,6 +45,8 @@ cargo install --path crates/cabin-cli
 cd desktop && npm install && npm run tauri build
 ```
 
+For on-demand takeover, install the [independent window runtime](runtime/tart/README.md). With `detachable:true`, closing the VM window leaves the guest running. `window_runtime` describes the next boot only. On legacy runners, minimize instead of closing and use explicit `--vnc` for headless guests.
+
 ## Quick Start
 
 ```bash
@@ -74,7 +76,7 @@ cabin open my-app-dev --vnc
 
 # Alternative to step 4, from stopped: native window, audio & clipboard isolated
 # cabin start my-app-dev --native
-# cabin open my-app-dev    # focus only; never starts VNC or restarts a running VM
+# cabin open my-app-dev    # open or focus; never starts VNC or restarts a running VM
 # Optional boot-only flags with --native: --share-audio (input AND output),
 # --share-clipboard (bidirectional, requires Guest Agent). Save work before stopping.
 
@@ -104,7 +106,7 @@ Cabin embeds a standard JSON-RPC 2.0 stdio MCP server (`cabin mcp`) with 16 tool
 
 | Category | Tools |
 | --- | --- |
-| Lifecycle | `cabin_doctor`, `cabin_list`, `cabin_create`, `cabin_start`, `cabin_stop`, `cabin_delete` |
+| Lifecycle | `cabin_doctor`, `cabin_list`, `cabin_create`, `cabin_start`, `cabin_open` (user request only), `cabin_stop`, `cabin_delete` |
 | Execution & Vision | `cabin_exec`, `cabin_dispatch`, `cabin_screenshot` (returns `image/jpeg` base64) |
 | Snapshots & Files | `cabin_snapshot`, `cabin_rollback`, `cabin_push`, `cabin_pull` |
 | Network, Health & Audit | `cabin_check`, `cabin_net_sync`, `cabin_events` |

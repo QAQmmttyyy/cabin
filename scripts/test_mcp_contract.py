@@ -337,12 +337,14 @@ def main() -> None:
                 json.dumps({"jsonrpc": "2.0", "id": 9, "method": "unknown/method"}),
                 json.dumps({"jsonrpc": "2.0", "id": 10, "method": "resources/read", "params": {"uri": "cabin://invalid"}}),
                 json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "cabin_exec", "arguments": {}}}),
+                json.dumps({"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "cabin_open", "arguments": {"name": "demo"}}}),
+                json.dumps({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "cabin_open", "arguments": {"name": "demo", "user_requested": False}}}),
                 "{not-valid-json",
             ],
         )
 
-        # notifications/initialized 不得回包，共 12 个响应
-        assert len(resps) == 12, f"expected 12 responses, got {len(resps)}"
+        # notifications/initialized 不得回包，共 14 个响应
+        assert len(resps) == 14, f"expected 14 responses, got {len(resps)}"
         by_id = {r.get("id"): r for r in resps}
 
         # initialize
@@ -404,6 +406,9 @@ def main() -> None:
         assert by_id[9]["error"]["code"] == -32601, by_id[9]
         assert by_id[10]["error"]["code"] == -32602, by_id[10]
         assert by_id[11]["result"]["isError"] is True, by_id[11]
+        for index in (12, 13):
+            result = by_id[index]["result"]
+            assert result["isError"] and "仅在用户明确要求接管" in result["content"][0]["text"], result
         assert by_id[None]["error"]["code"] == -32700, by_id[None]
 
         # 2. 确认旧版本客户端协商回退正常
