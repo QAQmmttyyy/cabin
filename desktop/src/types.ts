@@ -5,7 +5,14 @@ export interface SnapshotRecord {
   note?: string | null;
 }
 
+export interface LaunchMode {
+  native: boolean;
+  isolate_audio: boolean;
+  isolate_clipboard: boolean;
+}
+
 export interface CabinStatus {
+  running_mode?: LaunchMode | null;
   name: string;
   vm_name: string;
   blueprint: string;

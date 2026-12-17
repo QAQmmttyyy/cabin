@@ -8,6 +8,8 @@ pub mod net;
 pub mod proxy_guard;
 pub mod ssh;
 pub mod tart;
+mod tart_window;
+pub use tart_window::LaunchMode;
 
 pub use clients::{
     bootstrap_host_env, configure_mcp_client, detect_mcp_clients, detect_skill_targets,

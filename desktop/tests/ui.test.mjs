@@ -338,6 +338,36 @@ test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及�
   assert.doesNotMatch(sharedClipHtml, /后台 Agent 复制不污染宿主机/);
 });
 
+test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而非后台默认", async () => {
+  const { outputFiles } = await esbuild.build({
+    entryPoints: [path.resolve(import.meta.dirname, '../src/components/CabinWorkspace.tsx')],
+    bundle: true, write: false, format: 'cjs', jsx: 'automatic', packages: 'external',
+  });
+  const mod = { exports: {} };
+  // The interactive VNC canvas is not mounted by either static render.
+  const req = createRequire(import.meta.url);
+  new Function('module', 'exports', 'require', outputFiles[0].text)(
+    mod, mod.exports, name => name === '@novnc/novnc' ? undefined : req(name)
+  );
+  const { LaunchSheet, CabinWorkspace } = mod.exports;
+  const cabin = { name: 'demo', isolate_audio: true, isolate_clipboard: true, snapshots: [], running: true, blueprint: 'macos-dev' };
+  const sheet = renderToStaticMarkup(React.createElement(LaunchSheet, { cabin }));
+  assert.match(sheet, /原生窗口启动/);
+  assert.match(sheet, /麦克风输入/);
+  assert.match(sheet, /双向同步/);
+  assert.equal((sheet.match(/type="checkbox"/g) ?? []).length, 2);
+  assert.doesNotMatch(sheet, /type="checkbox"[^>]*checked/);
+  const render = (running_mode) => renderToStaticMarkup(React.createElement(CabinWorkspace, {
+    cabin: { ...cabin, running_mode }, tab: 'overview', events: [], termEntries: [], busyKey: null,
+  }));
+  const actual = render({ native: true, isolate_audio: false, isolate_clipboard: true });
+  assert.match(actual, /显示原生窗口/);
+  assert.match(actual, /共享音频（输入和输出）/);
+  assert.match(actual, /剪贴板隔离/);
+  assert.match(render(null), /未能确认运行参数/);
+  assert.doesNotMatch(render(null), /后台已隔离/);
+});
+
 test("WKWebView 视觉红线: 禁止在组件中使用原生 <select> 标签", () => {
   const compDir = path.resolve(import.meta.dirname, "../src/components");
   for (const file of fs.readdirSync(compDir)) {

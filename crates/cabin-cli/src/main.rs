@@ -32,8 +32,9 @@ fn print_help() {
                 [--share-audio] [--share-clipboard]
   proxy-check [--save-baseline FILE]       只读检查宿主机代理风险、校验基线连续性或刷新舱基线
               [--baseline-file FILE] [--phase NAME] [--refresh-cabin NAME]
-  start <name> [--switch] [--wait SEC]     后台静默启动（默认启用宿主机代理风险保护）
-               [--allow-proxy-risk]
+  start <name> [--switch] [--wait SEC]     默认后台，保持宿主机代理风险保护
+               [--allow-proxy-risk] [--native [--share-audio] [--share-clipboard]]
+                                           原生窗口默认音频/剪贴板隔离；共享仅本次，音频含输入和输出
   stop <name>                              优雅停止计算舱，释放宿主机内存
   snapshot <name> <tag> [--note TEXT]      创建秒级 APFS 写时复制快照
   rollback <name> <tag>                    秒级回滚到指定快照
@@ -44,7 +45,7 @@ fn print_help() {
   push <name> <local> <remote>             推送文件/目录到舱内
   pull <name> <remote> [--out PATH]        提取舱内产物到 ~/.cabin/artifacts/<name>/
   screen <name> [--out PATH]               零打扰抓取舱内桌面 PNG 预览图
-  open <name>                              一键呼出 macOS 原生屏幕共享人工接管桌面
+  open <name> [--vnc]                      呼出已运行的原生窗口；--vnc 显式使用系统屏幕共享
   delete <name>                            彻底删除计算舱及其全部快照
   mcp                                      启动标准 stdio MCP Server（供任意 Agent 挂载）"#
     );
@@ -424,12 +425,18 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
         "start" => {
             let name = req_pos(rest, 0, "start <name>")?.to_string();
             let mut switch = false;
+            let mut native = false;
+            let mut share_audio = false;
+            let mut share_clipboard = false;
             let mut wait: u64 = 90;
             let mut allow_proxy_risk = StartProxyGuardOptions::from_env().allow_risky_start;
             let mut i = 1;
             while i < rest.len() {
                 match rest[i].as_str() {
                     "--switch" => switch = true,
+                    "--native" => native = true,
+                    "--share-audio" => share_audio = true,
+                    "--share-clipboard" => share_clipboard = true,
                     "--wait" => {
                         wait = next_val(rest, &mut i, "--wait")?
                             .parse()
@@ -441,13 +448,21 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 i += 1;
             }
             let t0 = std::time::Instant::now();
-            let res = mgr.start_with_guard(
+            if !native && (share_audio || share_clipboard) {
+                return Err("本次共享参数需与 --native 同用".into());
+            }
+            let res = mgr.start_with_mode(
                 &name,
                 switch,
                 wait,
                 StartProxyGuardOptions {
                     allow_risky_start: allow_proxy_risk,
                 },
+                native.then_some(cabin_core::LaunchMode {
+                    native: true,
+                    isolate_audio: !share_audio,
+                    isolate_clipboard: !share_clipboard,
+                }),
             );
             mgr.record_activity(
                 "cli",
@@ -456,7 +471,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 res.is_ok(),
                 t0.elapsed().as_millis() as u64,
                 match &res {
-                    Ok(st) => format!("静默启动就绪 ({})", st.ip.as_deref().unwrap_or("-")),
+                    Ok(st) => format!("计算舱就绪 ({})", st.ip.as_deref().unwrap_or("-")),
                     Err(e) => e.to_string(),
                 },
             );
@@ -465,12 +480,14 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 print_json(&st)?;
             } else {
                 println!(
-                    "✅ 计算舱 '{}' 已在后台静默就绪（IP={}，零鼠键/音频干扰）",
+                    "✅ 计算舱 '{}' 已启动（IP={}）",
                     st.name,
                     st.ip.as_deref().unwrap_or("-")
                 );
-                if let Some(vnc) = &st.vnc_url {
-                    println!("   随时人工接管桌面: cabin open {}  ({})", st.name, vnc);
+                if st.running_mode.is_some_and(|m| m.native) {
+                    println!("   呼出原生窗口: cabin open {}", st.name);
+                } else if st.vnc_url.is_some() {
+                    println!("   屏幕共享: cabin open {} --vnc", st.name);
                 }
             }
         }
@@ -666,7 +683,14 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
         }
         "open" => {
             let name = req_pos(rest, 0, "open <name>")?;
-            let url = mgr.open_desktop(name).map_err(|e| e.to_string())?;
+            let url = match rest.get(1).map(String::as_str) {
+                None => {
+                    mgr.focus_native(name).map_err(|e| e.to_string())?;
+                    "native".to_string()
+                }
+                Some("--vnc") if rest.len() == 2 => mgr.open_desktop(name).map_err(|e| e.to_string())?,
+                _ => return Err("用法: cabin open <name> [--vnc]".into()),
+            };
             if as_json {
                 print_json(&serde_json::json!({ "opened": url }))?;
             } else {
@@ -782,15 +806,17 @@ fn print_status_detail(st: &CabinStatus) {
         "Resources  : {} CPU / {} MB RAM / {} GB disk",
         st.cpu, st.memory_mb, st.disk_size_gb
     );
-    println!(
-        "Isolation  : 屏幕=后台无窗  音频={}  剪贴板={}",
-        if st.isolate_audio { "已隔离" } else { "共享" },
-        if st.isolate_clipboard {
-            "已隔离"
-        } else {
-            "共享"
-        }
-    );
+    if let Some(m) = st.running_mode {
+        println!("本次启动   : {} · 音频{} · 剪贴板{}",
+            if m.native { "原生窗口" } else { "后台无窗" },
+            if m.isolate_audio { "隔离" } else { "共享" },
+            if m.isolate_clipboard { "隔离" } else { "共享" });
+    } else if st.running {
+        println!("本次启动   : 无法确认当前窗口及隔离状态");
+    }
+    println!("后台默认   : 音频{} · 剪贴板{}",
+        if st.isolate_audio { "隔离" } else { "共享" },
+        if st.isolate_clipboard { "隔离" } else { "共享" });
     if let Some(ip) = &st.ip {
         println!("IP         : {ip}");
     }

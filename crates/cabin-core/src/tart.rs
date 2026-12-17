@@ -47,8 +47,7 @@ pub struct TartVmInfo {
 
 #[derive(Debug, Clone)]
 pub struct StartOptions {
-    pub isolate_audio: bool,
-    pub isolate_clipboard: bool,
+    pub mode: crate::LaunchMode,
     pub mounts: Vec<String>,
     pub log_file: PathBuf,
 }
@@ -125,15 +124,9 @@ impl TartDriver {
         Ok(())
     }
 
-    /// 硬件四隔离后台启动：无窗口（绝不抢鼠键）、可选屏蔽音频与剪贴板透传
+    /// 窗口模式与音频、剪贴板独立；始终禁用 USB 配件。
     pub fn spawn_isolated(&self, vm_name: &str, opts: &StartOptions) -> Result<u32> {
-        let mut args: Vec<String> = vec!["run".into(), "--no-graphics".into()];
-        if opts.isolate_audio {
-            args.push("--no-audio".into());
-        }
-        if opts.isolate_clipboard {
-            args.push("--no-clipboard".into());
-        }
+        let mut args = opts.mode.flags();
         for m in &opts.mounts {
             args.push(format!("--dir={m}"));
         }

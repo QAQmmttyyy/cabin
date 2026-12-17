@@ -254,7 +254,7 @@ export function CreateCabinModal({
                   checked={isolateAudio}
                   onChange={(e) => setIsolateAudio(e.target.checked)}
                 />
-                <span>隔离音频（舱内声音与虚拟声卡不干扰宿主机）</span>
+                <span>后台默认隔离音频（取消会共享音频输入和输出，启动时生效）</span>
               </label>
               <label className="check-line">
                 <input
@@ -262,7 +262,7 @@ export function CreateCabinModal({
                   checked={isolateClipboard}
                   onChange={(e) => setIsolateClipboard(e.target.checked)}
                 />
-                <span>后台剪贴板隔离（阻断虚拟化底层自动同步，与系统屏幕共享窗口开关独立）</span>
+                <span>后台默认隔离剪贴板（启动时生效，与屏幕共享窗口开关独立）</span>
               </label>
             </div>
           )}

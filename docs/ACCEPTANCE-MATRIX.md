@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`74` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`77` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -88,3 +88,6 @@
 | REQ-072 | 桌面隐私 | 悬空锁链接目标不能被当成导出文件或上级目录，含别名 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::dangling_locks` | integration | covered |
 | REQ-073 | 桌面隐私 | 导出保护当前舱、其他舱、默认配置和内建 SSH 身份路径及其别名 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::protected_keys` | integration | covered |
 | REQ-074 | 桌面隐私 | 导出在传输后重读默认密钥配置，新增身份、配置损坏或丢失均不得覆盖 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::reconfigured_export` | integration | covered |
+| REQ-075 | 窗口模式 | 按目标 VM 识别本次真实启动参数，原生/后台与声音、剪贴板三者独立 | `crates/cabin-core/src/tart_window.rs` | `crates/cabin-core/src/tart_window.rs::native_flags_are_independent_and_vm_specific` | unit | covered |
+| REQ-076 | 窗口模式 | 原生启动复用配额与代理保护、本次共享不污染下次后台启动，运行时拒绝伪热切换 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::check_native_launch` | integration | covered |
+| REQ-077 | 窗口模式 | 桌面启动选项默认隔离，实时状态显示来自运行实例，不能将未知状态报为已隔离 | `desktop/src/components/CabinWorkspace.tsx` | `desktop/tests/ui.test.mjs::LaunchSheet` | ui | covered |

@@ -101,6 +101,7 @@ const baseArgs: CabinWorkspaceProps = {
   onTabChange: noop,
   onDismissBanner: noop,
   onStart: noop,
+  onFocusNative: noop,
   onStop: noop,
   onToggleLiveTile: noop,
   onCaptureThumb: noop,
@@ -127,6 +128,13 @@ export default meta;
 type Story = StoryObj<typeof ShellFrame>;
 
 export const 运行中_外网正常含磁盘容量: Story = {};
+
+export const 原生窗口_共享音频: Story = {
+  args: {
+    cabin: { ...MOCK_CABIN_RUNNING, running_mode: { native: true, isolate_audio: false, isolate_clipboard: true } },
+    thumbUrl: undefined,
+  },
+};
 
 export const 运行中_外网断开降级_带重连条与按钮: Story = {
   args: {

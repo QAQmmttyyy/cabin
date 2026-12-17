@@ -19,7 +19,7 @@ Cabin 为每个项目分配一台后台运行的独立 macOS 虚拟机——屏�
 ## 核心机制与人机边界
 
 - **默认硬件四隔离**：计算舱以 `--no-graphics --no-audio --no-clipboard` 启动。舱内任何 GUI 点击、窗口聚焦或音频播放，都不会抢占宿主机光标、焦点和扬声器。
-- **Agent 执行，人类监督**：Agent 通过 `cabin` CLI、标准 stdio MCP（`cabin mcp`）或 `SKILL.md` 调度计算舱；`Cabin.app` 桌面端负责实时画面监控、操作审计、一键拉起 macOS 原生屏幕共享（`vnc://`）人工接管，以及从共享收件箱 `~/.cabin/artifacts/<name>/`（舱内挂载为 `/Volumes/My Shared Files/inbox`）提取产物。
+- **Agent 执行，人类监督**：Agent 通过 `cabin` CLI、标准 stdio MCP（`cabin mcp`）或 `SKILL.md` 调度计算舱；`Cabin.app` 桌面端负责实时画面监控、操作审计、一键显示 Tart 原生窗口（屏幕共享为备选），以及从共享收件箱 `~/.cabin/artifacts/<name>/`（舱内挂载为 `/Volumes/My Shared Files/inbox`）提取产物。
 - **APFS 秒级快照与配额守卫**：高风险操作前随时创建写时复制快照并秒级回滚（`cabin snapshot` / `cabin rollback`）。宿主机默认活跃上限为 16 GB 内存 1 台、32 GB+ 内存 2 台，配合 `--switch` 自动停旧拉新。
 - **宿主机代理桥接与风险拦截**：自动探测宿主机 HTTP/SOCKS 代理并同步到舱内（`cabin net-sync`）；若宿主机存在活跃本地回环代理，冷启动或运行期代理变更会触发保护拦截，需显式确认后放行。
 
@@ -68,15 +68,21 @@ cabin dispatch my-app-dev "运行测试并汇总失败原因" --workdir ~/projec
 cabin snapshot my-app-dev before-refactor
 cabin rollback my-app-dev before-refactor
 
-# 7. 零打扰截屏，或拉起 macOS 屏幕共享人工接管桌面
+# 7. 主动截图。后台舱需要远程接管时可显式选屏幕共享
 cabin screen my-app-dev
-cabin open my-app-dev
+cabin open my-app-dev --vnc
 
 # 8. 拉取舱内产物到 ~/.cabin/artifacts/<name>/
 cabin pull my-app-dev ~/project/dist/App.dmg
 ```
 
 ### 桌面预览与升级
+
+### 手动操作：优先原生窗口
+
+从停止状态在工作台点「启动计算舱」→「原生窗口启动」，或用 `cabin start my-app-dev --native`。`cabin open my-app-dev` 只激活现有原生窗口，不重启、不自动连接屏幕共享。后台舱不能在线变成原生窗口；先保存工作再停止。暂时离开时请最小化窗口。
+
+原生启动默认隔离声音和剪贴板。仅在本次启动添加 `--share-audio`（同时配置输入及输出）或 `--share-clipboard`（需 Guest Agent，可能双向同步敏感内容）。两者均需停舱再启动才能改变，不会修改 CLI/MCP 后台默认值。`cabin status <name> --json` 的 `running_mode` 表示本次参数，空值表示停止或无法确认；它不是设备权限或同步成功的证明。
 
 工作台只读取本地缓存，不会在后台申请录屏。需要新图时点击「截图一次」或使用 `cabin screen` / MCP `cabin_screenshot`。首次使用时，舱内 macOS 可能询问录屏权限。截图直接连接 Tart 返回的地址，不沿用 SSH 配置中的主机重定向或已有连接。`screen --out` 请选普通文件或目录，不要指向配置、注册表、日志、锁、虚拟机或预览管理目录。
 

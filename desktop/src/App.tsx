@@ -20,6 +20,7 @@ import type {
   BootstrapReport,
   CabinEvent,
   CabinStatus,
+  LaunchMode,
   EmbeddedVncSession,
   ExecOutput,
   GuestHealth,
@@ -543,7 +544,7 @@ export function App() {
     }
   }
 
-  async function handleStartCabin(cabin: CabinStatus) {
+  async function handleStartCabin(cabin: CabinStatus, mode?: LaunchMode) {
     const runningOther = overview?.cabins.find(
       (c) => c.running && c.name !== cabin.name
     );
@@ -556,6 +557,7 @@ export function App() {
         await invoke("start_cabin", {
           name: cabin.name,
           autoSwitch: needSwitch,
+          mode,
           allowProxyRisk,
         });
         await loadOverview(true);
@@ -615,7 +617,7 @@ export function App() {
       setConfirmDialog({
         title: `切换到计算舱 "${cabin.name}"`,
         description: `当前宿主机活跃配额已满（${activeCount}/${maxActive}），需要先停止正在运行的计算舱。`,
-        detail: `将优雅停止 "${runningOther.name}"（完整保留其文件与快照），随后静默启动 "${cabin.name}"。`,
+        detail: `将优雅停止 "${runningOther.name}"（完整保留其文件与快照），随后启动 "${cabin.name}"。`,
         confirmLabel: "停止旧舱并启动",
         onConfirm: () => {
           setConfirmDialog(null);
@@ -841,7 +843,10 @@ export function App() {
                 setThumbs(prev => ({ ...prev, [activeCabin.name]: null }));
               }
             }}
-            onStart={() => void handleStartCabin(activeCabin)}
+            onStart={(mode) => void handleStartCabin(activeCabin, mode)}
+            onFocusNative={() => void runAction(`desktop-${activeCabin.name}`, async () => {
+              await invoke("focus_native_window", { name: activeCabin.name });
+            })}
             onStop={() =>
               void runAction(`stop-${activeCabin.name}`, async () => {
                 if (liveTiles[activeCabin.name]) {

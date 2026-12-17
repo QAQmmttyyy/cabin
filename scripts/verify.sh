@@ -121,7 +121,7 @@ if [[ ! -x "$CABIN_LEGACY_BIN" ]] || ! "$CABIN_LEGACY_BIN" skill show | grep -F 
   exit 1
 fi
 python3 - "$BIN" <<'PY'
-import json, os, socket, stat, subprocess, sys, tempfile, threading
+import json, os, pathlib, socket, stat, subprocess, sys, tempfile, threading
 bin_path = sys.argv[1]
 
 class EphemeralProxyListener:
@@ -229,6 +229,7 @@ elif a[0] == "clone":
 elif a[0] == "set":
     save(d)
 elif a[0] == "run":
+    (pathlib.Path(os.environ['CABIN_HOME'])/'boot-argv.json').write_text(json.dumps(a))
     vms[a[-1]]["running"] = True; save(d)
 elif a[0] == "stop":
     vms[a[1]]["running"] = False; save(d)
@@ -295,10 +296,31 @@ else:
         st0 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
         assert st0["running"] is False, st0
 
+        # Native launch must pass through the same proxy guard. Its sharing
+        # choices apply to this boot only, never to a later Agent session.
+        def check_native_launch():
+            launch = [bin_path, 'start', 'demo', '--native', '--wait', '5']
+            def run(cmd):
+                return subprocess.run(cmd, env=wired_env, text=True, capture_output=True, timeout=10)
+            denied = run(launch)
+            assert denied.returncode and '宿主机代理保护阻止启动' in denied.stderr
+            for shared, isolated in [('audio','clipboard'), ('clipboard','audio')]:
+                boot = run([*launch,'--allow-proxy-risk','--share-'+shared])
+                assert boot.returncode == 0, boot.stderr
+                argv = json.loads((pathlib.Path(tmp)/'boot-argv.json').read_text())
+                assert '--no-graphics' not in argv and '--vnc' not in argv and '--no-usb-accessories' in argv
+                assert '--no-'+shared not in argv and '--no-'+isolated in argv
+                assert any(x.startswith('--dir=inbox:') for x in argv)
+                conflict = run(launch)
+                assert conflict.returncode and '已运行' in conflict.stderr
+                assert run([bin_path,'stop','demo']).returncode == 0
+        check_native_launch()
+
         # 2. --allow-proxy-risk 放行并落盘基线
         subprocess.run([bin_path, "start", "demo", "--wait", "5", "--allow-proxy-risk"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
         st1 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
         assert st1["running"] is True, st1
+        assert {'--no-graphics','--no-usb-accessories','--no-audio','--no-clipboard'} <= set(json.loads((pathlib.Path(tmp)/'boot-argv.json').read_text()))
         guard_file = os.path.join(tmp, "logs", "demo-proxy-guard.json")
         assert os.path.exists(guard_file), "missing persisted proxy baseline"
 

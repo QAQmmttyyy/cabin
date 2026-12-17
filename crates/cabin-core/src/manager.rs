@@ -84,6 +84,7 @@ pub struct CabinStatus {
     pub vnc_password: String,
     pub isolate_audio: bool,
     pub isolate_clipboard: bool,
+    pub running_mode: Option<crate::LaunchMode>,
     pub snapshots: Vec<SnapshotRecord>,
     pub artifacts_dir: String,
     pub preview_path: Option<String>,
@@ -907,6 +908,18 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         wait_ssh_secs: u64,
         guard: StartProxyGuardOptions,
     ) -> Result<CabinStatus> {
+        self.start_with_mode(name, auto_switch, wait_ssh_secs, guard, None)
+    }
+
+    /// Explicit settings apply to this boot only. Agent/MCP defaults never inherit a manual session.
+    pub fn start_with_mode(
+        &self,
+        name: &str,
+        auto_switch: bool,
+        wait_ssh_secs: u64,
+        guard: StartProxyGuardOptions,
+        mode: Option<crate::LaunchMode>,
+    ) -> Result<CabinStatus> {
         let mut reg = Registry::load(&self.paths)?;
         let rec = reg
             .cabins
@@ -916,6 +929,9 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
         let vms = self.tart.list()?;
         let already_running = vms.iter().any(|v| v.name == rec.vm_name && v.running);
+        if already_running && mode.is_some() {
+            return Err(CabinError::InvalidArgument("计算舱已运行。窗口、音频和剪贴板仅在启动时生效，请先保存工作并停止计算舱。".into()));
+        }
 
         let pre_snapshot = self.inspect_proxy();
         let assessment = evaluate_pre_start(&pre_snapshot, already_running, guard);
@@ -976,8 +992,11 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             let pid = self.tart.spawn_isolated(
                 &rec.vm_name,
                 &StartOptions {
-                    isolate_audio: rec.isolate_audio,
-                    isolate_clipboard: rec.isolate_clipboard,
+                    mode: mode.unwrap_or(crate::LaunchMode {
+                        native: false,
+                        isolate_audio: rec.isolate_audio,
+                        isolate_clipboard: rec.isolate_clipboard,
+                    }),
                     mounts,
                     log_file: self.paths.cabin_log(&rec.name),
                 },
@@ -1460,7 +1479,16 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         Ok((ip, rec.ssh_user.clone(), rec.vnc_password.clone()))
     }
 
-    /// 一键呼出 macOS 原生屏幕共享接管桌面（平时后台零干扰，想点两下随时进来）
+    pub fn focus_native(&self, name: &str) -> Result<()> {
+        let reg = Registry::load(&self.paths)?;
+        let rec = reg.cabins.get(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
+        if !self.tart.get(&rec.vm_name)?.running {
+            return Err(CabinError::NotRunning(name.into()));
+        }
+        crate::tart_window::focus(&rec.vm_name)
+    }
+
+    /// 显式选择系统屏幕共享时使用，不是原生窗口的失败回退。
     pub fn open_desktop(&self, name: &str) -> Result<String> {
         let (ip, user, _) = self.ensure_remote_desktop(name)?;
         let url = format!("vnc://{user}@{ip}:5900");
@@ -1586,6 +1614,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             vnc_password: rec.vnc_password.clone(),
             isolate_audio: rec.isolate_audio,
             isolate_clipboard: rec.isolate_clipboard,
+            running_mode: if running { crate::tart_window::running(&rec.vm_name).map(|(_, m)| m) } else { None },
             snapshots: rec.snapshots.clone(),
             artifacts_dir: self
                 .paths

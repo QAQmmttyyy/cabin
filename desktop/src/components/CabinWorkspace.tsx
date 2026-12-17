@@ -24,6 +24,7 @@ import type {
   BannerNotice,
   CabinEvent,
   CabinStatus,
+  LaunchMode,
   EmbeddedVncSession,
   ExecOutput,
   GuestHealth,
@@ -70,7 +71,8 @@ export interface CabinWorkspaceProps {
   pinHudForPreview?: boolean;
   onTabChange: (tab: InspectorTab) => void;
   onDismissBanner: () => void;
-  onStart: () => void;
+  onStart: (mode?: LaunchMode) => void;
+  onFocusNative: () => void;
   onStop: () => void;
   onToggleLiveTile: () => void;
   capturing?: boolean;
@@ -87,6 +89,36 @@ export interface CabinWorkspaceProps {
   onExecCommand: (command: string) => void;
   onClearTerminal: () => void;
   onCopyText?: (text: string, label: string) => void;
+}
+
+export function LaunchSheet({ cabin, onStart, onClose }: Pick<CabinWorkspaceProps, "cabin" | "onStart"> & { onClose: () => void }) {
+  const [native, setNative] = useState(true);
+  const [audio, setAudio] = useState(false);
+  const [clipboard, setClipboard] = useState(false);
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="启动选项" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div className="modal-title">启动 {cabin.name}</div>
+          <div className="modal-sub">仅本次生效，不更改自动化默认值。更换模式需要停舱后再启动。</div>
+        </div>
+        <div className="modal-body">
+          <label className="check-line"><input type="radio" name="launch-mode" checked={native} onChange={() => setNative(true)} />原生窗口 · 直接操作，不走屏幕共享</label>
+          <label className="check-line"><input type="radio" name="launch-mode" checked={!native} onChange={() => setNative(false)} />后台无窗 · 适合 Agent 独立工作</label>
+          <label className="check-line"><input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} />共享音频 · 输出到宿主机，同时配置麦克风输入</label>
+          <label className="check-line"><input type="checkbox" checked={clipboard} onChange={(e) => setClipboard(e.target.checked)} />共享剪贴板 · 双向同步，可能包含敏感内容</label>
+          <div className="modal-sub">未勾选的设备保持隔离。剪贴板共享需要舱内 Guest Agent。</div>
+        </div>
+        <div className="modal-foot">
+          <button className="btn" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" onClick={() => {
+            onClose();
+            onStart({ native, isolate_audio: !audio, isolate_clipboard: !clipboard });
+          }}>{native ? "原生窗口启动" : "后台启动"}</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 const QUICK_COMMANDS = [
@@ -116,6 +148,7 @@ export function CabinWorkspace({
   onTabChange,
   onDismissBanner,
   onStart,
+  onFocusNative,
   onStop,
   onToggleLiveTile,
   capturing,
@@ -138,12 +171,19 @@ export function CabinWorkspace({
   const [termCmd, setTermCmd] = useState("");
   const [termHistoryIdx, setTermHistoryIdx] = useState(-1);
   const [showVncPassword, setShowVncPassword] = useState(false);
+  const [launchFor, setLaunchFor] = useState<string | null>(null);
+  const mode = cabin.running_mode;
+  const native = mode?.native === true;
+  const openDesktop = native ? onFocusNative : onOpenSystemScreenSharing;
+  const openTitle = native ? "显示此舱的 Tart 原生窗口" : "通过 macOS 系统屏幕共享接管桌面";
+  const openLabel = native ? "显示原生窗口" : "屏幕共享";
   const termScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setTermHistoryIdx(-1);
     setShowVncPassword(false);
-  }, [cabin.name]);
+    setLaunchFor(null);
+  }, [cabin.name, cabin.running]);
 
   useEffect(() => {
     if (termScrollRef.current) {
@@ -169,6 +209,9 @@ export function CabinWorkspace({
 
   return (
     <>
+      {launchFor === cabin.name && !cabin.running && (
+        <LaunchSheet cabin={cabin} onClose={() => setLaunchFor(null)} onStart={onStart} />
+      )}
       <header className="topbar" data-tauri-drag-region>
         <div className="topbar-left">
           <div className="topbar-title-row">
@@ -206,11 +249,11 @@ export function CabinWorkspace({
                 type="button"
                 className="btn btn-primary"
                 disabled={isBusy}
-                onClick={onOpenSystemScreenSharing}
-                title="通过 macOS 原生屏幕共享窗口手动接管桌面"
+                onClick={openDesktop}
+                title={openTitle}
               >
                 <IconExternal size={13} />
-                {busyKey === `desktop-${cabin.name}` ? "打开中…" : "接管桌面"}
+                {busyKey === `desktop-${cabin.name}` ? "打开中…" : openLabel}
               </button>
               <button
                 type="button"
@@ -227,7 +270,7 @@ export function CabinWorkspace({
               type="button"
               className="btn btn-primary"
               disabled={isBusy}
-              onClick={onStart}
+              onClick={() => setLaunchFor(cabin.name)}
             >
               <IconPlay size={12} />
               {busyKey === `start-${cabin.name}`
@@ -322,7 +365,7 @@ export function CabinWorkspace({
                   <LiveDesktop
                     session={liveTile}
                     className="hero-live"
-                    onDoubleClick={onOpenSystemScreenSharing}
+                    onDoubleClick={openDesktop}
                   />
                 </div>
               ) : thumbUrl ? (
@@ -334,17 +377,16 @@ export function CabinWorkspace({
                       img.alt = `${cabin.name} 上次截图 ${img.naturalWidth}×${img.naturalHeight}`;
                     }}
                     className="hero-thumb-img"
-                    onClick={onOpenSystemScreenSharing}
-                    title="点击通过 macOS 系统屏幕共享接管桌面"
+                    onClick={openDesktop}
+                    title={openTitle}
                   />
                 </div>
               ) : (
                 <div className="viewport-standby">
                   <div className="standby-title">计算舱正在运行</div>
                   <div className="standby-sub">
-                    {cabin.preview_isolated
-                      ? "此舱不接收旧版本写入的截图。使用旧版时请升级 CLI 并重启旧 MCP，或点「截图一次」。"
-                      : "不自动截图。点「实时画面」查看，或「接管桌面」操作。"}
+                    {native ? "点击「显示原生窗口」直接操作，不经过屏幕共享。" : "本次未检测到原生窗口。可使用屏幕共享，或停止后以原生窗口启动。"}
+                    {cabin.preview_isolated && " 此舱不接收旧版截图，请升级 CLI 并重启旧 MCP，或点「截图一次」。"}
                   </div>
                 </div>
               )
@@ -353,8 +395,8 @@ export function CabinWorkspace({
                 <div className="standby-title">计算舱已停止</div>
                 <div className="standby-sub">
                   {activeCount >= maxActive && runningOtherName
-                    ? `当前宿主机活跃配额已满（${runningOtherName} 运行中）。点击启动将优雅停止旧舱后静默拉起。`
-                    : "已完全释放宿主机内存与硬件资源，启动后自动恢复后台无窗硬件四隔离。"}
+                    ? `当前宿主机活跃配额已满（${runningOtherName} 运行中）。切换前需确认停止旧舱。`
+                    : "启动时可选原生窗口手动操作，或后台无窗运行。"}
                 </div>
                 <button
                   type="button"
@@ -366,7 +408,7 @@ export function CabinWorkspace({
                     borderColor: "rgba(255,255,255,0.18)",
                   }}
                   disabled={isBusy}
-                  onClick={onStart}
+                  onClick={() => setLaunchFor(cabin.name)}
                 >
                   <IconPlay size={12} />
                   {activeCount >= maxActive ? "切换并启动" : "启动计算舱"}
@@ -412,11 +454,12 @@ export function CabinWorkspace({
                   <button
                     type="button"
                     className="hud-btn primary"
-                    onClick={onOpenSystemScreenSharing}
-                    title="通过 macOS 原生屏幕共享窗口手动接管桌面"
+                    onClick={openDesktop}
+                    title={openTitle}
+                    disabled={isBusy}
                   >
                     <IconExternal size={12} />
-                    接管桌面
+                    {openLabel}
                   </button>
                 </div>
               </div>
@@ -518,7 +561,7 @@ export function CabinWorkspace({
                     <span className="group-row-hint">
                       {cabin.vnc_url
                         ? `${cabin.vnc_url} · 弹窗认证填下方凭据，类型选「标准」`
-                        : "启动计算舱后点击「接管桌面」拉起 macOS 原生屏幕共享窗口"}
+                        : "仅用于系统屏幕共享，Tart 原生窗口不需要此密码"}
                     </span>
                   </span>
                   <span className="group-row-value cred-value-wrap">
@@ -569,21 +612,23 @@ export function CabinWorkspace({
                         onClick={onOpenSystemScreenSharing}
                       >
                         <IconExternal size={11} />
-                        接管
+                        屏幕共享
                       </button>
                     )}
                   </span>
                 </div>
                 <div className="group-row">
                   <span className="group-row-label">
-                    硬件隔离策略
+                    {cabin.running ? "本次启动 · 实际配置" : "后台默认配置"}
                     <span className="group-row-hint">
-                      后台剪贴板设置仅作用于虚拟化底层，与屏幕共享窗口开关相互独立
+                      窗口、声音和剪贴板只在启动时生效。更改前先保存工作，停止后重新启动。
                     </span>
                   </span>
                   <span className="group-row-value">
-                    无窗后台 · {cabin.isolate_audio ? "音频隔离" : "共享音频"} ·{" "}
-                    {cabin.isolate_clipboard ? "后台剪贴板隔离" : "后台剪贴板共享"}
+                    {cabin.running && !mode ? "未能确认运行参数" : <>
+                      {native ? "原生窗口" : "后台无窗"} · {(mode ?? cabin).isolate_audio ? "音频隔离" : "共享音频（输入和输出）"} ·{" "}
+                      {(mode ?? cabin).isolate_clipboard ? (native ? "剪贴板隔离" : "后台剪贴板隔离") : "共享剪贴板"}
+                    </>}
                   </span>
                 </div>
                 <div className="group-row">
@@ -606,15 +651,23 @@ export function CabinWorkspace({
                 </div>
               </div>
 
-              <ClipboardGuideCard
-                isolateClipboard={cabin.isolate_clipboard}
-                running={cabin.running}
-                sshUser={sshUser}
-                vncPassword={vncPassword}
-                onOpenSystemScreenSharing={onOpenSystemScreenSharing}
-                onOpenArtifacts={onOpenArtifacts}
-                onCopyText={onCopyText}
-              />
+              {native ? (
+                <section className="guide-card" aria-label="原生窗口使用指南">
+                  <div className="guide-title">手动接管使用指南 · 原生窗口无需屏幕共享</div>
+                  <p className="guide-step-desc">点「显示原生窗口」回到当前桌面。暂时不用时请最小化，避免关窗中断舱内任务。</p>
+                  <p className="guide-step-desc">{mode.isolate_clipboard ? "剪贴板已隔离，请用收件箱传文件。" : "剪贴板已允许共享，需要舱内 Guest Agent 支持。"}</p>
+                </section>
+              ) : mode && (
+                <ClipboardGuideCard
+                  isolateClipboard={mode.isolate_clipboard}
+                  running={cabin.running}
+                  sshUser={sshUser}
+                  vncPassword={vncPassword}
+                  onOpenSystemScreenSharing={onOpenSystemScreenSharing}
+                  onOpenArtifacts={onOpenArtifacts}
+                  onCopyText={onCopyText}
+                />
+              )}
             </>
           )}
 

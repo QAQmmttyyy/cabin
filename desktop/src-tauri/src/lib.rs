@@ -145,6 +145,7 @@ async fn start_cabin(
     name: String,
     auto_switch: bool,
     allow_proxy_risk: Option<bool>,
+    mode: Option<cabin_core::LaunchMode>,
 ) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
@@ -157,7 +158,7 @@ async fn start_cabin(
         } else {
             StartProxyGuardOptions::from_env()
         };
-        let res = mgr.start_with_guard(&name, auto_switch, 90, guard);
+        let res = mgr.start_with_mode(&name, auto_switch, 90, guard, mode);
         mgr.record_activity(
             "desktop",
             "start",
@@ -165,8 +166,8 @@ async fn start_cabin(
             res.is_ok(),
             t0.elapsed().as_millis() as u64,
             match &res {
-                Ok(_) if allow_risk => "确认代理风险后静默启动并就绪".into(),
-                Ok(_) => "静默启动并就绪".into(),
+                Ok(_) if allow_risk => "确认代理风险后启动并就绪".into(),
+                Ok(_) => "启动并就绪".into(),
                 Err(e) => e.to_string(),
             },
         );
@@ -265,6 +266,11 @@ async fn delete_cabin(name: String) -> Result<(), String> {
         res.map_err(|e| e.to_string())
     })
     .await
+}
+
+#[tauri::command]
+async fn focus_native_window(name: String) -> Result<(), String> {
+    run_blocking(move || open_manager()?.focus_native(&name).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -943,6 +949,7 @@ pub fn run() {
             rollback_cabin,
             delete_cabin,
             open_cabin_desktop,
+            focus_native_window,
             open_embedded_vnc,
             close_embedded_vnc,
             open_artifacts_folder,

@@ -34,7 +34,7 @@ if (!CHROME_BIN) {
   process.exit(1);
 }
 
-// 硬自杀保护：绝不允许无头浏览器挂起超过 60 秒
+// 硬自杀保护：绝不允许无头浏览器挂起超过 90 秒
 let chromeProc = null;
 let server = null;
 let userDataDir = null;
@@ -279,7 +279,9 @@ async function auditManualPreview(cdp) {
         if (cmd === 'get_cabin_network') return { online: true };
         if (cmd === 'stop_cabin' || cmd === 'start_cabin') {
           if (args.name !== 'demo') throw Error('wrong lifecycle target');
-          guest.running = cmd === 'start_cabin'; return structuredClone(guest);
+          guest.running = cmd === 'start_cabin';
+          guest.running_mode = args.mode ?? null;
+          return structuredClone(guest);
         }
         if (cmd === 'read_cached_thumb' && window.holdRead) {
           window.holdRead = false;
@@ -573,6 +575,13 @@ async function auditManualPreview(cdp) {
   assert.ok(await run(`calls.includes('stop_cabin') && !!lifecycleButton('启动计算舱')`));
   assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('已停止') && !document.querySelector('.hero-thumb-img')`));
   await step(`window.holdRead = true; lifecycleButton('启动计算舱').click()`);
+  assert.ok(await run(`!!lifecycleButton('原生窗口启动') && !calls.includes('start_cabin') && !document.querySelector('.modal input[type=checkbox]:checked')`));
+  assert.ok(await run(`Array.from(document.querySelectorAll('.modal label, .modal button')).every(e => {
+    const r=e.getBoundingClientRect(); return r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight && e.scrollWidth<=e.clientWidth+1;
+  })`));
+  await step(`document.querySelector('.modal input[type=checkbox]').click()`);
+  await step(`lifecycleButton('原生窗口启动').click()`);
+  assert.deepEqual(await run('guest.running_mode'), {native:true, isolate_audio:false, isolate_clipboard:true});
   assert.ok(await run(`calls.includes('start_cabin') && !!lifecycleButton('停止')`));
   assert.equal(await run('resumeReads.length'), 2);
   await step('resumeReads.shift()()');
@@ -584,6 +593,10 @@ async function auditManualPreview(cdp) {
   await step('resumeReads.shift()()');
   assert.ok(await run(`!!document.querySelector('.viewport-standby') && !document.querySelector('.hero-thumb-img') && !document.querySelector('.toast.err')`));
   assert.equal(await captures(), 8, '重建同名舱不触发截图');
+  const shares = await run(`calls.filter(x=>x==='open_cabin_desktop').length`);
+  await step(`lifecycleButton('显示原生窗口').click()`);
+  assert.equal(await run(`calls.filter(x=>x==='focus_native_window').length`), 1);
+  assert.equal(await run(`calls.filter(x=>x==='open_cabin_desktop').length`), shares);
   await step(`guest.preview_isolated = true; window.cached = picture('png',123); syncCabin({})`);
   assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('升级 CLI') && !document.querySelector('.hero-thumb-img')`));
   assert.equal(await captures(), 8);
@@ -643,6 +656,24 @@ async function main() {
   await cdp.ready;
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
+  // Keep the live workbench in the foreground so Chrome does not throttle
+  // its retry timers. Storybook can render independently in the original tab.
+  const target = await fetch(`http://127.0.0.1:${cdpPort}/json/new?about:blank`, { method: 'PUT' });
+  const workbench = new CdpClient((await target.json()).webSocketDebuggerUrl);
+  await workbench.ready;
+  await workbench.send('Page.enable');
+  await workbench.send('Runtime.enable');
+  await workbench.send('Emulation.setDeviceMetricsOverride', {width: 880, height: 700, deviceScaleFactor: 2, mobile: false});
+  await workbench.send('Page.bringToFront');
+  await Promise.all([auditStories(cdp, httpPort, stories), auditManualPreview(workbench)]);
+  workbench.close();
+  cdp.close();
+  srv.close();
+  cleanup();
+  process.exit(0);
+}
+
+async function auditStories(cdp, httpPort, stories) {
   const viewports = [
     { width: 1180, height: 780, label: "1180x780" },
     { width: 880, height: 700, label: "880x700" },
@@ -698,21 +729,13 @@ async function main() {
     }
   }
 
-  srv.close();
-  await auditManualPreview(cdp);
-  cdp.close();
-  cleanup();
-
   if (failures.length > 0) {
-    console.error(`❌ DOM 几何与可读性审计失败（共 ${failures.length} 项问题）：`);
-    for (const f of failures) console.error("   - " + f);
-    process.exit(1);
+    throw new Error(`DOM 几何与可读性审计失败（共 ${failures.length} 项问题）：\n${failures.join('\n')}`);
   }
 
   console.log(
     `    ✅ 全状态 DOM 几何与可读性审计通过（${stories.length} 个 Story × ${viewports.length} 视口 · ${totalRows} 条列表/检查行 · 零溢界/零裁切/零内部术语泄露）`
   );
-  process.exit(0);
 }
 
 main().catch((err) => {

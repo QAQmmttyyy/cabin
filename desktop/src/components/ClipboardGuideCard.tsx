@@ -94,7 +94,7 @@ export function ClipboardGuideCard({
                 填写凭据登录
               </div>
               <p className="guide-step-desc">
-                点「接管桌面」后填入账号 <span className="mono">{sshUser}</span>{" "}
+                点「屏幕共享」后填入账号 <span className="mono">{sshUser}</span>{" "}
                 与密码；勾选记住后下次直连。
               </p>
               {onCopyText && (

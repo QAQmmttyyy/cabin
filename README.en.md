@@ -19,7 +19,7 @@ Cabin gives each project its own headless macOS virtual machine—with separate 
 ## Design & Boundaries
 
 - **Four-way hardware isolation by default**: Cabins boot headless with audio and clipboard disabled (`--no-graphics`, `--no-audio`, `--no-clipboard`). GUI clicks and audio playback inside a cabin never hijack host focus, cursor, or speakers.
-- **Agent execution, human supervision**: Agents drive cabins through the `cabin` CLI, standard stdio MCP (`cabin mcp`), or `SKILL.md`. The `Cabin.app` desktop console is for live monitoring, audit review, manual takeover via macOS Screen Sharing (`vnc://`), and collecting artifacts from `~/.cabin/artifacts/<name>/` (mounted in-guest at `/Volumes/My Shared Files/inbox`).
+- **Agent execution, human supervision**: Agents drive cabins through the `cabin` CLI, standard stdio MCP (`cabin mcp`), or `SKILL.md`. The `Cabin.app` desktop console is for live monitoring, audit review, native Tart windows or explicit macOS Screen Sharing (`vnc://`), and collecting artifacts from `~/.cabin/artifacts/<name>/` (mounted in-guest at `/Volumes/My Shared Files/inbox`).
 - **APFS CoW snapshots & host quota guard**: Create and restore snapshots in seconds before risky changes (`cabin snapshot` / `cabin rollback`). Host active-VM quotas default to `1` on 16 GB Macs and `2` on 32 GB+ Macs, with `--switch` handling stop-and-start transitions.
 - **Host proxy bridging & startup guard**: Detects host HTTP/SOCKS proxies, syncs connectivity into the guest (`cabin net-sync`), and blocks cold starts or runtime drift by default when an active loopback proxy could be affected unless explicitly confirmed.
 
@@ -68,9 +68,15 @@ cabin dispatch my-app-dev "Run the test suite and summarize failures" --workdir 
 cabin snapshot my-app-dev before-refactor
 cabin rollback my-app-dev before-refactor
 
-# 7. Grab a headless screenshot or take over interactively via macOS Screen Sharing
+# 7. Capture once, or explicitly opt into Screen Sharing for a headless VM
 cabin screen my-app-dev
-cabin open my-app-dev
+cabin open my-app-dev --vnc
+
+# Alternative to step 4, from stopped: native window, audio & clipboard isolated
+# cabin start my-app-dev --native
+# cabin open my-app-dev    # focus only; never starts VNC or restarts a running VM
+# Optional boot-only flags with --native: --share-audio (input AND output),
+# --share-clipboard (bidirectional, requires Guest Agent). Save work before stopping.
 
 # 8. Pull build artifacts to ~/.cabin/artifacts/<name>/
 cabin pull my-app-dev ~/project/dist/App.dmg
