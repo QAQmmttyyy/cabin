@@ -126,7 +126,7 @@ test("产品收口与跨进程实时同步契约: 已移除内嵌接管、暴露
     path.join(compDir, "CabinWorkspace.tsx"),
     "utf8"
   );
-  assert.match(wsTsx, /手动接管凭据（macOS 屏幕共享）/);
+  assert.match(wsTsx, /屏幕共享账号与密码/);
   assert.match(wsTsx, /接管桌面/);
   assert.match(wsTsx, /后台剪贴板隔离/);
   assert.match(wsTsx, /ClipboardGuideCard/);
@@ -293,7 +293,7 @@ test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及�
   assert.match(takeoverHtml, /使用指南/);
   assert.match(takeoverHtml, /手动接管/);
   assert.match(takeoverHtml, /剪贴板/);
-  assert.match(takeoverHtml, /填写凭据登录/);
+  assert.match(takeoverHtml, /输入账号与密码/);
   assert.match(takeoverHtml, /共享类型选「标准」/);
   assert.match(takeoverHtml, /开始操控桌面/);
   assert.doesNotMatch(takeoverHtml, /获取剪贴板/);
@@ -311,14 +311,14 @@ test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及�
       onCopyText: () => {},
     })
   );
-  assert.match(isolatedClipHtml, /后台已隔离/);
+  assert.match(isolatedClipHtml, /当前已隔离/);
   assert.match(isolatedClipHtml, /两处开关相互独立（不同步）/);
-  assert.match(isolatedClipHtml, /后台 Agent 复制不污染宿主机/);
+  assert.match(isolatedClipHtml, /计算舱不会主动同步/);
   assert.match(isolatedClipHtml, /使用共享的剪贴板/);
   assert.match(isolatedClipHtml, /获取剪贴板/);
   assert.match(isolatedClipHtml, /发送剪贴板/);
   assert.doesNotMatch(isolatedClipHtml, /共享类型选「标准」/);
-  assert.doesNotMatch(isolatedClipHtml, /后台已共享/);
+  assert.doesNotMatch(isolatedClipHtml, /当前允许共享/);
 
   const sharedClipHtml = renderToStaticMarkup(
     React.createElement(ClipboardGuideCard, {
@@ -332,10 +332,10 @@ test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及�
       onCopyText: () => {},
     })
   );
-  assert.match(sharedClipHtml, /后台已共享/);
-  assert.match(sharedClipHtml, /虚拟化底层已互通/);
-  assert.doesNotMatch(sharedClipHtml, /后台已隔离/);
-  assert.doesNotMatch(sharedClipHtml, /后台 Agent 复制不污染宿主机/);
+  assert.match(sharedClipHtml, /当前允许共享/);
+  assert.match(sharedClipHtml, /需要舱内同步工具。双向同步可能覆盖剪贴板/);
+  assert.doesNotMatch(sharedClipHtml, /当前已隔离/);
+  assert.doesNotMatch(sharedClipHtml, /计算舱不会主动同步/);
 });
 
 test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而非后台默认", async () => {
@@ -352,8 +352,10 @@ test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而�
   const { LaunchSheet, CabinWorkspace } = mod.exports;
   const cabin = { name: 'demo', isolate_audio: true, isolate_clipboard: true, snapshots: [], running: true, blueprint: 'macos-dev' };
   const sheet = renderToStaticMarkup(React.createElement(LaunchSheet, { cabin }));
-  assert.match(sheet, /原生窗口启动/);
-  assert.match(sheet, /麦克风输入/);
+  assert.match(sheet, /启动并接管/);
+  assert.match(sheet, /后台运行/);
+  assert.doesNotMatch(sheet, /原生窗口|Tart|Guest Agent/);
+  assert.match(sheet, /扬声器和麦克风/);
   assert.match(sheet, /双向同步/);
   assert.equal((sheet.match(/type="checkbox"/g) ?? []).length, 2);
   assert.doesNotMatch(sheet, /type="checkbox"[^>]*checked/);
@@ -361,11 +363,24 @@ test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而�
     cabin: { ...cabin, running_mode }, tab: 'overview', events: [], termEntries: [], busyKey: null,
   }));
   const actual = render({ native: true, isolate_audio: false, isolate_clipboard: true });
-  assert.match(actual, /显示原生窗口/);
+  assert.equal((actual.match(/>接管<\/button>/g) ?? []).length, 2);
+  assert.doesNotMatch(actual, /原生窗口|Tart|Guest Agent/);
+  const background = render({ native: false, isolate_audio: true, isolate_clipboard: true });
+  assert.match(background, /屏幕共享<\/button>/);
+  assert.doesNotMatch(background, />接管<\/button>/);
   assert.match(actual, /共享音频（输入和输出）/);
   assert.match(actual, /剪贴板隔离/);
   assert.match(render(null), /未能确认运行参数/);
-  assert.doesNotMatch(render(null), /后台已隔离/);
+  assert.doesNotMatch(render(null), /当前已隔离|当前允许共享/);
+  assert.match(actual, /最小化窗口/);
+  assert.match(actual, /听不到声音/);
+  assert.equal((actual.match(/role="switch"/g) ?? []).length, 3);
+  assert.match(actual, /当前开启/);
+  assert.match(background, /输入账号与密码/);
+  const saved = { native: false, isolate_audio: false, isolate_clipboard: true };
+  const reopened = renderToStaticMarkup(React.createElement(LaunchSheet, { cabin: { ...cabin, desktop_mode: saved }}));
+  assert.match(reopened, /后台启动/);
+  assert.equal((reopened.match(/type="checkbox"[^>]*checked/g) ?? []).length, 1);
 });
 
 test("WKWebView 视觉红线: 禁止在组件中使用原生 <select> 标签", () => {

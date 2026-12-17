@@ -62,6 +62,8 @@ export const MOCK_BLUEPRINTS: BlueprintSpec[] = [
 ];
 
 export const MOCK_CABIN_RUNNING: CabinStatus = {
+  instance_key: 'example',
+  running_pid: 42,
   name: "chatfly-dev",
   vm_name: "cabin-chatfly-dev",
   blueprint: "macos-gui-audio",

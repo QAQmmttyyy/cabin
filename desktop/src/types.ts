@@ -13,6 +13,9 @@ export interface LaunchMode {
 
 export interface CabinStatus {
   running_mode?: LaunchMode | null;
+  running_pid?: number | null;
+  desktop_mode?: LaunchMode | null;
+  instance_key: string;
   name: string;
   vm_name: string;
   blueprint: string;

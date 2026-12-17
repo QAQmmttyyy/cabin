@@ -4,7 +4,8 @@ import { IconClipboard, IconCopy, IconDisplay, IconFolder } from "../Icons";
 export type GuideSectionTab = "takeover" | "clipboard";
 
 export interface ClipboardGuideCardProps {
-  isolateClipboard: boolean;
+  isolateClipboard?: boolean;
+  native?: boolean;
   running: boolean;
   sshUser?: string;
   vncPassword?: string;
@@ -16,6 +17,8 @@ export interface ClipboardGuideCardProps {
 
 export function ClipboardGuideCard({
   isolateClipboard,
+  native,
+  running,
   sshUser = "admin",
   vncPassword = "admin",
   initialTab = "takeover",
@@ -59,16 +62,22 @@ export function ClipboardGuideCard({
         </div>
 
         {activeTab === "takeover" ? (
-          <span className="guide-head-hint">macOS 原生屏幕共享</span>
-        ) : (
+          <span className="guide-head-hint">{!running ? "尚未启动" : native ? "窗口运行" : "屏幕共享"}</span>
+        ) : !running || isolateClipboard == null ? null : (
           <span className={`status-tag ${isolateClipboard ? "ok" : "warn"}`}>
             <span className={`dot ${isolateClipboard ? "running" : "warn"}`} />
-            {isolateClipboard ? "后台已隔离" : "后台已共享"}
+            {isolateClipboard ? "当前已隔离" : "当前允许共享"}
           </span>
         )}
       </div>
 
-      {activeTab === "takeover" ? (
+      {activeTab === "takeover" && (!running || native) ? (
+        <div className="guide-clip-pane">
+          <p className="guide-step-desc">{native ? "点「接管」回到计算舱，不需要密码。暂时离开请最小化窗口，关闭窗口可能中断任务。" : "点「启动计算舱」，选择「打开窗口，手动操作」，再点「启动并接管」。只想让任务自行运行，就选「后台运行」。"}</p>
+          <p className="guide-step-desc">听不到声音？先检查「共享声音」和计算舱音量。共享声音会同时接入麦克风，录音仍需要授权。</p>
+          <p className="guide-step-desc">修改上方开关会自动保存。运行中请先保存工作，再点「重启并应用」，也可等下次手动启动。</p>
+        </div>
+      ) : activeTab === "takeover" ? (
         <div className="guide-takeover-grid">
           {/* 步骤 1：凭据认证 */}
           <div className="guide-step-col">
@@ -91,7 +100,7 @@ export function ClipboardGuideCard({
             <div className="guide-step-meta">
               <div className="guide-step-title">
                 <span className="guide-num">1</span>
-                填写凭据登录
+                输入账号与密码
               </div>
               <p className="guide-step-desc">
                 点「屏幕共享」后填入账号 <span className="mono">{sshUser}</span>{" "}
@@ -102,7 +111,7 @@ export function ClipboardGuideCard({
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => onCopyText(vncPassword, "已复制接管密码")}
+                    onClick={() => onCopyText(vncPassword, "已复制屏幕共享密码")}
                   >
                     <IconCopy size={11} />
                     复制密码
@@ -148,7 +157,7 @@ export function ClipboardGuideCard({
                   <span className="mini-kbd">中文</span>
                   <span className="mini-kbd">⌥</span>
                 </div>
-                <div className="mini-keys-caption">原生快捷键 · 关窗不中断</div>
+                <div className="mini-keys-caption">关掉共享，任务继续</div>
               </div>
             </div>
             <div className="guide-step-meta">
@@ -157,7 +166,7 @@ export function ClipboardGuideCard({
                 开始操控桌面
               </div>
               <p className="guide-step-desc">
-                完整保留快捷键与中文输入；只需围观时用左侧「实时画面」即可。
+                只想看一眼，点「截图一次」。如果操作卡顿，下次启动时选「打开窗口」。
               </p>
             </div>
           </div>
@@ -170,18 +179,16 @@ export function ClipboardGuideCard({
             <div className="guide-switch-list">
               <div className="guide-switch-row">
                 <div className="guide-switch-main">
-                  <span className="guide-switch-name">Cabin 后台隔离开关</span>
+                  <span className="guide-switch-name">计算舱的「共享剪贴板」</span>
                   <span className="guide-switch-sub">
-                    {isolateClipboard
-                      ? "虚拟化底层已阻断，后台 Agent 复制不污染宿主机"
-                      : "虚拟化底层已互通，舱内复制会同步到宿主机，注意防覆盖"}
+                    {!running ? "上方开关决定下次从这里启动时是否共享。" : isolateClipboard == null ? "无法确认当前设置，请先刷新。" : isolateClipboard
+                      ? "计算舱不会主动同步。若还在用屏幕共享，请同时检查它的开关。"
+                      : "需要舱内同步工具。双向同步可能覆盖剪贴板，请勿复制密码。"}
                   </span>
                 </div>
-                <span
-                  className={`mini-pill ${isolateClipboard ? "ok" : "warn"}`}
-                >
-                  {isolateClipboard ? "已隔离" : "已共享"}
-                </span>
+                {running && isolateClipboard != null && <span className={`mini-pill ${isolateClipboard ? "ok" : "warn"}`}>
+                  {isolateClipboard ? "已隔离" : "允许共享"}
+                </span>}
               </div>
 
               <div className="guide-switch-row">
@@ -190,7 +197,7 @@ export function ClipboardGuideCard({
                     屏幕共享「使用共享的剪贴板」
                   </span>
                   <span className="guide-switch-sub">
-                    仅接管窗口打开期间生效，由 macOS 独立记忆
+                    仅在屏幕共享期间生效，设置由 macOS 单独保存
                   </span>
                 </div>
                 <span className="mini-pill neutral">独立控制</span>
@@ -221,7 +228,7 @@ export function ClipboardGuideCard({
                   <span className="mini-checkbox" aria-hidden="true" />
                   <span className="mini-menu-name">使用共享的剪贴板</span>
                 </span>
-                <span className="mini-menu-desc">勾=双向同步 · 关=隔离</span>
+                <span className="mini-menu-desc">勾选后双向同步</span>
               </div>
               <div className="mini-menu-divider" />
               <div className="mini-menu-item">

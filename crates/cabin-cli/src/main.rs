@@ -34,7 +34,7 @@ fn print_help() {
               [--baseline-file FILE] [--phase NAME] [--refresh-cabin NAME]
   start <name> [--switch] [--wait SEC]     默认后台，保持宿主机代理风险保护
                [--allow-proxy-risk] [--native [--share-audio] [--share-clipboard]]
-                                           原生窗口默认音频/剪贴板隔离；共享仅本次，音频含输入和输出
+                                           --native 启动并接管；默认隔离声音和剪贴板，共享仅本次，音频含输入和输出
   stop <name>                              优雅停止计算舱，释放宿主机内存
   snapshot <name> <tag> [--note TEXT]      创建秒级 APFS 写时复制快照
   rollback <name> <tag>                    秒级回滚到指定快照
@@ -45,7 +45,7 @@ fn print_help() {
   push <name> <local> <remote>             推送文件/目录到舱内
   pull <name> <remote> [--out PATH]        提取舱内产物到 ~/.cabin/artifacts/<name>/
   screen <name> [--out PATH]               零打扰抓取舱内桌面 PNG 预览图
-  open <name> [--vnc]                      呼出已运行的原生窗口；--vnc 显式使用系统屏幕共享
+  open <name> [--vnc]                      接管计算舱；--vnc 显式使用系统屏幕共享
   delete <name>                            彻底删除计算舱及其全部快照
   mcp                                      启动标准 stdio MCP Server（供任意 Agent 挂载）"#
     );
@@ -485,7 +485,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                     st.ip.as_deref().unwrap_or("-")
                 );
                 if st.running_mode.is_some_and(|m| m.native) {
-                    println!("   呼出原生窗口: cabin open {}", st.name);
+                    println!("   接管: cabin open {}", st.name);
                 } else if st.vnc_url.is_some() {
                     println!("   屏幕共享: cabin open {} --vnc", st.name);
                 }
@@ -694,7 +694,11 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             if as_json {
                 print_json(&serde_json::json!({ "opened": url }))?;
             } else {
-                println!("🖥️ 已打开桌面接管窗口: {url}");
+                if url == "native" {
+                    println!("🖥️ 已接管计算舱 {name}");
+                } else {
+                    println!("🖥️ 已打开屏幕共享: {url}");
+                }
             }
         }
         "delete" | "rm" => {
@@ -808,7 +812,7 @@ fn print_status_detail(st: &CabinStatus) {
     );
     if let Some(m) = st.running_mode {
         println!("本次启动   : {} · 音频{} · 剪贴板{}",
-            if m.native { "原生窗口" } else { "后台无窗" },
+            if m.native { "可直接接管" } else { "后台运行" },
             if m.isolate_audio { "隔离" } else { "共享" },
             if m.isolate_clipboard { "隔离" } else { "共享" });
     } else if st.running {
@@ -821,7 +825,7 @@ fn print_status_detail(st: &CabinStatus) {
         println!("IP         : {ip}");
     }
     if let Some(vnc) = &st.vnc_url {
-        println!("Desktop    : {vnc}  (执行 `cabin open {}` 一键接管)", st.name);
+        println!("屏幕共享   : {vnc}  (cabin open {} --vnc)", st.name);
     }
     println!("Artifacts  : {}", st.artifacts_dir);
     if !st.snapshots.is_empty() {

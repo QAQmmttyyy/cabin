@@ -156,17 +156,17 @@ fn activate(_: i32) -> bool {
 pub fn focus(vm: &str) -> Result<()> {
     let Some((pid, mode)) = running(vm) else {
         return Err(CabinError::InvalidArgument(
-            "无法确认此舱的 Tart 窗口，未打开屏幕共享".into(),
+            "找不到这个计算舱的窗口，请刷新后再试。".into(),
         ));
     };
     if !mode.native {
         return Err(CabinError::InvalidArgument(
-            "本次为后台启动，请先停止再以原生窗口启动".into(),
+            "计算舱正在后台运行。请先保存工作，停止计算舱后选择「启动并接管」。".into(),
         ));
     }
     if !activate(pid) || running(vm) != Some((pid, mode)) {
         return Err(CabinError::InvalidArgument(
-            "原生窗口未能激活，请在 Dock 中选择 Tart".into(),
+            "未能切换到计算舱，请在程序坞中点按计算舱窗口。".into(),
         ));
     }
     Ok(())

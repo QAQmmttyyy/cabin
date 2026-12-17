@@ -85,6 +85,9 @@ pub struct CabinStatus {
     pub isolate_audio: bool,
     pub isolate_clipboard: bool,
     pub running_mode: Option<crate::LaunchMode>,
+    pub running_pid: Option<i32>,
+    pub desktop_mode: Option<crate::LaunchMode>,
+    pub instance_key: String,
     pub snapshots: Vec<SnapshotRecord>,
     pub artifacts_dir: String,
     pub preview_path: Option<String>,
@@ -788,7 +791,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
     pub fn create(&self, req: CreateCabinRequest) -> Result<CabinStatus> {
         let _guard = self.lock_preview(&req.name)?;
-        let mut reg = Registry::load(&self.paths)?;
+        let (_writer, mut reg) = Registry::for_update(&self.paths)?;
         if reg.cabins.keys().any(|n| n.eq_ignore_ascii_case(&req.name)) {
             return Err(CabinError::AlreadyExists(req.name));
         }
@@ -836,6 +839,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             vnc_password: "admin".into(),
             isolate_audio: req.isolate_audio,
             isolate_clipboard: req.isolate_clipboard,
+            desktop_mode: None,
             mounts: req.mounts,
             project: req.project,
             created_at: now_unix(),
@@ -920,7 +924,39 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         guard: StartProxyGuardOptions,
         mode: Option<crate::LaunchMode>,
     ) -> Result<CabinStatus> {
-        let mut reg = Registry::load(&self.paths)?;
+        self.launch(name, auto_switch, wait_ssh_secs, guard, mode, None)
+    }
+
+    fn instance_key(&self, rec: &CabinRecord) -> String {
+        use std::os::unix::fs::MetadataExt;
+        let node = self.paths.tart_vms().ok()
+            .and_then(|dir| dir.join(&rec.vm_name).symlink_metadata().ok())
+            .map(|m| (m.dev(), m.ino(), m.created().ok()));
+        format!("{}:{node:?}", rec.created_at)
+    }
+
+    pub fn save_desktop_mode(&self, name: &str, instance: &str, mode: crate::LaunchMode) -> Result<()> {
+        let (_writer, mut reg) = Registry::for_update(&self.paths)?;
+        let rec = reg.cabins.get_mut(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
+        if self.instance_key(rec) != instance {
+            return Err(CabinError::InvalidArgument("计算舱已更换，请刷新后再设置。".into()));
+        }
+        rec.desktop_mode = Some(mode);
+        reg.save(&self.paths)
+    }
+
+    pub fn launch_desktop(
+        &self, name: &str, instance: &str, mode: crate::LaunchMode, restart_pid: Option<i32>,
+        auto_switch: bool, guard: StartProxyGuardOptions,
+    ) -> Result<CabinStatus> {
+        self.launch(name, auto_switch, 90, guard, Some(mode), Some((instance, restart_pid)))
+    }
+
+    fn launch(
+        &self, name: &str, auto_switch: bool, wait_ssh_secs: u64, guard: StartProxyGuardOptions,
+        mode: Option<crate::LaunchMode>, desktop: Option<(&str, Option<i32>)>,
+    ) -> Result<CabinStatus> {
+        let (writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg
             .cabins
             .get(name)
@@ -929,12 +965,19 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
         let vms = self.tart.list()?;
         let already_running = vms.iter().any(|v| v.name == rec.vm_name && v.running);
-        if already_running && mode.is_some() {
+        let restart = desktop.and_then(|(_, pid)| pid);
+        if desktop.is_some_and(|(key, _)| key != self.instance_key(&rec)) {
+            return Err(CabinError::InvalidArgument("计算舱已更换，未启动。".into()));
+        }
+        if restart.is_some() && (!already_running || auto_switch || rec.desktop_mode != mode) {
+            return Err(CabinError::InvalidArgument("运行状态或设置已变化，请刷新后再重启。".into()));
+        }
+        if already_running && restart.is_none() && mode.is_some() {
             return Err(CabinError::InvalidArgument("计算舱已运行。窗口、音频和剪贴板仅在启动时生效，请先保存工作并停止计算舱。".into()));
         }
 
         let pre_snapshot = self.inspect_proxy();
-        let assessment = evaluate_pre_start(&pre_snapshot, already_running, guard);
+        let assessment = evaluate_pre_start(&pre_snapshot, already_running && restart.is_none(), guard);
         if assessment.blocked {
             let msg = format_blocked_message(&assessment);
             self.record_activity(
@@ -957,7 +1000,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             None
         };
 
-        if !already_running {
+        if !already_running || restart.is_some() {
             let other_running: Vec<String> = vms
                 .iter()
                 .filter(|v| v.running && v.name != rec.vm_name)
@@ -980,6 +1023,15 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
                 }
             }
 
+            if let Some(pid) = restart {
+                if crate::tart_window::running(&rec.vm_name).map(|(id, _)| id) != Some(pid) {
+                    return Err(CabinError::InvalidArgument("当前运行的计算舱已变化，未停止。".into()));
+                }
+                self.tart.stop(&rec.vm_name)?;
+                close_control_master(&self.paths.ssh_control_socket(name));
+                stop_proxy_tunnel(&self.paths, name);
+                self.verify_baseline_now(name, baseline.as_ref(), "restart")?;
+            }
             let mut mounts = rec.mounts.clone();
             // 自动挂载宿主机专属收件箱到舱内 /Volumes/My Shared Files/inbox（VirtioFS 零拷贝通道，且严格隔离其他宿主目录）
             let artifacts_dir = self.paths.cabin_artifacts(&rec.name);
@@ -1003,12 +1055,16 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             )?;
 
             if let Some(entry) = reg.cabins.get_mut(name) {
+                if desktop.is_some() {
+                    entry.desktop_mode = mode;
+                }
                 entry.daemon_pid = Some(pid);
                 entry.last_started_at = Some(now_unix());
             }
             reg.save(&self.paths)?;
         }
 
+        drop(writer);
         if wait_ssh_secs > 0 {
             self.wait_ready(&rec, Duration::from_secs(wait_ssh_secs), baseline.as_ref())?;
             self.verify_baseline_now(name, baseline.as_ref(), "post-start")?;
@@ -1180,10 +1236,10 @@ pub fn record_activity(
 }
 
 pub fn stop(&self, name: &str) -> Result<CabinStatus> {
+    let (_writer, mut reg) = Registry::for_update(&self.paths)?;
     stop_proxy_tunnel(&self.paths, name);
     clear_proxy_baseline(&self.paths, name);
     close_control_master(&self.paths.ssh_control_socket(name));
-    let mut reg = Registry::load(&self.paths)?;
         let rec = reg
             .cabins
             .get(name)
@@ -1205,7 +1261,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
     /// 秒级 APFS 快照（若正在运行先短停确保文件系统一致性，再按原状态恢复）
     pub fn snapshot(&self, name: &str, tag: &str, note: Option<String>) -> Result<SnapshotRecord> {
         validate_name(tag)?;
-        let mut reg = Registry::load(&self.paths)?;
+        let (writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg
             .cabins
             .get(name)
@@ -1222,6 +1278,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             .get(&rec.vm_name)
             .map(|i| i.running)
             .unwrap_or(false);
+        let previous_mode = crate::tart_window::running(&rec.vm_name).map(|(_, m)| m);
         if was_running {
             self.tart.stop(&rec.vm_name)?;
             thread::sleep(Duration::from_secs(1));
@@ -1240,16 +1297,18 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             entry.snapshots.push(snap.clone());
         }
         reg.save(&self.paths)?;
+        drop(writer);
 
         if was_running {
-            // 内部重启以恢复快照前的原运行态，不应被冷启动代理预检误拦导致「快照已建但舱停机」
-            let _ = self.start_with_guard(
+            // Restore the live mode, never apply pending sharing changes via a snapshot.
+            let _ = self.start_with_mode(
                 name,
                 false,
                 60,
                 StartProxyGuardOptions {
                     allow_risky_start: true,
                 },
+                previous_mode,
             )?;
         }
         Ok(snap)
@@ -1257,7 +1316,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
 
     /// 秒级回滚到指定快照（先克隆校验再切换，绝不裸删原舱）
     pub fn rollback(&self, name: &str, tag: &str) -> Result<CabinStatus> {
-        let mut reg = Registry::load(&self.paths)?;
+        let (_writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg
             .cabins
             .get(name)
@@ -1309,7 +1368,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
 
     pub fn delete(&self, name: &str) -> Result<()> {
         let _guard = self.lock_preview(name)?;
-        let mut reg = Registry::load(&self.paths)?;
+        let (_writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg
             .cabins
             .remove(name)
@@ -1596,6 +1655,7 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         let (preview_path, preview_id) = preview.ok().flatten()
             .map(|(path, id)| (path.to_string_lossy().into_owned(), id)).unzip();
 
+        let process = running.then(|| crate::tart_window::running(&rec.vm_name)).flatten();
         CabinStatus {
             name: rec.name.clone(),
             vm_name: rec.vm_name.clone(),
@@ -1614,7 +1674,10 @@ pub fn stop(&self, name: &str) -> Result<CabinStatus> {
             vnc_password: rec.vnc_password.clone(),
             isolate_audio: rec.isolate_audio,
             isolate_clipboard: rec.isolate_clipboard,
-            running_mode: if running { crate::tart_window::running(&rec.vm_name).map(|(_, m)| m) } else { None },
+            running_mode: process.map(|(_, m)| m),
+            running_pid: process.map(|(pid, _)| pid),
+            desktop_mode: rec.desktop_mode,
+            instance_key: self.instance_key(rec),
             snapshots: rec.snapshots.clone(),
             artifacts_dir: self
                 .paths

@@ -389,6 +389,34 @@ sys.exit(0)
     }
 
     #[test]
+    fn desktop_mode_is_persistent_and_never_restarts_on_save() {
+        let _lock = PATH_LOCK.lock().unwrap();
+        let env = TestEnv::new("save-mode");
+        let _path_guard = PathGuard::prepend(&env.bin_dir);
+        let mgr = env.open_manager(no_proxy_snap);
+        env.create_demo(&mgr);
+        let key = mgr.status("demo").unwrap().instance_key;
+        let mode = cabin_core::LaunchMode { native: true, isolate_audio: false, isolate_clipboard: false };
+        assert!(mgr.save_desktop_mode("demo", "stale", mode).is_err());
+        assert!(mgr.status("demo").unwrap().desktop_mode.is_none());
+        mgr.save_desktop_mode("demo", &key, mode).unwrap();
+        let reopened = env.open_manager(no_proxy_snap);
+        let state = reopened.status("demo").unwrap();
+        assert_eq!(state.desktop_mode, Some(mode));
+        assert!(!state.running && state.isolate_audio && state.isolate_clipboard);
+        mgr.start_with_guard("demo", false, 0, StartProxyGuardOptions::default()).unwrap();
+        let next = cabin_core::LaunchMode { isolate_audio: true, ..mode };
+        reopened.save_desktop_mode("demo", &key, next).unwrap();
+        let after = mgr.status("demo").unwrap();
+        assert!(after.running && after.isolate_audio && after.isolate_clipboard);
+        assert_eq!(after.desktop_mode, Some(next));
+        let blocked = env.open_manager(|| loopback_snap(7890, true, vec!["FlClash"]));
+        assert!(matches!(blocked.launch_desktop("demo", &key, next, Some(99), false, StartProxyGuardOptions::default()), Err(CabinError::ProxyStartupBlocked(_))));
+        assert!(mgr.launch_desktop("demo", &key, next, Some(99), false, StartProxyGuardOptions::default()).is_err());
+        assert!(mgr.status("demo").unwrap().running);
+    }
+
+    #[test]
     fn start_blocked_and_allowed_via_manager_and_mcp() {
         let _lock = PATH_LOCK.lock().expect("path lock");
         let env = TestEnv::new("start-guard");

@@ -251,18 +251,18 @@ export function CreateCabinModal({
               <label className="check-line">
                 <input
                   type="checkbox"
-                  checked={isolateAudio}
-                  onChange={(e) => setIsolateAudio(e.target.checked)}
+                  checked={!isolateAudio}
+                  onChange={(e) => setIsolateAudio(!e.target.checked)}
                 />
-                <span>后台默认隔离音频（取消会共享音频输入和输出，启动时生效）</span>
+                <span>自动任务启动时共享声音（扬声器和麦克风）</span>
               </label>
               <label className="check-line">
                 <input
                   type="checkbox"
-                  checked={isolateClipboard}
-                  onChange={(e) => setIsolateClipboard(e.target.checked)}
+                  checked={!isolateClipboard}
+                  onChange={(e) => setIsolateClipboard(!e.target.checked)}
                 />
-                <span>后台默认隔离剪贴板（启动时生效，与屏幕共享窗口开关独立）</span>
+                <span>自动任务启动时共享剪贴板（双向同步，可能泄露敏感内容）</span>
               </label>
             </div>
           )}

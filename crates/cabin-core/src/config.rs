@@ -250,6 +250,9 @@ pub struct CabinRecord {
     pub isolate_audio: bool,
     #[serde(default = "default_true")]
     pub isolate_clipboard: bool,
+    /// Manual desktop choices must never opt unattended CLI/MCP starts into sharing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_mode: Option<crate::LaunchMode>,
     /// 可选只读/读写共享目录挂载（格式 "tag:/host/path[:ro]"）
     #[serde(default)]
     pub mounts: Vec<String>,
@@ -286,6 +289,15 @@ pub struct Registry {
 }
 
 impl Registry {
+    // Serialise read-modify-write across GUI, CLI and MCP, including different cabins.
+    pub(crate) fn for_update(paths: &CabinPaths) -> Result<(fs::File, Self)> {
+        let lock = fs::File::open(&paths.root)?;
+        lock.try_lock().map_err(|_| CabinError::InvalidArgument(
+            "正在保存其他计算舱操作，请稍后重试。".into(),
+        ))?;
+        Ok((lock, Self::load(paths)?))
+    }
+
     pub fn load(paths: &CabinPaths) -> Result<Self> {
         let f = paths.registry_file();
         if !f.exists() {
@@ -409,6 +421,7 @@ mod tests {
                 vnc_password: "admin".into(),
                 isolate_audio: true,
                 isolate_clipboard: true,
+                desktop_mode: None,
                 mounts: vec![],
                 project: Some("demo".into()),
                 created_at: 1,

@@ -496,7 +496,7 @@ export function App() {
       const pass = cabin.vnc_password || "admin";
       notify(
         "ok",
-        `已拉起 macOS 屏幕共享接管窗口（账号 ${user} · 连接类型请选「标准」），可点右侧复制密码`,
+        `已打开屏幕共享（账号 ${user} · 连接类型请选「标准」），可点右侧复制密码`,
         {
           label: "复制密码",
           onClick: () => copyText(pass, "已复制接管密码"),
@@ -544,11 +544,11 @@ export function App() {
     }
   }
 
-  async function handleStartCabin(cabin: CabinStatus, mode?: LaunchMode) {
+  async function handleStartCabin(cabin: CabinStatus, mode: LaunchMode, restartPid?: number) {
     const runningOther = overview?.cabins.find(
       (c) => c.running && c.name !== cabin.name
     );
-    const needSwitch = activeCount >= maxActive && !!runningOther;
+    const needSwitch = !restartPid && activeCount >= maxActive && !!runningOther;
 
     const executeStart = async (allowProxyRisk: boolean) => {
       setBusyKey(`start-${cabin.name}`);
@@ -557,6 +557,8 @@ export function App() {
         await invoke("start_cabin", {
           name: cabin.name,
           autoSwitch: needSwitch,
+          instance: cabin.instance_key,
+          restartPid,
           mode,
           allowProxyRisk,
         });
@@ -580,6 +582,7 @@ export function App() {
           });
           return;
         }
+        await loadOverview(true);
         notify("err", String(e));
       } finally {
         setBusyKey(null);
@@ -844,6 +847,17 @@ export function App() {
               }
             }}
             onStart={(mode) => void handleStartCabin(activeCabin, mode)}
+            onSaveMode={(mode) => void runAction(`settings-${activeCabin.name}`, async () => {
+              await invoke("save_desktop_mode", { name: activeCabin.name, instance: activeCabin.instance_key, mode });
+              notify("ok", "已保存下次启动设置");
+            })}
+            onRestart={(mode) => setConfirmDialog({
+              title: `重启「${activeCabin.name}」并应用设置？`,
+              description: "重启会中断正在执行的任务，未保存的内容可能丢失。请先保存工作。",
+              detail: [mode.native ? "打开窗口" : "后台运行", mode.isolate_audio ? "声音隔离" : "共享扬声器和麦克风", mode.isolate_clipboard ? "剪贴板隔离" : "双向共享剪贴板"].join(" · "),
+              confirmLabel: "确认重启", danger: true,
+              onConfirm: () => void handleStartCabin(activeCabin, mode, activeCabin.running_pid ?? undefined),
+            })}
             onFocusNative={() => void runAction(`desktop-${activeCabin.name}`, async () => {
               await invoke("focus_native_window", { name: activeCabin.name });
             })}

@@ -114,6 +114,11 @@ SH
   [[ -n "$tab" ]] || { echo '❌ 未找到运行舱标签'; exit 1; }
   agent-desktop click "$tab" >/dev/null
   sleep 10
+  if "$cli" status "$target" --json | jq -e '.running_mode.native == true' >/dev/null; then
+    agent-desktop snapshot --window-id "$wid" --compact | jq -e '
+      ([..|objects|select(.role=="button" and .name=="接管")]|length)==2 and
+      (any(..|strings;contains("原生窗口") or contains("Tart 原生"))|not)' >/dev/null
+  fi
   if [[ -s "$tmp/attempts" ]]; then echo '❌ 空闲或启动时尝试了舱内截图'; exit 1; fi
   after=$(cache_state)
   [[ "$before" == "$after" ]]
@@ -657,7 +662,7 @@ def walk(n):
 walk(d["data"]["tree"])
 joined = " | ".join(names)
 assert "直接接管" not in joined, f"发现已废弃的内嵌直接接管残留文案: {joined}"
-for expected in ["新建计算舱", "Agent 与 MCP", "宿主机环境", "手动接管凭据（macOS 屏幕共享）", "使用指南", "手动接管", "剪贴板"]:
+for expected in ["新建计算舱", "Agent 与 MCP", "宿主机环境", "屏幕共享账号与密码", "使用指南", "手动接管", "剪贴板", "共享声音", "共享剪贴板", "打开窗口"]:
     assert expected in joined, f"missing expected UI element '{expected}' in: {joined}"
 print(f"    ✅ WKWebView 无障碍树存活，共检测 {len(names)} 个控件（含接管凭据与分层使用指南）")
 PY

@@ -277,10 +277,15 @@ async function auditManualPreview(cdp) {
           return snapshot;
         }
         if (cmd === 'get_cabin_network') return { online: true };
+        if (cmd === 'save_desktop_mode') {
+          if (args.instance !== guest.instance_key) throw Error('wrong VM');
+          guest.desktop_mode = args.mode;
+        }
         if (cmd === 'stop_cabin' || cmd === 'start_cabin') {
           if (args.name !== 'demo') throw Error('wrong lifecycle target');
           guest.running = cmd === 'start_cabin';
           guest.running_mode = args.mode ?? null;
+          if (guest.running) { guest.desktop_mode = args.mode; guest.running_pid = 71; guest.instance_key = 'vm-1'; }
           return structuredClone(guest);
         }
         if (cmd === 'read_cached_thumb' && window.holdRead) {
@@ -575,12 +580,12 @@ async function auditManualPreview(cdp) {
   assert.ok(await run(`calls.includes('stop_cabin') && !!lifecycleButton('启动计算舱')`));
   assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('已停止') && !document.querySelector('.hero-thumb-img')`));
   await step(`window.holdRead = true; lifecycleButton('启动计算舱').click()`);
-  assert.ok(await run(`!!lifecycleButton('原生窗口启动') && !calls.includes('start_cabin') && !document.querySelector('.modal input[type=checkbox]:checked')`));
+  assert.ok(await run(`!!lifecycleButton('启动并接管') && !calls.includes('start_cabin') && !document.querySelector('.modal input[type=checkbox]:checked')`));
   assert.ok(await run(`Array.from(document.querySelectorAll('.modal label, .modal button')).every(e => {
     const r=e.getBoundingClientRect(); return r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight && e.scrollWidth<=e.clientWidth+1;
   })`));
   await step(`document.querySelector('.modal input[type=checkbox]').click()`);
-  await step(`lifecycleButton('原生窗口启动').click()`);
+  await step(`lifecycleButton('启动并接管').click()`);
   assert.deepEqual(await run('guest.running_mode'), {native:true, isolate_audio:false, isolate_clipboard:true});
   assert.ok(await run(`calls.includes('start_cabin') && !!lifecycleButton('停止')`));
   assert.equal(await run('resumeReads.length'), 2);
@@ -594,10 +599,25 @@ async function auditManualPreview(cdp) {
   assert.ok(await run(`!!document.querySelector('.viewport-standby') && !document.querySelector('.hero-thumb-img') && !document.querySelector('.toast.err')`));
   assert.equal(await captures(), 8, '重建同名舱不触发截图');
   const shares = await run(`calls.filter(x=>x==='open_cabin_desktop').length`);
-  await step(`lifecycleButton('显示原生窗口').click()`);
-  assert.equal(await run(`calls.filter(x=>x==='focus_native_window').length`), 1);
+  for (const [index, selector] of ['.topbar', '.viewport-hud'].entries()) {
+    const button = `Array.from(document.querySelectorAll('${selector} button')).find(b => b.textContent.trim() === '接管')`;
+    assert.ok(await run(`!!(${button}) && !/原生窗口|Tart/.test((${button}).title)`));
+    await step(`(${button}).click()`);
+    assert.equal(await run(`calls.filter(x=>x==='focus_native_window').length`), index + 1);
+  }
   assert.equal(await run(`calls.filter(x=>x==='open_cabin_desktop').length`), shares);
-  await step(`guest.preview_isolated = true; window.cached = picture('png',123); syncCabin({})`);
+  // desktopModeControls: live and next launch must remain independent.
+  await step(`window.toggleSetting = label => document.querySelector('[role=switch][aria-label="'+label+'"]').click(); toggleSetting('共享剪贴板')`);
+  assert.ok(await run(`!guest.desktop_mode.isolate_clipboard && guest.running_mode.isolate_clipboard && !!lifecycleButton('重启并应用')`));
+  await step(`lifecycleButton('重启并应用').click()`);
+  assert.ok(await run(`!!lifecycleButton('确认重启') && document.body.innerText.includes('未保存')`));
+  await step(`lifecycleButton('取消').click(); lifecycleButton('剪贴板').click()`);
+  assert.ok(await run(`document.querySelector('.guide-card').innerText.includes('当前已隔离')`));
+  await step(`lifecycleButton('恢复当前设置').click()`);
+  assert.ok(await run(`guest.desktop_mode.isolate_clipboard && !lifecycleButton('重启并应用')`));
+  await step(`window.failNext='save_desktop_mode'; toggleSetting('共享声音')`);
+  assert.ok(await run(`!guest.desktop_mode.isolate_audio && document.querySelector('.toast.err') && calls.filter(c=>c==='start_cabin').length===1`));
+  await step(`lifecycleButton('手动接管').click(); guest.preview_isolated = true; window.cached = picture('png',123); syncCabin({})`);
   assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('升级 CLI') && !document.querySelector('.hero-thumb-img')`));
   assert.equal(await captures(), 8);
   await step(`guest.preview_id = 'older'; guest.preview_path = 'demo.png'; window.cached = picture('png',231); window.holdRead = true; syncCabin({})`);

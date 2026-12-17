@@ -71,7 +71,9 @@ export interface CabinWorkspaceProps {
   pinHudForPreview?: boolean;
   onTabChange: (tab: InspectorTab) => void;
   onDismissBanner: () => void;
-  onStart: (mode?: LaunchMode) => void;
+  onStart: (mode: LaunchMode) => void;
+  onSaveMode: (mode: LaunchMode) => void;
+  onRestart: (mode: LaunchMode) => void;
   onFocusNative: () => void;
   onStop: () => void;
   onToggleLiveTile: () => void;
@@ -91,30 +93,37 @@ export interface CabinWorkspaceProps {
   onCopyText?: (text: string, label: string) => void;
 }
 
+function nextMode(cabin: CabinStatus): LaunchMode {
+  return cabin.desktop_mode ?? {
+    native: cabin.running_mode?.native ?? true, isolate_audio: true, isolate_clipboard: true,
+  };
+}
+
 export function LaunchSheet({ cabin, onStart, onClose }: Pick<CabinWorkspaceProps, "cabin" | "onStart"> & { onClose: () => void }) {
-  const [native, setNative] = useState(true);
-  const [audio, setAudio] = useState(false);
-  const [clipboard, setClipboard] = useState(false);
+  const saved = nextMode(cabin);
+  const [native, setNative] = useState(saved.native);
+  const [audio, setAudio] = useState(!saved.isolate_audio);
+  const [clipboard, setClipboard] = useState(!saved.isolate_clipboard);
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="启动选项" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div className="modal-title">启动 {cabin.name}</div>
-          <div className="modal-sub">仅本次生效，不更改自动化默认值。更换模式需要停舱后再启动。</div>
+          <div className="modal-sub">下次从这里启动时会记住你的选择。自动任务仍使用各自的启动设置。</div>
         </div>
         <div className="modal-body">
-          <label className="check-line"><input type="radio" name="launch-mode" checked={native} onChange={() => setNative(true)} />原生窗口 · 直接操作，不走屏幕共享</label>
-          <label className="check-line"><input type="radio" name="launch-mode" checked={!native} onChange={() => setNative(false)} />后台无窗 · 适合 Agent 独立工作</label>
-          <label className="check-line"><input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} />共享音频 · 输出到宿主机，同时配置麦克风输入</label>
+          <label className="check-line"><input type="radio" name="launch-mode" checked={native} onChange={() => setNative(true)} />打开窗口，手动操作</label>
+          <label className="check-line"><input type="radio" name="launch-mode" checked={!native} onChange={() => setNative(false)} />后台运行，不打开窗口</label>
+          <label className="check-line"><input type="checkbox" checked={audio} onChange={(e) => setAudio(e.target.checked)} />共享音频 · 使用这台 Mac 的扬声器和麦克风</label>
           <label className="check-line"><input type="checkbox" checked={clipboard} onChange={(e) => setClipboard(e.target.checked)} />共享剪贴板 · 双向同步，可能包含敏感内容</label>
-          <div className="modal-sub">未勾选的设备保持隔离。剪贴板共享需要舱内 Guest Agent。</div>
+          <div className="modal-sub">未勾选的项目保持隔离。共享剪贴板需要舱内安装同步工具。</div>
         </div>
         <div className="modal-foot">
           <button className="btn" onClick={onClose}>取消</button>
           <button className="btn btn-primary" onClick={() => {
             onClose();
             onStart({ native, isolate_audio: !audio, isolate_clipboard: !clipboard });
-          }}>{native ? "原生窗口启动" : "后台启动"}</button>
+          }}>{native ? "启动并接管" : "后台启动"}</button>
         </div>
       </div>
     </div>
@@ -148,6 +157,8 @@ export function CabinWorkspace({
   onTabChange,
   onDismissBanner,
   onStart,
+  onSaveMode,
+  onRestart,
   onFocusNative,
   onStop,
   onToggleLiveTile,
@@ -172,11 +183,19 @@ export function CabinWorkspace({
   const [termHistoryIdx, setTermHistoryIdx] = useState(-1);
   const [showVncPassword, setShowVncPassword] = useState(false);
   const [launchFor, setLaunchFor] = useState<string | null>(null);
-  const mode = cabin.running_mode;
+  const mode = cabin.running ? cabin.running_mode : null;
+  const saved = nextMode(cabin);
+  const changes = [
+    ['native', '打开窗口', '开启后可直接接管，关闭后在后台运行。'],
+    ['isolate_audio', '共享声音', '同时使用这台 Mac 的扬声器和麦克风。'],
+    ['isolate_clipboard', '共享剪贴板', '双向同步可能覆盖或泄露敏感内容，需舱内同步工具。'],
+  ] as const;
+  const pending = mode && changes.some(([key]) => saved[key] !== mode[key]);
+  const canRestart = cabin.running_pid && cabin.desktop_mode;
   const native = mode?.native === true;
   const openDesktop = native ? onFocusNative : onOpenSystemScreenSharing;
-  const openTitle = native ? "显示此舱的 Tart 原生窗口" : "通过 macOS 系统屏幕共享接管桌面";
-  const openLabel = native ? "显示原生窗口" : "屏幕共享";
+  const openTitle = native ? "回到计算舱，接管桌面" : "通过屏幕共享操作计算舱";
+  const openLabel = native ? "接管" : "屏幕共享";
   const termScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -210,7 +229,7 @@ export function CabinWorkspace({
   return (
     <>
       {launchFor === cabin.name && !cabin.running && (
-        <LaunchSheet cabin={cabin} onClose={() => setLaunchFor(null)} onStart={onStart} />
+        <LaunchSheet key={cabin.instance_key} cabin={cabin} onClose={() => setLaunchFor(null)} onStart={onStart} />
       )}
       <header className="topbar" data-tauri-drag-region>
         <div className="topbar-left">
@@ -385,7 +404,7 @@ export function CabinWorkspace({
                 <div className="viewport-standby">
                   <div className="standby-title">计算舱正在运行</div>
                   <div className="standby-sub">
-                    {native ? "点击「显示原生窗口」直接操作，不经过屏幕共享。" : "本次未检测到原生窗口。可使用屏幕共享，或停止后以原生窗口启动。"}
+                    {native ? "点「接管」即可操作舱内桌面。" : "可用「屏幕共享」操作桌面。下次启动时选「打开窗口」即可直接接管。"}
                     {cabin.preview_isolated && " 此舱不接收旧版截图，请升级 CLI 并重启旧 MCP，或点「截图一次」。"}
                   </div>
                 </div>
@@ -396,7 +415,7 @@ export function CabinWorkspace({
                 <div className="standby-sub">
                   {activeCount >= maxActive && runningOtherName
                     ? `当前宿主机活跃配额已满（${runningOtherName} 运行中）。切换前需确认停止旧舱。`
-                    : "启动时可选原生窗口手动操作，或后台无窗运行。"}
+                    : "启动时可以选择手动操作或后台运行。"}
                 </div>
                 <button
                   type="button"
@@ -511,6 +530,30 @@ export function CabinWorkspace({
 
           {tab === "overview" && (
             <>
+              <section className="group-card sharing-settings" aria-label="下次启动设置">
+                <div className="group-row">
+                  <span className="group-row-label">下次从这里启动
+                    <span className="group-row-hint">
+                      {!cabin.running ? '更改自动保存，不影响自动任务的启动设置。' : !mode ? '未能确认运行参数。更改只在下次启动时生效。' : pending ? (canRestart ? '设置已保存，当前运行不变。可稍后重启再生效。' : '下次启动设置与当前不同。更改开关不会打断任务。') : '更改自动保存，重启计算舱后生效。'}
+                    </span>
+                  </span>
+                  {pending && <span className="group-row-value">
+                    {canRestart && <button className="btn btn-sm" disabled={isBusy} onClick={() => onRestart(saved)}>重启并应用</button>}
+                    <button className="btn btn-sm" disabled={isBusy} onClick={() => onSaveMode(mode)}>{cabin.desktop_mode ? '恢复当前设置' : '记住当前设置'}</button>
+                  </span>}
+                </div>
+                {changes.map(([key, label, hint]) => {
+                  const checked = key === 'native' ? saved.native : !saved[key];
+                  const current = mode && (key === 'native' ? mode.native : !mode[key]);
+                  return <div key={key} className="group-row">
+                    <span className="group-row-label">{label}<span className="group-row-hint" id={`hint-${key}`}>{hint}</span></span>
+                    <span className="group-row-value">
+                      {mode && current !== checked && <span className="status-tag warn">当前{current ? '开启' : '关闭'}</span>}
+                      <button type="button" role="switch" className="sharing-toggle" aria-label={label} aria-describedby={`hint-${key}`} aria-checked={checked} disabled={isBusy} onClick={() => onSaveMode({ ...saved, [key]: !saved[key] })} />
+                    </span>
+                  </div>;
+                })}
+              </section>
               <div className="group-card">
                 <div className="group-row">
                   <span className="group-row-label">虚拟实例与使用场景</span>
@@ -557,11 +600,10 @@ export function CabinWorkspace({
                 </div>
                 <div className="group-row">
                   <span className="group-row-label">
-                    手动接管凭据（macOS 屏幕共享）
+                    屏幕共享账号与密码
                     <span className="group-row-hint">
-                      {cabin.vnc_url
-                        ? `${cabin.vnc_url} · 弹窗认证填下方凭据，类型选「标准」`
-                        : "仅用于系统屏幕共享，Tart 原生窗口不需要此密码"}
+                      {native ? "点「接管」无需输入此密码。" : "仅在屏幕共享提示登录时使用，连接类型选「标准」。"}
+                      {cabin.vnc_url && ` ${cabin.vnc_url}`}
                     </span>
                   </span>
                   <span className="group-row-value cred-value-wrap">
@@ -597,7 +639,7 @@ export function CabinWorkspace({
                         type="button"
                         className="btn btn-sm"
                         onClick={() =>
-                          onCopyText(vncPassword, "已复制接管密码")
+                          onCopyText(vncPassword, "已复制屏幕共享密码")
                         }
                       >
                         <IconCopy size={11} />
@@ -619,14 +661,11 @@ export function CabinWorkspace({
                 </div>
                 <div className="group-row">
                   <span className="group-row-label">
-                    {cabin.running ? "本次启动 · 实际配置" : "后台默认配置"}
-                    <span className="group-row-hint">
-                      窗口、声音和剪贴板只在启动时生效。更改前先保存工作，停止后重新启动。
-                    </span>
+                    {cabin.running ? "当前运行设置" : "自动任务启动设置"}
                   </span>
                   <span className="group-row-value">
                     {cabin.running && !mode ? "未能确认运行参数" : <>
-                      {native ? "原生窗口" : "后台无窗"} · {(mode ?? cabin).isolate_audio ? "音频隔离" : "共享音频（输入和输出）"} ·{" "}
+                      {native ? "窗口运行" : "后台运行"} · {(mode ?? cabin).isolate_audio ? "音频隔离" : "共享音频（输入和输出）"} ·{" "}
                       {(mode ?? cabin).isolate_clipboard ? (native ? "剪贴板隔离" : "后台剪贴板隔离") : "共享剪贴板"}
                     </>}
                   </span>
@@ -651,15 +690,10 @@ export function CabinWorkspace({
                 </div>
               </div>
 
-              {native ? (
-                <section className="guide-card" aria-label="原生窗口使用指南">
-                  <div className="guide-title">手动接管使用指南 · 原生窗口无需屏幕共享</div>
-                  <p className="guide-step-desc">点「显示原生窗口」回到当前桌面。暂时不用时请最小化，避免关窗中断舱内任务。</p>
-                  <p className="guide-step-desc">{mode.isolate_clipboard ? "剪贴板已隔离，请用收件箱传文件。" : "剪贴板已允许共享，需要舱内 Guest Agent 支持。"}</p>
-                </section>
-              ) : mode && (
-                <ClipboardGuideCard
-                  isolateClipboard={mode.isolate_clipboard}
+              <ClipboardGuideCard
+                  key={cabin.instance_key}
+                  native={native}
+                  isolateClipboard={mode?.isolate_clipboard}
                   running={cabin.running}
                   sshUser={sshUser}
                   vncPassword={vncPassword}
@@ -667,7 +701,6 @@ export function CabinWorkspace({
                   onOpenArtifacts={onOpenArtifacts}
                   onCopyText={onCopyText}
                 />
-              )}
             </>
           )}
 

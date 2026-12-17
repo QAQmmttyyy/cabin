@@ -101,6 +101,8 @@ const baseArgs: CabinWorkspaceProps = {
   onTabChange: noop,
   onDismissBanner: noop,
   onStart: noop,
+  onSaveMode: noop,
+  onRestart: noop,
   onFocusNative: noop,
   onStop: noop,
   onToggleLiveTile: noop,

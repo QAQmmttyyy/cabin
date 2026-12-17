@@ -141,11 +141,24 @@ async fn check_start_proxy_risk(name: String) -> Result<PreStartAssessment, Stri
 }
 
 #[tauri::command]
+async fn save_desktop_mode(name: String, instance: String, mode: cabin_core::LaunchMode) -> Result<(), String> {
+    run_blocking(move || {
+        let mgr = open_manager()?;
+        let result = mgr.save_desktop_mode(&name, &instance, mode);
+        mgr.record_activity("desktop", "save_desktop_mode", Some(&name), result.is_ok(), 0,
+            if result.is_ok() { "已保存下次启动设置" } else { "未能保存启动设置" });
+        result.map_err(|e| e.to_string())
+    }).await
+}
+
+#[tauri::command]
 async fn start_cabin(
     name: String,
     auto_switch: bool,
     allow_proxy_risk: Option<bool>,
-    mode: Option<cabin_core::LaunchMode>,
+    mode: cabin_core::LaunchMode,
+    instance: String,
+    restart_pid: Option<i32>,
 ) -> Result<CabinStatus, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
@@ -158,10 +171,10 @@ async fn start_cabin(
         } else {
             StartProxyGuardOptions::from_env()
         };
-        let res = mgr.start_with_mode(&name, auto_switch, 90, guard, mode);
+        let res = mgr.launch_desktop(&name, &instance, mode, restart_pid, auto_switch, guard);
         mgr.record_activity(
             "desktop",
-            "start",
+            if restart_pid.is_some() { "restart" } else { "start" },
             Some(&name),
             res.is_ok(),
             t0.elapsed().as_millis() as u64,
@@ -944,6 +957,7 @@ pub fn run() {
             create_cabin,
             check_start_proxy_risk,
             start_cabin,
+            save_desktop_mode,
             stop_cabin,
             snapshot_cabin,
             rollback_cabin,

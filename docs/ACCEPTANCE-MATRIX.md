@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`77` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`79` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -91,3 +91,5 @@
 | REQ-075 | 窗口模式 | 按目标 VM 识别本次真实启动参数，原生/后台与声音、剪贴板三者独立 | `crates/cabin-core/src/tart_window.rs` | `crates/cabin-core/src/tart_window.rs::native_flags_are_independent_and_vm_specific` | unit | covered |
 | REQ-076 | 窗口模式 | 原生启动复用配额与代理保护、本次共享不污染下次后台启动，运行时拒绝伪热切换 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::check_native_launch` | integration | covered |
 | REQ-077 | 窗口模式 | 桌面启动选项默认隔离，实时状态显示来自运行实例，不能将未知状态报为已隔离 | `desktop/src/components/CabinWorkspace.tsx` | `desktop/tests/ui.test.mjs::LaunchSheet` | ui | covered |
+| REQ-078 | 窗口模式 | 桌面设置持久化，不影响自动启动或打断当前任务；拒绝过期实例、未授权代理风险与错误进程 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::desktop_mode_is_persistent_and_never_restarts_on_save` | integration | covered |
+| REQ-079 | 窗口模式 | 两处接管和指南按真实状态展示；切换保存、重启取消、撤销与失败恢复 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::toggleSetting` | ui | covered |
