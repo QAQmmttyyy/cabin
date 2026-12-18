@@ -92,7 +92,7 @@ if grep -q '参数错误' "$t/ax"; then exit 1; fi
 touch "$t/enabled"; press '实时画面'; wait_count connected 1; expect '退出实时画面'
 if grep -Eq '开启实时画面失败|尚未开启屏幕共享' "$t/ax"; then echo '❌ 重试成功后仍显示失败'; exit 1; fi
 swiftc -parse-as-library "$root/scripts/check_proxy_dialog.swift" -o "$t/capture"
-"$t/capture" "${wid#w-}" "$pid" "$out/live-view.png" --window-only
+"$t/capture" "${wid#w-}" "$pid" "$out/live-view.png" --srgb-window
 # signedLiveView: same-name replacement, explicit exit, and navigation all close the guest stream.
 jq '.cabins.view.created_at+=1' "$t/.cabin/registry.json" > "$t/new"; mv "$t/new" "$t/.cabin/registry.json"
 wait_count closed 1; press '实时画面'; wait_count connected 2; press '退出实时画面'; wait_count closed 2

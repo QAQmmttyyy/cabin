@@ -19,6 +19,7 @@ import ScreenCaptureKit
         let config = SCStreamConfiguration()
         config.width = 2360
         config.height = 1560
+        if args.last == "--srgb-window" { config.colorSpaceName = CGColorSpace.sRGB }
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
         let image = try await SCScreenshotManager.captureImage(
@@ -26,7 +27,7 @@ import ScreenCaptureKit
         let pixels = NSBitmapImageRep(cgImage: image)
         try pixels.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[3]))
 
-        if args.count == 5 && args[4] == "--window-only" { return }
+        if args.count == 5 && ["--window-only", "--srgb-window"].contains(args[4]) { return }
 
         // The upper half of the centered sheet covers the black VM preview.
         // Check both sides independently, allowing for text and antialiasing.
