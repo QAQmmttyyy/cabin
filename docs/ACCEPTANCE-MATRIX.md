@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`134` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`135` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -148,3 +148,4 @@
 | REQ-132 | 桌面隐私 | 本地画面桥接限定一次连接，拒绝无凭证连接，退出时回收已建立的客体连接 | `desktop/src-tauri/src/vnc_proxy.rs` | `desktop/src-tauri/src/vnc_proxy.rs::close_active_stream` | integration | covered |
 | REQ-133 | 桌面隐私 | 隐藏后拒绝迟到的实时会话，不再加载旧画面 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::lateView` | DOM | covered |
 | REQ-134 | 桌面隐私 | 签名应用实测合成 RFB 画面，同名重建、退出画面、导航和关窗断开 | `desktop/src-tauri/src/lib.rs` | `scripts/test-live-view.sh::signedLiveView` | live | covered |
+| REQ-135 | 版本交付 | Apple Silicon 标准盘只读挂载，核签名、版本、命令行副本一致、许可和空目录首装；正式模式另验 Apple 票据 | `scripts/package-macos.sh` | `scripts/test-release-dmg.sh::signedDiskImage` | live | covered |

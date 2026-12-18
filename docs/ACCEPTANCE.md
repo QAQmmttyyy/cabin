@@ -11,12 +11,17 @@
 | **Tier 1 · 快速全量门禁** | `./scripts/verify.sh` | 分钟级 | 每次 commit / push（pre-push hook 强制） | 静态红线、Clippy 零警告、Rust 单测、前端逻辑单测、TS/Vite/Storybook 构建、全状态 DOM 几何防裁切审计、CLI 沙箱集成测试、MCP 契约测试、RTM 棘轮门禁 |
 | **Tier 2 · 免截图连续性** | `python3 scripts/test-mcp-continuity.py "$HOME/.local/bin/cabin" <运行中的舱名>` | ~55s | 调整 SSH、超时、执行与审计后 | 独立 MCP 连接先执行限时 sleep，随后连续 13 次核对返回值、失败记录、实例、网络和预览版本；不启停或切换计算舱，不申请录屏权限。 |
 | **Tier 2 · 实机通信门禁** | `./scripts/verify.sh --live [cabin]` | 含 Tier 1 | 改动 SSH / 网络 / MCP 视觉 / 审计流后 | SSH ControlMaster 复用延迟 (<250ms)、命令超时熔断 (exit 124)、外网连通性与代理状态、MCP `cabin_screenshot` JPEG 图像契约、审计事件端到端落盘回读 |
+| **Tier 3 · 标准安装盘** | `bash scripts/test-release-dmg.sh /绝对路径/Cabin-0.2.1-macos-arm64.dmg` | 秒级 | 正式发布前和公开下载后 | 默认验证装订、公证和 Gatekeeper；仅本地候选可显式加 `--candidate`，不能作为正式通过。两种模式均只读挂载、验签、比对内置与独立 CLI、检查许可及空目录首装。 |
 | **Tier 3 · 首装与升级** | `bash scripts/test-first-run-ui.sh /Applications/Cabin.app /tmp/cabin-ui-verify --check-update --plan-image --exercise-pull --check-expiry` | 分钟级 | 首装、更新、登录、切舱或审计变更后 | 隔离 HOME、签名应用、GitHub 与 GHCR 真实元数据；用受控驱动验下载取消及切舱。不会实际安装 Homebrew 依赖、下载磁盘层、授权或启动新舱。 |
 | **Tier 3 · 只读实时画面** | `bash scripts/test-live-view.sh /Applications/Cabin.app /tmp/cabin-ui-verify` | 分钟级 | 实时流、授权、窗口生命周期变更后 | 仅绑定回环 5900，端口被占用时停止。验合成 RFB 图像像素、四种断连和不代授权；不访问真实计算舱画面。 |
 | **Tier 3 · 桌面 UI 冒烟门禁** | `./scripts/verify.sh --ui` | 含 Tier 1 | 改动桌面界面、签名打包安装后 | `codesign --verify --deep --strict`、窗口存活、全视图无障碍树遍历与交互（主工作台/活动日志/快照/体检/终端/Agent与MCP/宿主机环境/新建弹窗）、截图取证 |
 | **Tier 4 · 全状态视觉与 RTM 治理** | `docs/ACCEPTANCE-MATRIX.md` + `npm run storybook` | 实时 | 任意需求增改前后 | Story 双视口检查、生产工作台交互与 RTM 逐项追踪。实际数量以 `audit_ui_layout.mjs`、`check_acceptance_ratchet.py` 本轮结果为准；有证据入口不等同于本轮已执行所有实机场景。 |
 
 ---
+
+### 生成本地标准候选安装盘（维护者）
+
+在独立的 `git archive` 导出目录中，先按 README 用 `--locked` 构建 CLI (`cargo build --locked --release --bin cabin`) 和桌面包。设置 `RUSTFLAGS` 将主目录和导出目录（含真实物理路径）映射到 `/build` 和 `/src`。再运行 `bash scripts/package-macos.sh /绝对路径/新输出目录`。脚本对两套锁文件读取 macOS 依赖，生成许可及源码链接，使用维护者 Developer ID 依次签名 CLI、应用、安装盘，不改本机安装、不提交 Apple、不上传。依赖工作区缺少正文的例外：objc2 系列用[上游工作区声明](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md)；alloc-stdlib 0.3.0 使用与 [上游许可](https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE) 相同的同仓库 alloc-no-stdlib 3.0.0 正文。升级依赖时重核。公证后须装订应用并重新封盘、签名、公证、装订磁盘映像，最终文件必须跑默认正式模式。
 
 ## 二、核心验收红线（严禁回退）
 
