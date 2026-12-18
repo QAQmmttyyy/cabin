@@ -55,7 +55,12 @@ impl CabinPaths {
     }
 
     pub fn ssh_control_socket(&self, name: &str) -> PathBuf {
-        self.sockets_dir().join(format!("{name}.sock"))
+        // Never reuse a ControlMaster opened before host verification existed.
+        self.sockets_dir().join(format!("{name}.verified.sock"))
+    }
+
+    pub fn known_hosts(&self, name: &str) -> PathBuf {
+        self.root.join("known_hosts").join(name)
     }
 
     pub fn events_log(&self) -> PathBuf {

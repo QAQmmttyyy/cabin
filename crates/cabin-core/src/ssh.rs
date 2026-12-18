@@ -1,6 +1,8 @@
 use crate::error::{CabinError, Result};
 use serde::Serialize;
+use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -14,6 +16,7 @@ pub struct SshTarget {
     pub forward_agent: bool,
     /// SSH ControlMaster 复用套接字路径（将高频命令延迟从 ~400ms 降至 ~25ms）
     pub control_path: Option<PathBuf>,
+    pub known_hosts: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -23,13 +26,87 @@ pub struct ExecOutput {
     pub stderr: String,
 }
 
+// OpenSSH parses each -o value again, even when passed without a shell.
+fn config_path(path: &Path) -> Result<String> {
+    let path = path.to_str().ok_or_else(|| CabinError::InvalidArgument("SSH 路径不是有效文本".into()))?;
+    if path.contains(['\n', '\r', '"', '\\']) || path.contains("${") {
+        return Err(CabinError::InvalidArgument("SSH 路径包含不能安全传递的字符".into()));
+    }
+    Ok(format!("\"{}\"", path.replace('%', "%%")))
+}
+
+fn check_identity(code: Option<i32>, stderr: &str) -> Result<()> {
+    if code == Some(255) && (stderr.contains("Host key verification failed") || stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")) {
+        return Err(CabinError::HostIdentity);
+    }
+    Ok(())
+}
+
 impl SshTarget {
-    fn base_args(&self, connect_timeout_secs: u64, allow_multiplex: bool) -> Vec<String> {
+    // A first contact records only the public host key. No credentials, agent,
+    // payload or forwarding until a strict second connection verifies the pin.
+    fn ensure_pin(&self) -> Result<Vec<u8>> {
+        let pin = &self.known_hosts;
+        let dir = pin.parent().ok_or(CabinError::HostIdentity)?;
+        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        if !dir.symlink_metadata()?.is_dir() { return Err(CabinError::HostIdentity); }
+        let read_pin = || {
+            let meta = pin.symlink_metadata()?;
+            if !meta.is_file() || meta.len() > 16384 { return Err(CabinError::HostIdentity); }
+            let bytes = fs::read(pin)?;
+            if !bytes.starts_with(b"cabin ") { return Err(CabinError::HostIdentity); }
+            Ok(bytes)
+        };
+        match pin.symlink_metadata() {
+            Ok(_) => return read_pin(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+        let tmp = pin.with_extension(format!("{}.{nonce}.tmp", std::process::id()));
+        let path = config_path(&tmp)?;
+        fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let result = (|| {
+            // A server normally refuses 'none' authentication after key exchange.
+            let mut child = Command::new("ssh").args(["-F", "/dev/null", "-S", "none", "-o", "BatchMode=yes",
+                "-o", "ConnectTimeout=3", "-o", "PreferredAuthentications=none", "-o", "IdentityAgent=none",
+                "-o", "HostKeyAlias=cabin", "-o", "GlobalKnownHostsFile=none", "-o", "StrictHostKeyChecking=accept-new",
+                "-o", &format!("UserKnownHostsFile={path}"), &format!("{}@{}", self.user, self.host), "true"])
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while child.try_wait()?.is_none() {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(CabinError::HostUnavailable);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !fs::read(&tmp)?.starts_with(b"cabin ") { return Err(CabinError::HostUnavailable); }
+            // Publish once, never replace a concurrent winner. Both callers
+            // subsequently verify against the same file, not their own sample.
+            match fs::hard_link(&tmp, pin) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                other => other?,
+            }
+            read_pin()
+        })();
+        let _ = fs::remove_file(tmp);
+        result
+    }
+
+    pub(crate) fn base_args(&self, connect_timeout_secs: u64, allow_multiplex: bool) -> Result<Vec<String>> {
+        if self.user.is_empty() || self.user.starts_with('-') || self.user.contains(['@', ':', '\n', '\r']) || self.host.parse::<std::net::IpAddr>().is_err() {
+            return Err(CabinError::InvalidArgument("请检查计算舱登录账号和地址。".into()));
+        }
+        let pin = self.ensure_pin()?;
         let mut args = vec![
-            "-o".into(),
-            "StrictHostKeyChecking=no".into(),
-            "-o".into(),
-            "UserKnownHostsFile=/dev/null".into(),
+            "-F".into(), "/dev/null".into(),
+            "-o".into(), "StrictHostKeyChecking=yes".into(),
+            "-o".into(), "HostKeyAlias=cabin".into(),
+            "-o".into(), "GlobalKnownHostsFile=none".into(),
+            "-o".into(), "UpdateHostKeys=no".into(),
+            "-o".into(), format!("UserKnownHostsFile={}", config_path(&self.known_hosts)?),
             "-o".into(),
             "LogLevel=ERROR".into(),
             "-o".into(),
@@ -42,39 +119,45 @@ impl SshTarget {
             "ServerAliveCountMax=3".into(),
         ];
         if allow_multiplex && !self.forward_agent {
-            if let Some(cp) = &self.control_path {
-                if let Some(parent) = cp.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+            if let Some(base) = &self.control_path {
+                use sha2::{Digest, Sha256};
+                // A multiplexed session bypasses the SSH handshake. Bind the
+                // socket to the verified key, destination and login identity.
+                let digest = Sha256::new().chain_update(pin).chain_update(format!("{}@{}:{:?}", self.user, self.host, self.key)).finalize();
+                let id = u64::from_be_bytes(digest[..8].try_into().unwrap());
+                let cp = base.with_extension(format!("{id:016x}.sock"));
+                // Leave room for OpenSSH's temporary suffix on Darwin.
+                if cp.as_os_str().len() < 85 {
+                    args.extend(["-o".into(), "ControlMaster=auto".into(),
+                        "-o".into(), format!("ControlPath={}", config_path(&cp)?),
+                        "-o".into(), "ControlPersist=600".into()]);
                 }
-                args.push("-o".into());
-                args.push("ControlMaster=auto".into());
-                args.push("-o".into());
-                args.push(format!("ControlPath={}", cp.display()));
-                args.push("-o".into());
-                args.push("ControlPersist=600".into());
             }
         }
         if self.forward_agent {
             args.push("-A".into());
         }
+        args.extend(["-o".into(), "IdentitiesOnly=yes".into()]);
         if let Some(k) = &self.key {
-            if !k.trim().is_empty() {
-                args.push("-i".into());
-                args.push(k.clone());
-            }
+            if !Path::new(k).is_file() { return Err(CabinError::InvalidArgument("指定的连接密钥不存在，请检查路径。".into())); }
+            args.extend(["-i".into(), k.clone()]);
+        } else {
+            args.extend(["-o".into(), "IdentityFile=none".into()]);
         }
-        args
+        Ok(args)
     }
 
-    pub fn probe(&self) -> bool {
-        let mut args = self.base_args(3, true);
+    pub(crate) fn probe(&self) -> Result<bool> {
+        let out = Command::new("ssh").args(self.base_args(3, false)?)
+            .arg(format!("{}@{}", self.user, self.host)).arg("true").output()?;
+        check_identity(out.status.code(), &String::from_utf8_lossy(&out.stderr))?;
+        Ok(out.status.success())
+    }
+
+    pub(crate) fn terminal_command(&self) -> Result<String> {
+        let mut args = self.base_args(8, false)?;
         args.push(format!("{}@{}", self.user, self.host));
-        args.push("true".into());
-        Command::new("ssh")
-            .args(&args)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
+        Ok(format!("/usr/bin/ssh {}", args.iter().map(|s| shell_quote(s)).collect::<Vec<_>>().join(" ")))
     }
 
     pub fn exec(&self, shell_cmd: &str) -> Result<ExecOutput> {
@@ -108,12 +191,9 @@ impl SshTarget {
         password: Option<&str>,
     ) -> Result<ExecOutput> {
         let direct = capture_limit.is_some() || password.is_some();
-        let mut args = self.base_args(8, !direct);
+        let mut args = self.base_args(8, !direct)?;
         if direct {
-            // A name-scoped ControlMaster can outlive the Tart instance.
-            // Use Tart's address directly: user HostName/ProxyJump rules must
-            // not retarget a screenshot to a different guest.
-            args.extend(["-F".into(), "/dev/null".into(), "-S".into(), "none".into(), "-o".into(), "ControlMaster=no".into()]);
+            args.extend(["-S".into(), "none".into(), "-o".into(), "ControlMaster=no".into()]);
         }
         args.push(format!("{}@{}", self.user, self.host));
 
@@ -133,6 +213,7 @@ impl SshTarget {
 
         let Some(limit_secs) = timeout_secs else {
             let out = Command::new("ssh").args(&args).output()?;
+            check_identity(out.status.code(), &String::from_utf8_lossy(&out.stderr))?;
             return Ok(ExecOutput {
                 exit_code: out.status.code().unwrap_or(-1),
                 stdout: String::from_utf8_lossy(&out.stdout).to_string(),
@@ -212,21 +293,24 @@ impl SshTarget {
             });
         }
 
+        let code = status.and_then(|s| s.code());
+        check_identity(code, &stderr)?;
         Ok(ExecOutput {
-            exit_code: status.and_then(|s| s.code()).unwrap_or(-1),
+            exit_code: code.unwrap_or(-1),
             stdout,
             stderr,
         })
     }
 
     pub fn push(&self, local_path: &Path, remote_path: &str) -> Result<()> {
-        let mut args = self.base_args(8, true);
-        args.push("-r".into());
+        let mut args = self.base_args(8, true)?;
+        args.extend(["-r".into(), "--".into()]);
         args.push(local_path.to_string_lossy().to_string());
         args.push(format!("{}@{}:{}", self.user, self.host, remote_path));
 
         let out = Command::new("scp").args(&args).output()?;
         if !out.status.success() {
+            check_identity(out.status.code(), &String::from_utf8_lossy(&out.stderr))?;
             return Err(CabinError::CommandFailed {
                 cmd: format!("scp push -> {remote_path}"),
                 code: out.status.code(),
@@ -240,13 +324,14 @@ impl SshTarget {
         if let Some(parent) = local_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut args = self.base_args(8, true);
-        args.push("-r".into());
+        let mut args = self.base_args(8, true)?;
+        args.extend(["-r".into(), "--".into()]);
         args.push(format!("{}@{}:{}", self.user, self.host, remote_path));
         args.push(local_path.to_string_lossy().to_string());
 
         let out = Command::new("scp").args(&args).output()?;
         if !out.status.success() {
+            check_identity(out.status.code(), &String::from_utf8_lossy(&out.stderr))?;
             return Err(CabinError::CommandFailed {
                 cmd: format!("scp pull <- {remote_path}"),
                 code: out.status.code(),
@@ -351,11 +436,17 @@ impl SshTarget {
 }
 
 /// 关闭指定计算舱的 SSH ControlMaster 复用进程并清理套接字文件
-pub fn close_control_master(control_path: &Path) {
-    if control_path.exists() {
+pub fn close_control_master(base: &Path) {
+    let Some(parent) = base.parent() else { return };
+    let Ok(entries) = parent.read_dir() else { return };
+    let prefix = base.with_extension("");
+    for entry in entries.flatten() {
+        let control_path = entry.path();
+        if !entry.file_type().is_ok_and(|t| t.is_socket()) || control_path.extension().is_none_or(|s| s != "sock")
+            || control_path.with_extension("").with_extension("") != prefix { continue; }
         let _ = Command::new("ssh")
             .args([
-                "-S",
+                "-F", "/dev/null", "-S",
                 &control_path.to_string_lossy(),
                 "-O",
                 "exit",
@@ -375,6 +466,28 @@ pub fn shell_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_uses_strict_host_and_explicit_key() {
+        let dir = std::env::temp_dir().join(format!("cabin-ssh-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let pin = dir.join("guest");
+        fs::write(&pin, "cabin ssh-ed25519 fixture").unwrap();
+        let key = dir.join("my key");
+        fs::write(&key, b"fixture").unwrap();
+        let target = SshTarget {
+            user: "admin".into(), host: "192.0.2.1".into(), key: Some(key.display().to_string()),
+            known_hosts: pin, forward_agent: false, control_path: Some(dir.join("unused.sock")),
+        };
+        let command = target.terminal_command().unwrap();
+        for flag in ["StrictHostKeyChecking=yes", "UserKnownHostsFile=", "IdentitiesOnly=yes", "'-F' '/dev/null'", "my key'", "admin@192.0.2.1"] {
+            assert!(command.contains(flag), "{flag}");
+        }
+        assert!(!command.contains("ControlPath") && !command.contains("'-A'"));
+        fs::remove_file(key).unwrap();
+        assert!(target.terminal_command().is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn shell_quote_handles_special_chars() {

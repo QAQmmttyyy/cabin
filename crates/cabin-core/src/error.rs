@@ -32,6 +32,12 @@ pub enum CabinError {
     #[error("计算舱 '{0}' 未运行，请先执行 `cabin start {0}`")]
     NotRunning(String),
 
+    #[error("无法确认计算舱的 SSH 主机身份，已阻止连接。请通过可信的计算舱窗口核对主机密钥，不要直接清除记录。")]
+    HostIdentity,
+
+    #[error("暂时无法取得计算舱的 SSH 主机密钥，请检查远程登录是否已开启。")]
+    HostUnavailable,
+
     #[error("等待计算舱就绪超时：{0}")]
     BootTimeout(String),
 

@@ -420,6 +420,9 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 (SwitchAudioSource -a 2>/dev/null | grep -qi "BlackHole") && echo "BLACKHOLE=ok" || echo "BLACKHOLE=missing"
 "#;
         let out = target.exec(script)?;
+        if out.exit_code == 255 {
+            return Err(CabinError::InvalidArgument("未建立 SSH 连接，无法检查舱内环境。请检查远程登录和公钥授权。".into()));
+        }
         let mut kv = std::collections::BTreeMap::<String, String>::new();
         for line in out.stdout.lines() {
             if let Some((k, v)) = line.split_once('=') {
@@ -612,6 +615,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         if absolute.symlink_metadata().is_ok_and(|m| !m.is_file() || m.nlink() > 1) { return Err(denied()); }
         let output = resolve(&absolute, 0)?;
         let mut managed = vec![self.paths.tart_vms()?, self.tart.bin_path().to_owned(), self.paths.root.join("runtime")];
+        managed.push(self.paths.root.join("known_hosts"));
         managed.push(self.paths.root.join("id_ed25519"));
         managed.push(self.paths.root.join("id_ed25519.pub"));
         for entry in std::fs::read_dir(&self.paths.root)? {
@@ -1497,6 +1501,8 @@ pub fn record_activity(
         close_control_master(&self.paths.ssh_control_socket(name));
         let _ = std::fs::remove_file(self.paths.cabin_log(name));
         reg.save(&self.paths)?;
+        // Explicit deletion ends trust for this name. Stop and rollback retain it.
+        let _ = std::fs::remove_file(self.paths.known_hosts(name));
         // The VM and registration are gone. Report housekeeping separately;
         // create() also retries cleanup before reusing a name.
         if let Err(e) = self.clear_preview(name) {
@@ -1554,7 +1560,8 @@ pub fn record_activity(
         acknowledge_proxy_change: bool,
     ) -> Result<ExecOutput> {
         self.verify_or_ack_proxy_guard(name, "pre-dispatch", acknowledge_proxy_change)?;
-        let target = self.ssh_target(name, true)?;
+        // Only exec -A / forward_agent:true opts in to agent forwarding.
+        let target = self.ssh_target(name, false)?;
         let runner = agent_cmd.unwrap_or("pi -p");
         let quoted_prompt = shell_quote(prompt);
         let cmd = match workdir {
@@ -1615,17 +1622,15 @@ pub fn record_activity(
             return Err(CabinError::NotRunning(name.to_string()));
         };
 
-        // 快速探测 5900 是否直接响应 RFB Banner，未响应则自动通过 SSH 激活舱内 Remote Management
+        // A reachable VNC port alone does not identify the guest. Check SSH
+        // before handing the address or an auto-login credential to a viewer.
+        let target = self.target_at(rec, ip.clone(), false)?;
+        if !target.probe()? {
+            return Err(CabinError::InvalidArgument("暂时无法登录计算舱，未连接屏幕共享。请检查远程登录和公钥授权。".into()));
+        }
         if !probe_rfb_banner(&ip, Duration::from_secs(2)) {
-            let target = SshTarget {
-                user: rec.ssh_user.clone(),
-                host: ip.clone(),
-                key: rec.ssh_key.clone(),
-                forward_agent: false,
-                control_path: Some(self.paths.ssh_control_socket(name)),
-            };
             let activate = "sudo -S /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -privs -all -restart -agent >/dev/null 2>&1 || true";
-            let _ = target.exec_with_password(activate, &rec.vnc_password);
+            target.exec_with_password(activate, &rec.vnc_password)?;
             for _ in 0..8 {
                 if probe_rfb_banner(&ip, Duration::from_secs(2)) {
                     break;
@@ -1677,12 +1682,26 @@ pub fn record_activity(
         let Some(ip) = self.tart.ip(&rec.vm_name)? else {
             return Err(CabinError::NotRunning(name.to_string()));
         };
+        self.target_at(rec, ip, forward_agent)
+    }
+
+    pub fn ssh_terminal_command(&self, name: &str) -> Result<String> {
+        let target = self.ssh_target(name, false)?;
+        if !target.probe()? {
+            return Err(CabinError::InvalidArgument("暂时无法登录计算舱，请检查远程登录和公钥授权。".into()));
+        }
+        target.terminal_command()
+    }
+
+    fn target_at(&self, rec: &CabinRecord, ip: String, forward_agent: bool) -> Result<SshTarget> {
+        crate::config::validate_name(&rec.name)?;
         Ok(SshTarget {
             user: rec.ssh_user.clone(),
             host: ip,
-            key: rec.ssh_key.clone(),
+            key: rec.ssh_key.clone().or_else(|| self.config.effective_ssh_key(&self.paths)),
             forward_agent,
-            control_path: Some(self.paths.ssh_control_socket(name)),
+            control_path: Some(self.paths.ssh_control_socket(&rec.name)),
+            known_hosts: self.paths.known_hosts(&rec.name),
         })
     }
 
@@ -1698,15 +1717,10 @@ pub fn record_activity(
             self.verify_baseline_now(&rec.name, baseline, "startup")?;
             if let Ok(Some(ip)) = self.tart.ip(&rec.vm_name) {
                 last_ip = Some(ip.clone());
-                let target = SshTarget {
-                    user: rec.ssh_user.clone(),
-                    host: ip.clone(),
-                    key: rec.ssh_key.clone(),
-                    forward_agent: false,
-                    control_path: Some(self.paths.ssh_control_socket(&rec.name)),
-                };
-                if target.probe() {
-                    return Ok(ip);
+                match self.target_at(rec, ip.clone(), false)?.probe() {
+                    Ok(true) => return Ok(ip),
+                    Ok(false) | Err(CabinError::HostUnavailable) => (),
+                    Err(e) => return Err(e),
                 }
             }
             thread::sleep(Duration::from_secs(1));

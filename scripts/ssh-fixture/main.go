@@ -30,6 +30,10 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
+	// An optional test-only seed keeps a peer's identity across connections.
+	if seed, readErr := os.ReadFile(os.Args[1] + ".seed"); readErr == nil {
+		key = ed25519.NewKeyFromSeed(seed)
+	}
 	signer, err := ssh.NewSignerFromKey(key)
 	if err != nil {
 		panic(err)

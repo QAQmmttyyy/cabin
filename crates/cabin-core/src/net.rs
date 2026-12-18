@@ -1,5 +1,5 @@
 use crate::config::CabinPaths;
-use crate::error::Result;
+use crate::error::{CabinError, Result};
 use crate::ssh::SshTarget;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -157,37 +157,18 @@ pub fn sync_guest_network(
         });
     };
 
-    // 1. 清理旧隧道并拉起新的 SSH 反向隧道（guest 127.0.0.1:<port> -> host <proxy.host>:<port>）
-    stop_proxy_tunnel(paths, cabin_name);
+    // Verify via a fresh session before touching an existing tunnel.
+    if !target.probe()? {
+        return Err(CabinError::InvalidArgument("无法登录计算舱，原代理隧道未改动。".into()));
+    }
     let port = proxy.port;
     let forward = format!("127.0.0.1:{port}:{}:{port}", proxy.host);
 
-    let mut ssh_args: Vec<String> = vec![
-        "-N".into(),
-        "-o".into(),
-        "StrictHostKeyChecking=no".into(),
-        "-o".into(),
-        "UserKnownHostsFile=/dev/null".into(),
-        "-o".into(),
-        "LogLevel=ERROR".into(),
-        "-o".into(),
-        "BatchMode=yes".into(),
-        "-o".into(),
-        "ExitOnForwardFailure=yes".into(),
-        "-o".into(),
-        "ServerAliveInterval=15".into(),
-        "-o".into(),
-        "ServerAliveCountMax=3".into(),
-        "-R".into(),
-        forward,
-    ];
-    if let Some(k) = &target.key {
-        if !k.trim().is_empty() {
-            ssh_args.push("-i".into());
-            ssh_args.push(k.clone());
-        }
-    }
+    let mut ssh_args = vec!["-N".into()];
+    ssh_args.extend(target.base_args(8, false)?);
+    ssh_args.extend(["-o".into(), "ExitOnForwardFailure=yes".into(), "-R".into(), forward]);
     ssh_args.push(format!("{}@{}", target.user, target.host));
+    stop_proxy_tunnel(paths, cabin_name);
 
     // The long-lived tunnel belongs to the VM, not to the desktop's launchd group.
     use std::os::unix::process::CommandExt;
@@ -277,12 +258,14 @@ pub fn probe_network_state(
         match target.exec_with_options(&cmd, None, Some(6)) {
             Ok(out) if out.exit_code == 0 && out.stdout.trim() == "OK" => (),
             Ok(out) if out.exit_code == 1 => return state("tunnel_missing", false, format!("尚未连通舱内代理端口 :{p}")),
+            Err(CabinError::HostIdentity) => return state("unknown", false, CabinError::HostIdentity.to_string()),
             _ => return state("unknown", false, UNKNOWN.into()),
         }
     }
     match check_guest_outer_net(target, port) {
         Ok(summary) => state(if port.is_some() { "bridged" } else { "direct" }, true, summary),
         Err(UNKNOWN) => state("unknown", false, UNKNOWN.into()),
+        Err(IDENTITY) => state("unknown", false, CabinError::HostIdentity.to_string()),
         Err(detail) => state("degraded", false, detail.into()),
     }
 }
@@ -321,6 +304,7 @@ pub fn ensure_guest_network(
 }
 
 const UNKNOWN: &str = "暂未能确认舱内网络状态";
+const IDENTITY: &str = "无法确认计算舱的 SSH 主机身份";
 
 fn check_guest_outer_net(target: &SshTarget, port: Option<u16>) -> std::result::Result<String, &'static str> {
     let route = match port {
@@ -334,6 +318,7 @@ fn check_guest_outer_net(target: &SshTarget, port: Option<u16>) -> std::result::
             Ok(out) if out.exit_code == 0 && out.stdout.starts_with("HTTP/") => {
                 return Ok(port.map_or_else(|| "外网正常 · 直连".into(), |p| format!("外网正常 · 代理 :{p}")));
             }
+            Err(CabinError::HostIdentity) => return Err(IDENTITY),
             Ok(out) if out.exit_code == 6 => (),
             Ok(out) if matches!(out.exit_code, 0..=99) => dns = false,
             _ => return Err(UNKNOWN),

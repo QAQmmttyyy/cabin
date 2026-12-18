@@ -249,8 +249,13 @@ elif a[0] == "ip":
 """)
     fake_ssh = os.path.join(fake_bin, "ssh")
     write_exec(fake_ssh, """#!/usr/bin/env python3
-import sys
+import sys, pathlib, shlex
 a = sys.argv[1:]
+if 'StrictHostKeyChecking=accept-new' in a:
+    assert 'PreferredAuthentications=none' in a and '-A' not in a and '-i' not in a and a[-1]=='true'
+    path = next(v.split('=',1)[1] for v in a if v.startswith('UserKnownHostsFile='))
+    pathlib.Path(shlex.split(path)[0]).write_text('cabin ssh-ed25519 fixture')
+    sys.exit(0)
 if "-N" in a and "-R" in a:
     import os, pathlib
     (pathlib.Path(os.environ['CABIN_HOME'])/'tunnel-group').write_text(str(os.getpgrp() == os.getpid()))
@@ -571,6 +576,7 @@ else:
                 assert cli('delete','other').returncode != 0
                 assert cli('status','other','--json').returncode == 0
                 assert current_picture() == original
+            assert cli('screen','demo','--out',str(root/'known_hosts/demo')).returncode != 0
             assert cli('screen','demo','--out',str(root/'REGISTRY.JSON')).returncode != 0
             assert cli('screen','demo','--out',str(root/'registry.json.tmp')).returncode != 0
             assert current_picture() == original
@@ -1078,6 +1084,7 @@ PY
 
 echo "==> [8/9] MCP 全协议契约测试（协商 · Tools · Resources · Prompts · 错误码）"
 bash "$ROOT/scripts/test-first-run.sh" "$BIN"
+bash "$ROOT/scripts/test-ssh-trust.sh" "$BIN"
 python3 "$ROOT/scripts/test_mcp_contract.py" "$BIN"
 
 echo "==> [9/9] RTM 需求可追溯矩阵与质量棘轮校验"

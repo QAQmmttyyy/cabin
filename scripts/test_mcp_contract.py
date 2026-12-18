@@ -137,6 +137,11 @@ elif a[0] == "ip":
             """#!/usr/bin/env python3
 import sys, os, pathlib
 a = sys.argv[1:]
+if 'StrictHostKeyChecking=accept-new' in a:
+    import shlex
+    path = next(v.split('=',1)[1] for v in a if v.startswith('UserKnownHostsFile='))
+    pathlib.Path(shlex.split(path)[0]).write_text('cabin ssh-ed25519 fixture')
+    sys.exit(0)
 probe = os.getenv('QA_NETWORK')
 if probe and '-N' in a:
     (pathlib.Path(os.environ['CABIN_HOME'])/'unwanted-rebuild').touch()

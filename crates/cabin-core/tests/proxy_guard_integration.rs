@@ -204,6 +204,11 @@ else:
 import sys
 
 args = sys.argv[1:]
+if 'StrictHostKeyChecking=accept-new' in args:
+    import pathlib, shlex
+    path = next(v.split('=',1)[1] for v in args if v.startswith('UserKnownHostsFile='))
+    pathlib.Path(shlex.split(path)[0]).write_text('cabin ssh-ed25519 fixture')
+    sys.exit(0)
 if "-O" in args and "exit" in args:
     sys.exit(0)
 if "-N" in args and "-R" in args:

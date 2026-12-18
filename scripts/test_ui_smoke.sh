@@ -155,12 +155,15 @@ check_manual_preview() (
   python3 "$root/scripts/preview_boundary.py" "$tmp/fixture.jpg" $((1536 << 10))
   python3 "$root/scripts/preview_boundary.py" "$tmp/fixture.png" $((9 << 20))
   before=$(cache_state)
+  openssl rand 32 > "$tmp/fixture.seed"
   tee "$tmp/ssh" >/dev/null <<'SH'
 #!/bin/sh
 log=${0%/*}
 printf '%s\n' "$PPID" > "$log/pid"
 printf '%s\n' "$CABIN_HOME" > "$log/home"
 case "$*" in
+  *StrictHostKeyChecking=accept-new*)
+    exec /usr/bin/ssh -o "ProxyCommand=$log/ssh-guest $log/fixture" "$@";;
   *screencapture*)
     echo attempt >> "$log/attempts"
     test -e "$log/success" || exit 1

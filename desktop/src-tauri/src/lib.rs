@@ -606,20 +606,7 @@ async fn bootstrap_host_env() -> Result<BootstrapReport, String> {
 async fn open_ssh_terminal(name: String) -> Result<String, String> {
     run_blocking(move || {
         let mgr = open_manager()?;
-        let status = mgr.lifecycle_status(&name).map_err(|e| e.to_string())?;
-        let Some(ip) = status.ip else {
-            return Err("计算舱尚未运行，无法连接 SSH 终端".into());
-        };
-        let reg = cabin_core::Registry::load(&mgr.paths).map_err(|e| e.to_string())?;
-        let rec = reg
-            .cabins
-            .get(&name)
-            .ok_or_else(|| format!("未找到计算舱: {name}"))?;
-        let mut ssh_cmd = String::from("ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null");
-        if let Some(k) = &rec.ssh_key {
-            ssh_cmd.push_str(&format!(" -i '{}'", k.replace('\'', "'\\''")));
-        }
-        ssh_cmd.push_str(&format!(" {}@{}", rec.ssh_user, ip));
+        let ssh_cmd = mgr.ssh_terminal_command(&name).map_err(|e| e.to_string())?;
 
         let script = format!(
             "tell application \"Terminal\"\n  activate\n  do script \"{}\"\nend tell",
