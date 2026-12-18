@@ -26,7 +26,14 @@ test ! -e "$HOME/.agents/skills/cabin/SKILL.md"
 cabin skill install --json | "$jq" -e 'any(.[];.id=="flyagent-skills" and .up_to_date)' >/dev/null
 cabin skill show | cmp - "$fly/SKILL.md"
 test "$(<"$fly/mcp.json")" = '{}'
+# preserveGuides: host initialization must not act as an explicit skill update.
+for guide in "$HOME/.agents/skills/cabin/SKILL.md" "$HOME/.pi/agent/skills/cabin/SKILL.md"; do
+  printf 'my custom instructions\n' > "$guide"
+done
 cabin setup --json | "$jq" -e '.ok' >/dev/null
+for guide in "$HOME/.agents/skills/cabin/SKILL.md" "$HOME/.pi/agent/skills/cabin/SKILL.md"; do
+  grep -Fx 'my custom instructions' "$guide" >/dev/null || { echo '❌ setup 覆盖了自定义指南'; exit 1; }
+done
 key="$CABIN_HOME/id_ed25519"
 test -s "$key" && test -s "$key.pub" || exit 1
 sha=$(shasum -a256 "$key")

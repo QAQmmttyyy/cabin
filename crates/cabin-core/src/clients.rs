@@ -485,18 +485,23 @@ pub fn detect_skill_targets() -> Result<Vec<SkillTargetStatus>> {
         .collect())
 }
 
-fn write_skill_to_file(path: &Path) -> Result<()> {
+fn write_skill_to_file(path: &Path, replace: bool) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     use std::io::Write;
     let tmp = path.with_extension(format!("md.{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&tmp)?;
-    if let Err(err) = file.write_all(EMBEDDED_SKILL_MD.as_bytes()).and_then(|_| fs::rename(&tmp, path)) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err.into());
-    }
-    Ok(())
+    let result = file.write_all(EMBEDDED_SKILL_MD.as_bytes()).and_then(|_| {
+        if replace { return fs::rename(&tmp, path); }
+        // Bootstrap is create-only. Never overwrite a guide that appeared concurrently.
+        match fs::hard_link(&tmp, path) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
+            other => other,
+        }
+    });
+    if !replace || result.is_err() { let _ = fs::remove_file(&tmp); }
+    Ok(result?)
 }
 
 /// 将内嵌的最新 Cabin SKILL.md 安装到指定目标（target_id = "all" 或具体目录 id）
@@ -504,7 +509,7 @@ pub fn install_cabin_skill(target_id: &str) -> Result<Vec<SkillTargetStatus>> {
     let targets = detect_skill_targets()?;
     if target_id == "all" {
         for t in &targets {
-            write_skill_to_file(Path::new(&t.path))?;
+            write_skill_to_file(Path::new(&t.path), true)?;
         }
         return detect_skill_targets();
     }
@@ -513,13 +518,13 @@ pub fn install_cabin_skill(target_id: &str) -> Result<Vec<SkillTargetStatus>> {
             "未知的 Skill 安装目标: {target_id}"
         )));
     };
-    write_skill_to_file(Path::new(&found.path))?;
+    write_skill_to_file(Path::new(&found.path), true)?;
     detect_skill_targets()
 }
 
 pub fn install_cabin_skill_to_dir(dir: &Path) -> Result<PathBuf> {
     let dest = dir.join("SKILL.md");
-    write_skill_to_file(&dest)?;
+    write_skill_to_file(&dest, true)?;
     Ok(dest)
 }
 
@@ -594,26 +599,22 @@ pub fn bootstrap_host_env() -> Result<BootstrapReport> {
     }
 
     // 3. 安装通用 Agent Skill（~/.agents/skills/cabin/SKILL.md）以及已存在的 ~/.pi/agent/skills
-    let standard_skill = home.join(".agents/skills/cabin/SKILL.md");
-    match write_skill_to_file(&standard_skill) {
-        Ok(()) => {
-            if home.join(".pi/agent").exists() {
-                let _ = write_skill_to_file(&home.join(".pi/agent/skills/cabin/SKILL.md"));
-            }
-            steps.push(BootstrapStep {
-                id: "skill".into(),
-                label: "安装通用 Cabin Agent Skill".into(),
-                ok: true,
-                detail: standard_skill.to_string_lossy().to_string(),
-            });
-        }
-        Err(e) => steps.push(BootstrapStep {
-            id: "skill".into(),
-            label: "安装通用 Cabin Agent Skill".into(),
-            ok: false,
-            detail: e.to_string(),
-        }),
+    let mut guides = vec![home.join(".agents/skills/cabin/SKILL.md")];
+    if home.join(".pi/agent").exists() {
+        guides.push(home.join(".pi/agent/skills/cabin/SKILL.md"));
     }
+    let result = guides.iter().try_for_each(|path| write_skill_to_file(path, false));
+    steps.push(BootstrapStep {
+        id: "skill".into(),
+        label: "准备 Cabin 使用指南".into(),
+        ok: result.is_ok(),
+        detail: match result {
+            Err(e) => e.to_string(),
+            Ok(()) if guides.iter().any(|p| !inspect_skill_file(p).1) =>
+                "已保留不同版本或自定义指南，可在「Agent 与 MCP」中单独更新。".into(),
+            Ok(()) => "使用指南已就绪".into(),
+        },
+    });
 
     // 4. 校验 CLI 二进制
     let bin = resolve_cabin_bin();
@@ -625,7 +626,7 @@ pub fn bootstrap_host_env() -> Result<BootstrapReport> {
         detail: if cli_ok {
             format!("已就绪（{bin}）")
         } else {
-            "未检测到 ~/.local/bin/cabin，请先执行安装脚本或 cargo install".into()
+            "未找到命令行。请在「Agent 与 MCP」中安装，或手动安装到 ~/.local/bin/cabin。".into()
         },
     });
 
