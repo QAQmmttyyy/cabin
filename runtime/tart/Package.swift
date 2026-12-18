@@ -6,6 +6,6 @@ let package = Package(
     name: "CabinRuntime", platforms: [.macOS(.v13)],
     dependencies: [.package(path: "Semaphore"), .package(path: "swift-nio")],
     targets: [.executableTarget(name: "CabinRuntime", dependencies: [
-        "Semaphore", .product(name: "NIO", package: "swift-nio"),
+        "Semaphore", .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
     ], path: "Sources")])

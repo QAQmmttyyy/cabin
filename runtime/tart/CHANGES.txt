@@ -1,0 +1,21 @@
+Cabin optional window runtime · Apple Silicon · macOS 13+
+
+Based on Tart 2.43.0, Copyright 2022-2026 OpenAI.
+Source: https://github.com/openai/tart/tree/666e1bdd27a0201e7a0b1fc5c9457d4ed68a20d3
+The upstream license (FSL-1.1-ALv2) is reproduced in upstream-LICENSE.
+It applies to Tart and its derivatives, including this modified runtime.
+Cabin's MIT license does not replace these terms. See the Competing Use,
+Redistribution and Trademarks clauses before redistribution.
+
+Cabin contributors added a run-only entry point, a same-user window socket
+and detachable VM views, and omitted unrelated CLI, image installation,
+stacked disk and provisioning paths. ControlSocket imports NIOCore directly
+instead of linking the embedded test transport. These are Cabin changes, not an
+upstream release. Source, patches and build instructions:
+https://github.com/QAQmmttyyy/cabin/tree/main/runtime/tart
+See upstream.lock for dependency sources and digests; accompanying files
+contain third-party licenses and notices.
+
+本引擎是 Cabin 修改版，不是上游官方发行物。只替换受支持配置的启动和窗口控制，
+不包含系统镜像，也不能替代完整的 Tart 命令行。Tart 及其衍生部分仍受随附的
+FSL-1.1-ALv2 约束。请保留版权声明及许可，注意商业竞争用途限制。

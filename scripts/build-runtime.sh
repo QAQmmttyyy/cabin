@@ -26,6 +26,12 @@ while read -r name hash url; do
   cp "$name"/LICENSE* "$app/Contents/Resources/$name-LICENSE"
 done < "$src/upstream.lock"
 cmp "$src/LICENSE" upstream/LICENSE
+res=$app/Contents/Resources
+cp "$root/LICENSE" "$res/Cabin-LICENSE"
+cp "$src"/{upstream.lock,CHANGES.txt} "$res/"
+cp swift-nio/NOTICE.txt "$res/swift-nio-NOTICE"
+cp swift-nio/Sources/CNIOLLHTTP/LICENSE "$res/llhttp-LICENSE"
+awk '/SPDX-License-Identifier: BSD-3-Clause/{copy=1} copy{print} copy && /\*\//{exit}' swift-nio/Sources/CNIOSHA1/c_nio_sha1.c > "$res/sha1-LICENSE"
 s=upstream/Sources/tart
 cp "$s"/{ControlSocket,VM,PIDLock,FileLock,VMConfig,DiskImageFormat,Config,VMDirectory}.swift \
    "$s"/Platform/*.swift "$s"/Network/{NetworkShared,Network}.swift Sources/
@@ -35,7 +41,8 @@ git apply "$src/patches/runner.patch"
 cp "$src/Package.swift" .
 cp "$src"/{Runner,Window}.swift Sources/
 export SWIFTCI_USE_LOCAL_DEPS=1
-swift build --disable-automatic-resolution -c release -Xswiftc -DCABIN_RUNNER -j 4
+swift build --disable-automatic-resolution -c release -Xswiftc -DCABIN_RUNNER -j 4 \
+  -Xswiftc -file-prefix-map -Xswiftc "$(pwd -P)=/src" -Xcc "-ffile-prefix-map=$(pwd -P)=/src" -Xlinker -S
 cp .build/release/CabinRuntime "$app/Contents/MacOS/tart"
 cp "$src/Info.plist" "$app/Contents/"
 codesign --force --sign - --entitlements "$src/runtime.entitlements" "$app"

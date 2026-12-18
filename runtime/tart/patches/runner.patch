@@ -1,3 +1,13 @@
+diff --git a/Sources/ControlSocket.swift b/Sources/ControlSocket.swift
+--- a/Sources/ControlSocket.swift
++++ b/Sources/ControlSocket.swift
+@@ -4,5 +4,5 @@
+ import Virtualization
+ import Network
+ import os.log
+-import NIO
++import NIOCore
+ import NIOPosix
 diff --git a/Sources/Config.swift b/Sources/Config.swift
 index a04ba82..806b976 100644
 --- a/Sources/Config.swift
