@@ -27,6 +27,27 @@ pub struct CabinEvent {
     pub attempt_id: Option<String>,
 }
 
+impl CabinEvent {
+    /// Older versions embedded commands and prompts in summaries. Filter both
+    /// list reads and incremental notifications without rewriting the journal.
+    pub fn for_display(mut self) -> Self {
+        let code = match self.action.as_str() {
+            "exec" | "cabin_exec" if self.summary.starts_with("$ ") => self.summary
+                .rsplit_once(" (exit=").and_then(|(_, tail)| tail.strip_suffix(')')),
+            "dispatch" | "cabin_dispatch" if self.summary.starts_with("派发任务 (exit=") => self.summary
+                .strip_prefix("派发任务 (exit=").and_then(|s| s.split_once("): ")).map(|(n, _)| n),
+            _ => return self,
+        };
+        if let Some(n) = code.and_then(|s| s.parse::<i32>().ok()) {
+            self.ok = n == 0;
+            self.summary = format!("退出码 {n}");
+        } else {
+            self.summary = "旧版执行内容已隐藏".into();
+        }
+        self
+    }
+}
+
 // Stable across renames. The desktop takes the same lock while advancing its cursor.
 pub fn lock_events(paths: &CabinPaths) -> std::io::Result<fs::File> {
     lock_for(paths, std::time::Duration::from_millis(750))
@@ -66,7 +87,14 @@ impl EventWriter {
                 if from.try_exists()? { fs::rename(from, log_path.with_extension(format!("jsonl.{i}")))?; }
             }
         }
-        let mut file = OpenOptions::new().create(true).read(true).append(true).open(log_path)?;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        let mut file = OpenOptions::new().create(true).read(true).append(true).mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW).open(log_path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        if meta.mode() & 0o077 != 0 { file.set_permissions(fs::Permissions::from_mode(0o600))?; }
         // A crashed writer can leave half a record. Isolate it from the next one.
         if file.metadata()?.len() != 0 {
             let mut last = [0];
@@ -145,7 +173,7 @@ pub fn list_events(
         for line in raw.rsplit(|b| *b == b'\n') {
             let Ok(ev) = serde_json::from_slice::<CabinEvent>(line) else { continue };
             if cabin_filter.is_none() || ev.cabin.is_none() || ev.cabin.as_deref() == cabin_filter {
-                items.push(ev);
+                items.push(ev.for_display());
                 if items.len() >= limit.clamp(1, 200) { return items; }
             }
         }
@@ -201,6 +229,19 @@ mod tests {
         let alpha = list_events(&paths, Some("alpha"), 20);
         assert_eq!(alpha.len(), 1);
         assert_eq!(alpha[0].summary, "echo hi");
+
+        // legacyExecutionPrivacy: do not expose either historical format or a truncated command.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(paths.events_log(), fs::Permissions::from_mode(0o644)).unwrap();
+        record_event(&paths, "mcp", "cabin_exec", Some("alpha"), true, 12, "$ hidden (exit=124)");
+        record_event(&paths, "desktop", "exec", Some("alpha"), false, 32, "$ hidden…");
+        record_event(&paths, "mcp", "cabin_dispatch", Some("alpha"), true, 42, "派发任务 (exit=7): hidden");
+        let recent = list_events(&paths, None, 3);
+        assert_eq!(recent.len(), 3);
+        assert!(recent.iter().all(|e| !e.ok && !e.summary.contains("hidden")));
+        assert_eq!(recent[0].summary, "退出码 7");
+        assert_eq!(recent[2].summary, "退出码 124");
+        assert_eq!(fs::metadata(paths.events_log()).unwrap().permissions().mode() & 0o777, 0o600);
 
         let _ = fs::remove_dir_all(&dir);
     }

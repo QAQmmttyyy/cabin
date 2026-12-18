@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`120` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`125` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -134,3 +134,8 @@
 | REQ-118 | 初次使用 | 显式派生实际登录公钥，不回显被替换的公钥文件或私钥 | `crates/cabin-core/src/manager.rs` | `scripts/test-first-run-ui.sh::signedLoginKey` | live | covered |
 | REQ-119 | 初次使用 | 独立 SSH 连接执行 id -un 并核对真实账号；不改变授权和运行实例 | `crates/cabin-core/src/ssh.rs` | `scripts/test-connection-live.sh::freshLogin` | live | covered |
 | REQ-120 | 初次使用 | 不接受错账号和已更换实例的迟到验证结果 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::loginOwnership` | DOM | covered |
+| REQ-121 | 执行与审计 | 长连接继续持有写端时按截止时间停止等待，保留已到达输出 | `crates/cabin-core/src/ssh.rs` | `crates/cabin-core/src/ssh.rs::retained_writer_cannot_extend_deadline` | unit | covered |
+| REQ-122 | 执行与审计 | 实机超时 124 不标成功，同 MCP 连接继续 13 次无错序、跨过守护周期，实例与预览不变 | `crates/cabin-core/src/mcp.rs` | `scripts/test-mcp-continuity.py::timeoutRecovery` | live | covered |
+| REQ-123 | 执行与审计 | CLI 与 MCP 记执行结果，不落命令、派发提示或输出，活动日志权限 0600 | `crates/cabin-core/src/manager.rs` | `scripts/test-ssh-trust.sh::executionPrivacy` | integration | covered |
+| REQ-124 | 执行与审计 | 读取旧版命令和派发记录时去除正文，包括截断记录，保留可判定的退出码 | `crates/cabin-core/src/events.rs` | `crates/cabin-core/src/events.rs::legacyExecutionPrivacy` | unit | covered |
+| REQ-125 | 执行与审计 | 签名工作台活动详情展示旧命令的退出码，不泄露命令正文 | `desktop/src-tauri/src/lib.rs` | `scripts/test-first-run-ui.sh::signedExecutionPrivacy` | live | covered |

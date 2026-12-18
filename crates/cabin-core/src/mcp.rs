@@ -186,7 +186,7 @@ pub fn tool_definitions() -> Value {
                     "name": { "type": "string" },
                     "command": { "type": "string" },
                     "cwd": { "type": "string", "description": "可选：舱内工作目录" },
-                    "timeout_secs": { "type": "integer", "description": "可选：命令超时秒数，默认 120", "default": 120 },
+                    "timeout_secs": { "type": "integer", "description": "可选：命令等待上限秒数，默认 120。超时返回 124，不保证舱内进程已退出，重试前先核对结果。", "default": 120 },
                     "forward_agent": { "type": "boolean", "description": "转发宿主机 SSH Agent 以拉取私有 Git 仓库", "default": false },
                     "acknowledge_proxy_change": { "type": "boolean", "description": "仅在确认宿主机代理已主动切换/关闭时设为 true，刷新当前计算舱代理基线并继续执行（无需停舱）", "default": false }
                 }
@@ -496,6 +496,13 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
         }));
     }
 
+    let execution = |name: &str, result: Result<crate::ExecOutput>| {
+        manager.record_execution("mcp", tool, name, started, &result);
+        // Nonzero guest exit codes remain structured tool results, not transport errors.
+        let out = result.map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?;
+        Ok(json!({ "content": [{ "type": "text", "text": text }] }))
+    };
     let exec_res: std::result::Result<(Value, String), String> = match tool {
         "cabin_doctor" => manager
             .doctor()
@@ -600,15 +607,7 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
                 .get("acknowledge_proxy_change")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            manager
-                .exec_with_guard(&name, &cmd, forward, cwd, timeout, ack_proxy_change)
-                .map_err(|e| e.to_string())
-                .and_then(|out| {
-                    let note = format!("$ {cmd} (exit={})", out.exit_code);
-                    serde_json::to_value(out)
-                        .map_err(|e| e.to_string())
-                        .map(|v| (v, note))
-                })
+            return execution(&name, manager.exec_with_guard(&name, &cmd, forward, cwd, timeout, ack_proxy_change));
         }
         "cabin_dispatch" => {
             let name = req_str(&args, "name")?;
@@ -619,15 +618,7 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
                 .get("acknowledge_proxy_change")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            manager
-                .dispatch_with_guard(&name, &prompt, workdir, agent_cmd, ack_proxy_change)
-                .map_err(|e| e.to_string())
-                .and_then(|out| {
-                    let note = format!("派发任务 (exit={}): {prompt}", out.exit_code);
-                    serde_json::to_value(out)
-                        .map_err(|e| e.to_string())
-                        .map(|v| (v, note))
-                })
+            return execution(&name, manager.dispatch_with_guard(&name, &prompt, workdir, agent_cmd, ack_proxy_change));
         }
         "cabin_snapshot" => {
             let name = req_str(&args, "name")?;

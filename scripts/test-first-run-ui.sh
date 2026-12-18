@@ -124,7 +124,7 @@ mkdir -p "$t/.cabin/artifacts/demo"
 mkfile 4k "$t/.cabin/artifacts/demo/qa-result.dmg"
 touch "$t/.cabin/artifacts/demo/.ignored"
 ln -s qa-result.dmg "$t/.cabin/artifacts/demo/ignored-link"
-printf '%s\n' '{"ts":1750000000,"caller":"cli","cabin":"demo","ok":false,"action":"exec","summary":"PRIVATE_BODY","duration_ms":7}' >> "$t/.cabin/logs/events.jsonl"
+printf '%s\n' '{"ts":1749999999,"caller":"mcp","cabin":"demo","ok":true,"action":"cabin_exec","summary":"$ HISTORICAL_SECRET (exit=124)","duration_ms":1010}' '{"ts":1750000000,"caller":"cli","cabin":"demo","ok":false,"action":"exec","summary":"PRIVATE_BODY","duration_ms":7}' >> "$t/.cabin/logs/events.jsonl"
 # A stopped fixture exercises the explicit Tauri credential path, not screen sharing.
 printf '%s\n' '{"version":1,"cabins":{"demo":{"name":"demo","vm_name":"cabin-demo","blueprint":"macos-dev","base_image":"test","cpu":2,"memory_mb":4096,"ssh_user":"admin","vnc_password":"qa-only","created_at":1}}}' > "$t/.cabin/registry.json"
 press '重新检测'
@@ -143,7 +143,10 @@ press '查看登录公钥'; expect '复制公钥'; has "$key"; has 'authorized_k
 if has 'PRIVATE_KEY_SENTINEL' || has 'BEGIN OPENSSH'; then exit 1; fi
 shot login; press '收起公钥'; expect '查看登录公钥'
 if has "$key"; then exit 1; fi
-press '查看日志'; expect 'PRIVATE_BODY'; press '概览'; expect '显示密码'
+# signedExecutionPrivacy: legacy command bodies stay hidden even in activity details.
+press '查看日志'; expect 'PRIVATE_BODY'; has '退出码 124'
+if has 'HISTORICAL_SECRET'; then exit 1; fi
+press '概览'; expect '显示密码'
 press '显示密码'; expect 'qa-only'; press '隐藏密码'; expect '显示密码'
 if has 'qa-only'; then exit 1; fi
 echo '    ✅ signedFirstRun：缺少运行环境 → 恢复与重检 → 初始化 → 待授权镜像，显式显示、隐藏测试凭据通过'

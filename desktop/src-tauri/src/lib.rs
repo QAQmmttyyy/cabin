@@ -689,17 +689,7 @@ async fn exec_cabin_command(
         let cwd_arg = cwd.as_deref().filter(|s| !s.trim().is_empty() && *s != "~");
         let res = mgr.exec_with_options(&name, &wrapped, forward_agent, cwd_arg, Some(120));
         let elapsed = t0.elapsed().as_millis() as u64;
-        mgr.record_activity(
-            "desktop",
-            "exec",
-            Some(&name),
-            res.as_ref().map(|o| o.exit_code == 0).unwrap_or(false),
-            elapsed,
-            match &res {
-                Ok(o) => format!("$ {command} (exit={})", o.exit_code),
-                Err(e) => e.to_string(),
-            },
-        );
+        mgr.record_execution("desktop", "exec", &name, t0, &res);
         let out = res.map_err(|e| match e {
             cabin_core::CabinError::HostProxyInterrupted(_) =>
                 "本次命令未执行。原代理连接不可用或配置已变更，请检查连接后重试。".to_string(),
@@ -776,7 +766,7 @@ fn read_event_batch(bytes: &[u8], offset: &mut usize, replaced: &[u8], events: &
             continue;
         }
         if let Ok(event) = serde_json::from_slice::<CabinEvent>(line) {
-            events.push(event);
+            events.push(event.for_display());
         }
     }
 }

@@ -578,7 +578,8 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             if cmd_parts.is_empty() {
                 return Err("用法: cabin exec <name> [-A] [--ack-proxy-change] -- <command>".into());
             }
-            let out = mgr
+            let started = std::time::Instant::now();
+            let result = mgr
                 .exec_with_guard(
                     &name,
                     &cmd_parts.join(" "),
@@ -586,8 +587,9 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                     None,
                     None,
                     ack_proxy_change,
-                )
-                .map_err(|e| e.to_string())?;
+                );
+            mgr.record_execution("cli", "exec", &name, started, &result);
+            let out = result.map_err(|e| e.to_string())?;
             if as_json {
                 print_json(&out)?;
             } else {
@@ -620,15 +622,10 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 }
                 i += 1;
             }
-            let out = mgr
-                .dispatch_with_guard(
-                    name,
-                    prompt,
-                    workdir.as_deref(),
-                    agent_cmd.as_deref(),
-                    ack_proxy_change,
-                )
-                .map_err(|e| e.to_string())?;
+            let started = std::time::Instant::now();
+            let result = mgr.dispatch_with_guard(name, prompt, workdir.as_deref(), agent_cmd.as_deref(), ack_proxy_change);
+            mgr.record_execution("cli", "dispatch", name, started, &result);
+            let out = result.map_err(|e| e.to_string())?;
             if as_json {
                 print_json(&out)?;
             } else {

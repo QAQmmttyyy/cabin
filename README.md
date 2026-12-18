@@ -125,6 +125,8 @@ cabin pull my-app-dev ~/project/dist/App.dmg
 
 ## 接入 AI Agent（MCP）
 
+`cabin_exec` 和 `cabin_dispatch` 返回执行结果，请检查 `exit_code`，只有 `0` 表示成功。`timeout_secs` 限制命令等待时间；超时返回 `124`，不保证远端任务已退出，重试前先核对执行结果。新版活动日志只记录命令和派发的来源、目标、耗时及结果，不写正文和输出。查看旧记录时隐藏原命令及提示词，不改写历史日志文件。
+
 `cabin mcp` 内置标准 JSON-RPC 2.0 stdio MCP Server（17 个工具、`cabin://` 实时资源与 2 个工作流模板）。可在 `Cabin.app` 的 **Agent 与 MCP** 页一键写入，或手动加入客户端配置：
 
 ```json

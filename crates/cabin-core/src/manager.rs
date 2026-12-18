@@ -1372,6 +1372,13 @@ pub fn record_activity(
     record_event(&self.paths, caller, action, cabin, ok, duration_ms, summary);
 }
 
+    /// Record the result, never the command, prompt, working directory or output.
+    pub fn record_execution(&self, caller: &str, action: &str, name: &str, started: Instant, result: &Result<ExecOutput>) {
+        let code = result.as_ref().ok().map(|out| out.exit_code);
+        let summary = code.map(|n| format!("退出码 {n}")).unwrap_or_else(|| "未取得执行结果".into());
+        self.record_activity(caller, action, Some(name), code == Some(0), started.elapsed().as_millis() as u64, summary);
+    }
+
     pub fn stop(&self, name: &str) -> Result<CabinStatus> {
         self.stop_checked(name, None)
     }

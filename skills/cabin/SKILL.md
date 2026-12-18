@@ -44,7 +44,7 @@ cabin list           # 查看现有计算舱与运行状态
    cabin rollback <name> before-change
    ```
 5. **在舱内执行命令 / 视觉验收 / 网络自愈**：
-   - MCP：`cabin_exec`（支持 `cwd` 与 `timeout_secs` 超时熔断）、`cabin_screenshot`（直接返回 JPEG 图像块）、`cabin_net_sync`、`cabin_events`
+   - MCP：`cabin_exec`（支持 `cwd` 与 `timeout_secs`；检查 `exit_code`，仅 0 表示成功。超时返回 124，舱内任务可能仍在运行，先核对结果，不自动重放）、`cabin_screenshot`（直接返回 JPEG 图像块）、`cabin_net_sync`、`cabin_events`
    - CLI：
      ```bash
      cabin exec <name> -- <command>

@@ -27,6 +27,12 @@ export PEER=a
 run() { "$cli" exec "$1" -- true; }
 test "$(run one)" = YQ==
 test "$("$cli" dispatch one hello)" = YQ==
+# executionPrivacy: actual CLI and MCP must keep input out of the shared journal.
+journal="$CABIN_HOME/logs/events.jsonl"
+jq -es 'map(.action)==["exec","dispatch"] and all(.[]; .caller=="cli" and .ok and .summary=="退出码 0")' "$journal" >/dev/null
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cabin_dispatch","arguments":{"name":"one","prompt":"PRIVATE_PROMPT"}}}' | "$cli" mcp | jq -e '.result.content[0].text|fromjson|.exit_code==0' >/dev/null
+test "$(stat -f '%Lp' "$journal")" = 600
+if grep -Eq 'PRIVATE_PROMPT|hello|YQ==' "$journal"; then exit 1; fi
 if grep -qx -- '-A' "$t/args"; then exit 1; fi
 test "$("$cli" exec one -A -- true)" = YQ==
 grep -qx -- '-A' "$t/args"

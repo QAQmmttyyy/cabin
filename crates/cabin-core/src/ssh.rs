@@ -505,6 +505,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retained_writer_cannot_extend_deadline() {
+        let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        writer.write_all(b"partial").unwrap();
+        let start = Instant::now();
+        let handle = drain_until(reader, start + Duration::from_millis(120), None, Default::default());
+        for _ in 0..100 {
+            if handle.is_finished() { break; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(handle.is_finished(), "reader waited for a live master to close its descriptor");
+        assert_eq!(handle.join().unwrap(), b"partial");
+        assert!(start.elapsed() >= Duration::from_millis(120));
+        drop(writer);
+    }
+
+    #[test]
     fn terminal_uses_strict_host_and_explicit_key() {
         let dir = std::env::temp_dir().join(format!("cabin-ssh-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

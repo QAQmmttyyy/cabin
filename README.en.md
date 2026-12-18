@@ -113,6 +113,8 @@ cabin pull my-app-dev ~/project/dist/App.dmg
 
 ## MCP Integration
 
+Check `exit_code` on `cabin_exec` and `cabin_dispatch`; only zero means success. `timeout_secs` bounds the wait for a command. A timeout returns `124` and does not guarantee that the guest process exited. Check its outcome before retrying. New activity entries for execution and dispatch omit command text, prompts and output. Reading older records hides legacy command and prompt bodies without rewriting historical files.
+
 Cabin embeds a standard JSON-RPC 2.0 stdio MCP server (`cabin mcp`) with 17 tools, `cabin://` live resources, and 2 workflow prompts. Add it to any MCP-compatible client (or auto-configure it from `Cabin.app` → **Agent & MCP**):
 
 ```json
