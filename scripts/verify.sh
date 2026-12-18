@@ -309,6 +309,7 @@ else:
     listener = EphemeralProxyListener()
     try:
         wired_env = env.copy()
+        wired_env.pop('TART_NO_AUTO_PRUNE', None)  # The new CLI must set it itself.
         wired_env['TART_HOME'] = os.path.join(tmp,'tart-home')
         wired_env["PATH"] = f"{fake_bin}:{wired_env['PATH']}"
         wired_env["HTTPS_PROXY"] = f"http://127.0.0.1:{listener.port}"
@@ -939,8 +940,10 @@ cp "$CABIN_HOME/fixture.$ext" "$dest"
                 assert launch.stat().st_ino == prior_inode
             finally: launch.parent.chmod(0o700)
             # Only the historical CLI predates automatic prune protection.
-            legacy_create_env = {**wired_env, 'TART_NO_AUTO_PRUNE':'1'}
-            subprocess.run([legacy,'create','demo','--base','test-gold'],env=legacy_create_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
+            def legacy_create(name):
+                subprocess.run([legacy,'create',name,'--base','test-gold'],
+                    env={**wired_env,'TART_NO_AUTO_PRUNE':'1'},timeout=8,check=True,stdout=subprocess.DEVNULL)
+            legacy_create('demo')
             assert png.exists() and jpg.exists(), '旧版生命周期没有清理新版受管文件，须验证拒绝复用'
             subprocess.run([legacy,'start','demo','--wait','5','--allow-proxy-risk'],env=wired_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
             assert launch.stat().st_ino == prior_inode
@@ -958,7 +961,7 @@ cp "$CABIN_HOME/fixture.$ext" "$dest"
         # A genuinely old deletion cannot create a tombstone. Start from a
         # fresh name, not the previous test's already isolated registration.
         if legacy:
-            subprocess.run([legacy,'create','prior','--base','test-gold'],env=legacy_create_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
+            legacy_create('prior')
             assert cli('start','prior','--wait','5','--allow-proxy-risk').returncode == 0
             for ext in ['png','jpg']:
                 (root/('allow-'+ext)).unlink()
@@ -997,11 +1000,10 @@ cp "$CABIN_HOME/fixture.$ext" "$dest"
                 wired_env['CABIN_HOME'] = str(root)
                 for item in ['fixture.png','fixture.jpg','config.json']:
                     shutil.copy(pathlib.Path(tmp)/item,root/item)
-                def old(*args):
-                    subprocess.run([legacy,*args],env=wired_env,timeout=9,check=True,stdout=subprocess.DEVNULL)
                 def old_create():
-                    old('create','demo','--base','test-gold')
-                    old('start','demo','--wait','5','--allow-proxy-risk')
+                    legacy_create('demo')
+                    subprocess.run([legacy,'start','demo','--wait','5','--allow-proxy-risk'],
+                        env=wired_env,timeout=9,check=True,stdout=subprocess.DEVNULL)
                 old_create()
                 assert not (root/'legacy-preview-instances.json').exists()
                 (root/'allow-jpg').touch()
