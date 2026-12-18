@@ -313,6 +313,11 @@ async fn open_cabin_desktop(name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn read_screen_password(name: String, instance: String) -> Result<String, String> {
+    run_blocking(move || open_manager()?.screen_password(&name, &instance).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
 async fn open_embedded_vnc(
     name: String,
     pool: State<'_, VncProxyPool>,
@@ -973,6 +978,7 @@ pub fn run() {
             open_cabin_desktop,
             focus_native_window,
             open_embedded_vnc,
+            read_screen_password,
             close_embedded_vnc,
             open_artifacts_folder,
             capture_cabin_thumb,

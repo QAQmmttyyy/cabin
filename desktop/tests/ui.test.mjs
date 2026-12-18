@@ -95,8 +95,9 @@ test("Rust↔TypeScript Schema 契约: CabinStatus 全部公开字段必须在 t
   assert.ok(
     rustFields.includes("disk_size_gb") &&
       rustFields.includes("disk_quota_gb") &&
-      rustFields.includes("vnc_password")
+      !rustFields.includes("vnc_password")
   );
+  assert.doesNotMatch(typesTs, /\bvnc_password\b/);
   for (const field of rustFields) {
     assert.match(
       typesTs,
@@ -106,7 +107,7 @@ test("Rust↔TypeScript Schema 契约: CabinStatus 全部公开字段必须在 t
   }
 });
 
-test("产品收口与跨进程实时同步契约: 已移除内嵌接管、暴露屏幕共享密码、接入 MCP 事件推送", () => {
+test("产品收口与跨进程实时同步契约: 已移除内嵌接管、按需获取屏幕共享密码、接入 MCP 事件推送", () => {
   const compDir = path.resolve(import.meta.dirname, "../src/components");
   assert.ok(
     !fs.existsSync(path.join(compDir, "TakeoverOverlay.tsx")),
@@ -118,6 +119,8 @@ test("产品收口与跨进程实时同步契约: 已移除内嵌接管、暴露
   );
   assert.match(appTsx, /listen<StateChangePayload>\("cabin:state-changed"/);
   assert.match(appTsx, /open_cabin_desktop/);
+  assert.match(appTsx, /read_screen_password/);
+  assert.doesNotMatch(appTsx, /vnc_password/);
   assert.match(appTsx, /check_start_proxy_risk/);
   assert.match(appTsx, /allowProxyRisk/);
   assert.doesNotMatch(appTsx, /TakeoverOverlay/);
@@ -291,17 +294,17 @@ test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及�
       isolateClipboard: true,
       running: true,
       sshUser: "admin",
-      vncPassword: "secret",
       initialTab: "takeover",
       onOpenSystemScreenSharing: () => {},
       onOpenArtifacts: () => {},
-      onCopyText: () => {},
+      onCopyPassword: () => {},
     })
   );
   assert.match(takeoverHtml, /使用指南/);
   assert.match(takeoverHtml, /手动接管/);
   assert.match(takeoverHtml, /剪贴板/);
   assert.match(takeoverHtml, /输入账号与密码/);
+  assert.match(takeoverHtml, /复制密码/);
   assert.match(takeoverHtml, /共享类型选「标准」/);
   assert.match(takeoverHtml, /开始操控桌面/);
   assert.doesNotMatch(takeoverHtml, /获取剪贴板/);
@@ -312,11 +315,10 @@ test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及�
       isolateClipboard: true,
       running: true,
       sshUser: "admin",
-      vncPassword: "secret",
       initialTab: "clipboard",
       onOpenSystemScreenSharing: () => {},
       onOpenArtifacts: () => {},
-      onCopyText: () => {},
+      onCopyPassword: () => {},
     })
   );
   assert.match(isolatedClipHtml, /当前已隔离/);
@@ -333,11 +335,10 @@ test("ClipboardGuideCard 真实渲染一致性: 隔离态与共享态图解及�
       isolateClipboard: false,
       running: true,
       sshUser: "admin",
-      vncPassword: "secret",
       initialTab: "clipboard",
       onOpenSystemScreenSharing: () => {},
       onOpenArtifacts: () => {},
-      onCopyText: () => {},
+      onCopyPassword: () => {},
     })
   );
   assert.match(sharedClipHtml, /当前允许共享/);

@@ -487,19 +487,39 @@ export function App() {
     }
   }
 
+  // A notification or a delayed IPC response can outlive the selected instance.
+  const passwordRequest = useRef(0);
+  useEffect(() => {
+    setBanner(prev => prev?.actionLabel === "复制密码" ? null : prev);
+    return () => { ++passwordRequest.current; };
+  }, [activeCabin?.name, activeCabin?.instance_key, activeCabin?.running_pid, tab]);
+
+  async function readPassword(cabin: CabinStatus, copy = false) {
+    if (activeCabinNameRef.current !== cabin.name) return;
+    const request = ++passwordRequest.current;
+    try {
+      const password = await invoke<string>("read_screen_password", { name: cabin.name, instance: cabin.instance_key });
+      if (request !== passwordRequest.current) return;
+      if (!copy) return password;
+      await navigator.clipboard.writeText(password);
+      if (request === passwordRequest.current) notify("ok", "已复制屏幕共享密码");
+    } catch {
+      if (request === passwordRequest.current) notify("err", copy ? "未能复制密码，请重试。" : "未能读取密码，请刷新后重试。");
+    }
+  }
+
   async function handleOpenSystemScreenSharing(cabin: CabinStatus) {
     setBusyKey(`desktop-${cabin.name}`);
     setBanner(null);
     try {
       await invoke<string>("open_cabin_desktop", { name: cabin.name });
       const user = cabin.ssh_user || "admin";
-      const pass = cabin.vnc_password || "admin";
       notify(
         "ok",
         `已打开屏幕共享（账号 ${user} · 连接类型请选「标准」），可点右侧复制密码`,
         {
           label: "复制密码",
-          onClick: () => copyText(pass, "已复制接管密码"),
+          onClick: () => void readPassword(cabin, true),
         }
       );
     } catch (e) {
@@ -949,6 +969,8 @@ export function App() {
             onClearTerminal={() =>
               setTermLogs((prev) => ({ ...prev, [activeCabin.name]: [] }))
             }
+            onReadPassword={() => readPassword(activeCabin)}
+            onCopyPassword={() => void readPassword(activeCabin, true)}
             onCopyText={copyText}
           />
         )}

@@ -79,7 +79,6 @@ export const MOCK_CABIN_RUNNING: CabinStatus = {
   disk_quota_gb: 50,
   ssh_user: "admin",
   vnc_url: "vnc://admin@192.168.64.43:5900",
-  vnc_password: "admin",
   isolate_audio: true,
   isolate_clipboard: true,
   artifacts_dir: "/Users/demo/.cabin/artifacts/chatfly-dev",

@@ -75,6 +75,7 @@ function ShellFrame(props: CabinWorkspaceProps) {
             ]);
           }}
           onClearTerminal={() => setEntries([])}
+          onCopyPassword={() => setBanner({ kind: "ok", text: "已复制屏幕共享密码" })}
           onCopyText={(_t, label) => setBanner({ kind: "ok", text: label })}
         />
       </main>
@@ -118,6 +119,8 @@ const baseArgs: CabinWorkspaceProps = {
   onProbeHealth: noop,
   onExecCommand: noop,
   onClearTerminal: noop,
+  onReadPassword: async () => "example",
+  onCopyPassword: noop,
 };
 
 const meta: Meta<typeof ShellFrame> = {

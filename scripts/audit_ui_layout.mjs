@@ -293,7 +293,7 @@ async function auditManualPreview(cdp) {
   server = srv;
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.calls = [];
-    window.guest = {name: 'demo', running: true, cpu: 2, memory_mb: 4096,
+    window.guest = {name: 'demo', instance_key: 'initial', running: true, cpu: 2, memory_mb: 4096,
       snapshots: [], blueprint: 'macos-gui-audio', disk_size_gb: '1'};
     window.guests = [guest];
     window.shotButton = () => Array.from(document.querySelectorAll('.hud-btn')).find(b => b.textContent.includes('截图'));
@@ -312,6 +312,10 @@ async function auditManualPreview(cdp) {
             return new Promise(resolve => window.releaseOverview = () => resolve(snapshot));
           }
           return snapshot;
+        }
+        if (cmd === 'read_screen_password') {
+          if (args.instance !== guest.instance_key || args.name !== guest.name) throw Error('wrong credential target');
+          return 'qa-only';
         }
         if (cmd === 'get_cabin_network') return { online: true };
         if (cmd === 'check_start_proxy_risk') return window.proxyRisk ?? { blocked: false };
@@ -372,6 +376,15 @@ async function auditManualPreview(cdp) {
     await run(expression + '; void 0');
     await new Promise(r => setTimeout(r, 250));
   };
+  // screenPasswordOnDemand: no credential in ordinary status, refresh or connection notifications.
+  assert.equal(await run(`calls.includes('read_screen_password')`), false);
+  await step(`document.querySelector('[aria-label="显示密码"]').click()`);
+  assert.equal(await run(`document.querySelector('[data-testid="vnc-password-value"]').textContent`), 'qa-only');
+  await step(`window.dispatchEvent(new Event('blur'))`);
+  assert.ok(await run(`!document.body.textContent.includes('qa-only')`));
+  await step(`Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => window.copied = text}});
+    document.querySelector('.cred-value-wrap .btn').click()`);
+  assert.ok(await run(`window.copied==='qa-only' && !document.body.textContent.includes('qa-only') && calls.filter(c=>c==='read_screen_password').length===2`));
   for (const success of [false, true]) {
     await step('shotButton().click()');
     await step(`document.querySelector('.nav-row').click()`);

@@ -237,6 +237,26 @@ else:
             assert cabins_after_snap[0]["running"] is True, cabins_after_snap
             assert any(s["tag"] == "snap1" for s in cabins_after_snap[0]["snapshots"]), cabins_after_snap
 
+            assert 'vnc_password' not in json.dumps(resps), '普通 MCP 响应不应包含密码字段'
+            registry = os.path.join(tmp, 'registry.json')
+            with open(registry) as f:
+                saved = json.load(f)
+            sentinel = 'credential-test-only'
+            saved['cabins']['demo']['vnc_password'] = sentinel
+            with open(registry, 'w') as f:
+                json.dump(saved, f)
+            queries = [('tools/call', {'name':'cabin_list','arguments':{}}),
+                       ('resources/read', {'uri':'cabin://cabins'}),
+                       ('resources/read', {'uri':'cabin://cabin/demo/status'})]
+            results = send_batch(cabin_bin, tmp, [json.dumps({'jsonrpc':'2.0','id':i,'method':method,'params':params})
+                                                   for i,(method,params) in enumerate(queries, 1)], extra_env)
+            assert len(results) == len(queries)
+            for response in results:
+                text = json.dumps(response['result'])
+                assert 'demo' in text and 'instance_key' in text and 'vnc_password' not in text and sentinel not in text
+            with open(registry) as f:
+                assert json.load(f)['cabins']['demo']['vnc_password'] == sentinel
+
             down.close()
             extra_env['QA_PORT'] = str(listener.port)
             healthy = send_batch(cabin_bin, tmp, [json.dumps({

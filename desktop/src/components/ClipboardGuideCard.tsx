@@ -10,11 +10,10 @@ export interface ClipboardGuideCardProps {
   windowRuntime?: boolean;
   running: boolean;
   sshUser?: string;
-  vncPassword?: string;
   initialTab?: GuideSectionTab;
   onOpenSystemScreenSharing: () => void;
   onOpenArtifacts: () => void;
-  onCopyText?: (text: string, label: string) => void;
+  onCopyPassword?: () => void;
 }
 
 export function ClipboardGuideCard({
@@ -24,10 +23,9 @@ export function ClipboardGuideCard({
   windowRuntime,
   running,
   sshUser = "admin",
-  vncPassword = "admin",
   initialTab = "takeover",
   onOpenArtifacts,
-  onCopyText,
+  onCopyPassword,
 }: ClipboardGuideCardProps) {
   const [activeTab, setActiveTab] = useState<GuideSectionTab>(initialTab);
 
@@ -113,12 +111,12 @@ export function ClipboardGuideCard({
                 点「屏幕共享」后填入账号 <span className="mono">{sshUser}</span>{" "}
                 与密码；勾选记住后下次直连。
               </p>
-              {onCopyText && (
+              {onCopyPassword && (
                 <div className="guide-step-foot">
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => onCopyText(vncPassword, "已复制屏幕共享密码")}
+                    onClick={onCopyPassword}
                   >
                     <IconCopy size={11} />
                     复制密码

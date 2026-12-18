@@ -90,6 +90,8 @@ export interface CabinWorkspaceProps {
   onProbeHealth: () => void;
   onExecCommand: (command: string) => void;
   onClearTerminal: () => void;
+  onReadPassword: () => Promise<string | undefined>;
+  onCopyPassword: () => void;
   onCopyText?: (text: string, label: string) => void;
 }
 
@@ -176,13 +178,29 @@ export function CabinWorkspace({
   onProbeHealth,
   onExecCommand,
   onClearTerminal,
+  onReadPassword,
+  onCopyPassword,
   onCopyText,
 }: CabinWorkspaceProps) {
   const [snapTag, setSnapTag] = useState("");
   const [snapNote, setSnapNote] = useState("");
   const [termCmd, setTermCmd] = useState("");
   const [termHistoryIdx, setTermHistoryIdx] = useState(-1);
-  const [showVncPassword, setShowVncPassword] = useState(false);
+  const [password, setPassword] = useState<string>();
+  const showVncPassword = password !== undefined;
+  useEffect(() => {
+    setPassword(undefined);
+  }, [cabin.name, cabin.instance_key, cabin.running_pid, cabin.running, tab]);
+  useEffect(() => {
+    if (!showVncPassword) return;
+    const hide = () => setPassword(undefined);
+    const timer = window.setTimeout(hide, 30000);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("blur", hide);
+    };
+  }, [showVncPassword]);
   const [launchFor, setLaunchFor] = useState<string | null>(null);
   const mode = cabin.running ? cabin.running_mode : null;
   const saved = nextMode(cabin);
@@ -202,7 +220,6 @@ export function CabinWorkspace({
 
   useEffect(() => {
     setTermHistoryIdx(-1);
-    setShowVncPassword(false);
     setLaunchFor(null);
   }, [cabin.name, cabin.running]);
 
@@ -217,8 +234,6 @@ export function CabinWorkspace({
   const scenario = getScenarioDisplay(cabin.blueprint);
   const diskText = formatDiskUsage(cabin.disk_size_gb, cabin.disk_quota_gb);
   const sshUser = cabin.ssh_user || "admin";
-  const vncPassword = cabin.vnc_password || "admin";
-  const maskedPassword = "•".repeat(Math.max(5, vncPassword.length));
 
   const submitCommand = (raw: string) => {
     const cmd = raw.trim();
@@ -623,12 +638,12 @@ export function CabinWorkspace({
                         className="mono cred-v"
                         data-testid="vnc-password-value"
                       >
-                        {showVncPassword ? vncPassword : maskedPassword}
+                        {password ?? "••••••"}
                       </span>
                       <button
                         type="button"
                         className="cred-icon-btn"
-                        onClick={() => setShowVncPassword((v) => !v)}
+                        onClick={async () => setPassword(showVncPassword ? undefined : await onReadPassword())}
                         title={showVncPassword ? "隐藏密码" : "显示密码"}
                         aria-label={showVncPassword ? "隐藏密码" : "显示密码"}
                       >
@@ -639,18 +654,10 @@ export function CabinWorkspace({
                         )}
                       </button>
                     </span>
-                    {onCopyText && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() =>
-                          onCopyText(vncPassword, "已复制屏幕共享密码")
-                        }
-                      >
-                        <IconCopy size={11} />
-                        复制密码
-                      </button>
-                    )}
+                    <button type="button" className="btn btn-sm" onClick={onCopyPassword}>
+                      <IconCopy size={11} />
+                      复制密码
+                    </button>
                     {cabin.running && (
                       <button
                         type="button"
@@ -703,10 +710,9 @@ export function CabinWorkspace({
                   isolateClipboard={mode?.isolate_clipboard}
                   running={cabin.running}
                   sshUser={sshUser}
-                  vncPassword={vncPassword}
+                  onCopyPassword={onCopyPassword}
                   onOpenSystemScreenSharing={onOpenSystemScreenSharing}
                   onOpenArtifacts={onOpenArtifacts}
-                  onCopyText={onCopyText}
                 />
             </>
           )}

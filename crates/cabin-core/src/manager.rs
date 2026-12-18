@@ -81,7 +81,6 @@ pub struct CabinStatus {
     pub ssh_user: String,
     pub ip: Option<String>,
     pub vnc_url: Option<String>,
-    pub vnc_password: String,
     pub isolate_audio: bool,
     pub isolate_clipboard: bool,
     pub running_mode: Option<crate::LaunchMode>,
@@ -958,6 +957,16 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         Ok(Some(bin))
     }
 
+    /// Only for an explicit desktop reveal/copy. Never include this in CabinStatus.
+    pub fn screen_password(&self, name: &str, instance: &str) -> Result<String> {
+        let reg = Registry::load(&self.paths)?;
+        let rec = reg.cabins.get(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
+        if self.instance_key(rec) != instance {
+            return Err(CabinError::InvalidArgument("计算舱已更换，请刷新后重试。".into()));
+        }
+        Ok(rec.vnc_password.clone())
+    }
+
     pub fn save_desktop_mode(&self, name: &str, instance: &str, mode: crate::LaunchMode) -> Result<()> {
         let (_writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg.cabins.get_mut(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
@@ -1732,7 +1741,6 @@ pub fn record_activity(
             ssh_user: rec.ssh_user.clone(),
             ip,
             vnc_url,
-            vnc_password: rec.vnc_password.clone(),
             isolate_audio: rec.isolate_audio,
             isolate_clipboard: rec.isolate_clipboard,
             running_mode: process.map(|(_, m)| m),

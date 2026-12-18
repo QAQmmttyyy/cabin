@@ -32,7 +32,6 @@ export interface CabinStatus {
   ssh_user: string;
   ip?: string | null;
   vnc_url?: string | null;
-  vnc_password: string;
   isolate_audio: boolean;
   isolate_clipboard: boolean;
   snapshots: SnapshotRecord[];

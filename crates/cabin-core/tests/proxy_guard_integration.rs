@@ -397,6 +397,8 @@ sys.exit(0)
         env.create_demo(&mgr);
         let key = mgr.status("demo").unwrap().instance_key;
         let mode = cabin_core::LaunchMode { native: true, isolate_audio: false, isolate_clipboard: false };
+        assert!(mgr.screen_password("demo", "stale").is_err());
+        assert_eq!(mgr.screen_password("demo", &key).unwrap(), "admin");
         assert!(mgr.save_desktop_mode("demo", "stale", mode).is_err());
         assert!(mgr.status("demo").unwrap().desktop_mode.is_none());
         mgr.save_desktop_mode("demo", &key, mode).unwrap();
