@@ -58,7 +58,7 @@ export interface GuestHealth {
 
 export interface NetworkState {
   cabin: string;
-  mode: "bridged" | "direct" | "degraded" | "tunnel_missing" | "unknown" | "stopped";
+  mode: "bridged" | "direct" | "degraded" | "tunnel_missing" | "identity" | "unknown" | "stopped";
   online: boolean;
   host_proxy_port?: number | null;
   summary: string;

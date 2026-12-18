@@ -249,7 +249,8 @@ export function CabinWorkspace({
 
   const isBusy = busyKey !== null;
   const reconnect = networkState?.mode === "tunnel_missing";
-  const isNetDegraded = cabin.running && networkState && (reconnect || networkState.mode === "degraded");
+  const identityBlocked = networkState?.mode === "identity";
+  const isNetDegraded = cabin.running && networkState && (identityBlocked || reconnect || networkState.mode === "degraded");
   const networkAction = busyKey === `net-${cabin.name}` ? "正在检查…" : reconnect ? "重新连接" : "重新检查";
   const scenario = getScenarioDisplay(cabin.blueprint);
   const diskText = formatDiskUsage(cabin.disk_size_gb, cabin.disk_quota_gb);
@@ -367,8 +368,10 @@ export function CabinWorkspace({
             <div className="net-alert-left">
               <span className="dot warn" />
               <div>
-                <div className="net-alert-title">{reconnect ? "舱内代理暂不可达" : "暂未确认外网可用"}</div>
-                <div className="net-alert-desc">{networkState.summary}</div>
+                <div className="net-alert-title">{identityBlocked ? "已阻止新的 SSH 连接" : reconnect ? "舱内代理暂不可达" : "暂未确认外网可用"}</div>
+                <div className="net-alert-desc">{identityBlocked
+                  ? "请通过可信的计算舱窗口核对主机密钥。重新检查不会替换已保存的密钥。"
+                  : networkState.summary}</div>
               </div>
             </div>
             <button

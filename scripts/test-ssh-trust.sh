@@ -50,6 +50,7 @@ blocked pull one /tmp/inert --out "$t/out"
 test ! -e "$t/out"
 printf 'absent' > "$CABIN_HOME/logs/one-proxy.pid"
 blocked net-sync one
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cabin_net_sync","arguments":{"name":"one"}}}' | "$cli" mcp | jq -e '.result.content[0].text|fromjson|.mode=="identity" and .online==false' >/dev/null
 test "$(<"$CABIN_HOME/logs/one-proxy.pid")" = absent
 if grep -Eq '^-N$|^-R$' "$t/args"; then exit 1; fi
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cabin_exec","arguments":{"name":"one","command":"true","timeout_secs":5}}}' | "$cli" mcp | jq -e '.result.isError and (.result.content[0].text|contains("主机身份"))' >/dev/null

@@ -7,6 +7,15 @@ state() {
   "$bin" status "$name" --json | jq -cer '. | select(.running and .instance_key and (has("vnc_password")|not)) | [.instance_key,.running_pid,.ip,.running_mode]'
 }
 initial=$(state)
+# guestHostKey: optional independent check over the VM console, not via SSH.
+if [[ ${3:-} == --verify-host ]]; then
+  vm=$("$bin" status "$name" --json | jq -er '.vm_name')
+  pin="${CABIN_HOME:-$HOME/.cabin}/known_hosts/$name"
+  fingerprint=$(ssh-keygen -lf "$pin" | awk '{print $2}')
+  [[ $fingerprint =~ ^SHA256:[a-zA-Z0-9+/]+$ ]]
+  tart exec "$vm" /bin/sh -c 'for f in /etc/ssh/ssh_host_*_key.pub; do /usr/bin/ssh-keygen -lf "$f"; done' | awk '{print $2}' | grep -Fx "$fingerprint" >/dev/null
+  echo '    ✅ guestHostKey：独立客体通道读取的 SSH 主机公钥指纹与本机登记一致'
+fi
 proof="cabin-live-$$-$RANDOM"
 "$bin" exec "$name" -- "printf '%s\\n' $proof" | grep -F "$proof" >/dev/null
 {

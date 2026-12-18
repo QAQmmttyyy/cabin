@@ -14,7 +14,7 @@ pub struct HostProxy {
 #[derive(Debug, Clone, Serialize)]
 pub struct NetworkState {
     pub cabin: String,
-    /// "bridged" | "direct" | "degraded" | "tunnel_missing" | "unknown" | "stopped"
+    /// "bridged" | "direct" | "degraded" | "tunnel_missing" | "identity" | "unknown" | "stopped"
     pub mode: String,
     pub online: bool,
     pub host_proxy_port: Option<u16>,
@@ -258,14 +258,14 @@ pub fn probe_network_state(
         match target.exec_with_options(&cmd, None, Some(6)) {
             Ok(out) if out.exit_code == 0 && out.stdout.trim() == "OK" => (),
             Ok(out) if out.exit_code == 1 => return state("tunnel_missing", false, format!("尚未连通舱内代理端口 :{p}")),
-            Err(CabinError::HostIdentity) => return state("unknown", false, CabinError::HostIdentity.to_string()),
+            Err(CabinError::HostIdentity) => return state("identity", false, IDENTITY.into()),
             _ => return state("unknown", false, UNKNOWN.into()),
         }
     }
     match check_guest_outer_net(target, port) {
         Ok(summary) => state(if port.is_some() { "bridged" } else { "direct" }, true, summary),
         Err(UNKNOWN) => state("unknown", false, UNKNOWN.into()),
-        Err(IDENTITY) => state("unknown", false, CabinError::HostIdentity.to_string()),
+        Err(IDENTITY) => state("identity", false, IDENTITY.into()),
         Err(detail) => state("degraded", false, detail.into()),
     }
 }
@@ -304,7 +304,7 @@ pub fn ensure_guest_network(
 }
 
 const UNKNOWN: &str = "暂未能确认舱内网络状态";
-const IDENTITY: &str = "无法确认计算舱的 SSH 主机身份";
+const IDENTITY: &str = "无法确认 SSH 主机身份";
 
 fn check_guest_outer_net(target: &SshTarget, port: Option<u16>) -> std::result::Result<String, &'static str> {
     let route = match port {

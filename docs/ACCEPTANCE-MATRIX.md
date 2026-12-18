@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`101` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`105` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -115,3 +115,7 @@
 | REQ-099 | 工作台 | 无画面时紧凑状态栏，最近活动不回显命令，预览就绪后保留画面内接管 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::compactWorkspace` | ui | covered |
 | REQ-100 | 工作台 | 收件箱只读根目录最近三项元数据，跳过隐藏文件和符号链接 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::inbox_metadata_only` | unit | covered |
 | REQ-101 | 工作台 | 签名实窗显示本舱活动和交付文件、体积、日志跳转，概览不显示命令内容 | `desktop/src/App.tsx` | `scripts/test-first-run-ui.sh::signedDigest` | live | covered |
+| REQ-102 | 网络与通信 | 真实 OpenSSH 按舱固定身份、换址可用、换钥时阻止 CLI/MCP、SCP 和隧道重建，派发不转发 Agent | `crates/cabin-core/src/ssh.rs` | `scripts/test-ssh-trust.sh::changedHost` | integration | covered |
+| REQ-103 | 网络与通信 | 系统终端严格校验主机身份、只用指定登录密钥，不复用旧连接 | `desktop/src-tauri/src/lib.rs` | `crates/cabin-core/src/ssh.rs::terminal_uses_strict_host_and_explicit_key` | unit | covered |
+| REQ-104 | 网络与通信 | 签名工作台在 SSH 身份异常时提示核验，恢复后可重检，原身份及隧道不变 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/test_ui_smoke.sh::signedHostIdentity` | live | covered |
+| REQ-105 | 网络与通信 | 已装 Guest Agent 的运行舱通过独立通道核对主机指纹，再实际执行 CLI/MCP | `crates/cabin-core/src/manager.rs` | `scripts/test-connection-live.sh::guestHostKey` | live | covered |

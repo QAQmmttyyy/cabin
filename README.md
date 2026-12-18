@@ -64,6 +64,10 @@ cd desktop && npm install && npm run tauri build
 
 镜像须开启远程登录，且允许所选账号（默认 `admin`）使用相应公钥。使用专用密钥时，只将 `~/.cabin/id_ed25519.pub` 的内容添加到镜像中该账号的 `~/.ssh/authorized_keys`，不要复制私钥或覆盖已有授权。列表、状态和 MCP 普通响应不包含屏幕共享密码；如需使用，在概览中主动显示或复制。更新后请重新连接已有 MCP 服务。
 
+**SSH 主机身份**：初次连接采用首次信任（TOFU），先通过不带凭据的握手记录公钥，再严格验证。每舱单独保存在 `~/.cabin/known_hosts/<舱名>`，不写入个人 SSH 配置。IP 变化不会重置身份，停止或回滚也不会；删除计算舱会清除对应记录。只有 `exec -A` 或 `cabin_exec` 的 `forward_agent: true` 才转发 SSH Agent，派发任务默认不转发。未指定登录密钥的旧记录使用配置或 Cabin 专用密钥，不再尝试个人默认密钥。
+
+若身份不符，先通过可信的计算舱窗口核对 `/etc/ssh/ssh_host_*_key.pub`，用 `ssh-keygen -lf` 查看公钥和本机记录的指纹。确认是预期的系统重装或换钥后，可将已独立核验的公钥按 `cabin <密钥类型> <公钥正文>` 格式替换对应记录（权限 `600`），再点「重新检查」。不要直接删除记录，也不要用旧连接返回的密钥作为唯一依据。
+
 ```bash
 # 1. 初始化 ~/.cabin、免密 Ed25519 SSH 密钥并安装 Cabin Skill
 cabin setup

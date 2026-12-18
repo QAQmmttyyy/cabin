@@ -156,11 +156,15 @@ check_manual_preview() (
   python3 "$root/scripts/preview_boundary.py" "$tmp/fixture.png" $((9 << 20))
   before=$(cache_state)
   openssl rand 32 > "$tmp/fixture.seed"
+  openssl rand 32 > "$tmp/old.seed"
   tee "$tmp/ssh" >/dev/null <<'SH'
 #!/bin/sh
 log=${0%/*}
 printf '%s\n' "$PPID" > "$log/pid"
 printf '%s\n' "$CABIN_HOME" > "$log/home"
+if test -e "$log/other-peer"; then
+  exec /usr/bin/ssh -o "ProxyCommand=$log/ssh-guest $log/old" -o ControlPersist=no "$@"
+fi
 case "$*" in
   *StrictHostKeyChecking=accept-new*)
     exec /usr/bin/ssh -o "ProxyCommand=$log/ssh-guest $log/fixture" "$@";;
@@ -172,6 +176,7 @@ case "$*" in
     fi
     case "$*" in *'-t jpg'*) ext=jpg;; *'-t png'*) ext=png;; *) exit 2;; esac
     exec /usr/bin/base64 -i "$log/fixture.$ext";;
+  *'nc -z -w 1 127.0.0.1'*) echo OK;;
   *google.com*) echo 'HTTP/2 200';;
 esac
 SH
@@ -212,6 +217,20 @@ SH
   if [[ -s "$tmp/attempts" ]]; then echo '❌ 空闲或启动时尝试了舱内截图'; exit 1; fi
   after=$(cache_state)
   [[ "$before" == "$after" ]]
+  # signedHostIdentity: the second SSH peer cannot trigger a reconnect or replace the first pin.
+  local pin="$home/known_hosts/$target" before_pin retry
+  before_pin=$(shasum -a256 "$pin")
+  touch "$tmp/other-peer" "$home/registry.json"
+  agent-desktop snapshot --window-id "$wid" --wait-for 'button:重新检查' --wait-timeout 6000 >/dev/null
+  agent-desktop snapshot --window-id "$wid" --compact > "$tmp/blocked-identity"
+  jq -e 'any(..|strings;contains("已阻止新的 SSH 连接")) and any(..|strings;contains("核对主机密钥")) and (any(..|objects;.name=="重新连接")|not)' "$tmp/blocked-identity" >/dev/null
+  retry=$(jq -er 'first(..|objects|select(.role=="button" and .name=="重新检查")|.ref_id)' "$tmp/blocked-identity")
+  rm "$tmp/other-peer"
+  agent-desktop click "$retry" >/dev/null
+  sleep 1
+  agent-desktop snapshot --window-id "$wid" --compact | jq -e 'any(..|strings;contains("外网正常")) and (any(..|strings;contains("已阻止新的 SSH 连接"))|not)' >/dev/null
+  [[ $(shasum -a256 "$pin") == "$before_pin" && ! -s "$tmp/attempts" && ! -e "$home/logs/$target-proxy.pid" ]]
+  echo '    ✅ signedHostIdentity：不同 SSH 主机被拒绝，恢复后原密钥重检通过，未重建隧道或截图'
   # 正对照：即使没有生成文件，也必须捕获这次短命的失败调用。
   shot=$(snapshot | jq -er 'first(..|objects|select(.role=="button" and .name=="截图一次") | .ref_id)')
   agent-desktop click "$shot" >/dev/null

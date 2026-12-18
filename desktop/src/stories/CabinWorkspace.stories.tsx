@@ -161,6 +161,13 @@ export const 运行中_外网断开降级_带重连条与按钮: Story = {
   },
 };
 
+export const 主机身份未确认_只允许重检: Story = {
+  args: {
+    networkState: { ...MOCK_NET_DEGRADED, mode: 'identity', online: false, summary: '无法确认 SSH 主机身份' },
+    thumbUrl: undefined,
+  },
+};
+
 export const 运行中_顶部带通知条_验证完整滚动不裁切: Story = {
   args: {
     banner: {
