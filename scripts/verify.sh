@@ -258,7 +258,13 @@ if 'StrictHostKeyChecking=accept-new' in a:
     sys.exit(0)
 if "-N" in a and "-R" in a:
     import os, pathlib
-    (pathlib.Path(os.environ['CABIN_HOME'])/'tunnel-group').write_text(str(os.getpgrp() == os.getpid()))
+    root = pathlib.Path(os.environ['CABIN_HOME'])
+    (root/'tunnel-group').write_text(str(os.getpgrp() == os.getpid()))
+    if os.getenv('TUNNEL_FIXTURE') == 'exited': sys.exit(255)
+    import time
+    for _ in range(120):
+        if (root/'credential-pipe').exists(): break
+        time.sleep(.05)
     sys.exit(0)
 if "-O" in a and "exit" in a: sys.exit(0)
 cmd = a[-1] if a else ""
@@ -286,6 +292,9 @@ elif "screencapture" in cmd:
 elif "sw_vers -productVersion" in cmd:
     print("OS=15.4\\nGOOGLE=ok\\nVNC=ok\\nGIT=2.47.0\\nNODE=v22.0.0\\nRUST=1.85.0\\nPI=1.0.0\\nAUDIO_CTL=ok\\nBLACKHOLE=ok")
 elif "nc -z -w 1 127.0.0.1" in cmd and "echo OK" in cmd:
+    import os, time
+    if os.getenv('TUNNEL_FIXTURE') == 'exited': time.sleep(.15)
+    if os.getenv('TUNNEL_FIXTURE') == 'noise': print('NOT OK'); sys.exit(1)
     print("OK")
 elif "curl -sI" in cmd and "google.com" in cmd:
     print("HTTP/2 200")
@@ -354,6 +363,14 @@ else:
         subprocess.run([bin_path, "start", "demo", "--wait", "5"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
         st1 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
         assert st1["running"] is True, st1
+        # tunnelBeforeSetup: a different listener, an exited SSH child, or noise
+        # containing OK cannot authorize a guest configuration change.
+        for fault in ('exited','noise'):
+            report = json.loads(subprocess.check_output([bin_path,'net-sync','demo','--json'],
+                env={**wired_env, 'TUNNEL_FIXTURE':fault}, timeout=10))
+            assert not (pathlib.Path(tmp)/'credential-pipe').exists(), f'{fault}: credential sent before tunnel confirmation'
+            assert not any(report[k] for k in ('tunnel_started','system_proxy_applied','outer_net_ok'))
+            assert not (pathlib.Path(tmp)/'logs/demo-proxy.pid').exists()
         # A healthy probe intentionally skips tunnel creation; exercise explicit rebuild.
         subprocess.run([bin_path, 'net-sync', 'demo'], env=wired_env, check=True, stdout=subprocess.DEVNULL, timeout=10)
         assert (pathlib.Path(tmp)/'credential-pipe').is_file(), '登录凭据必须经 stdin 传输，不得进入进程参数'

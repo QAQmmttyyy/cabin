@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`139` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`141` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -153,3 +153,5 @@
 | REQ-137 | 版本交付 | 默认拒绝自签和未装订候选；临时目录实测切换、回退、目录链接和破坏签名不污染原选择 | `scripts/install-runtime.sh` | `scripts/test-runtime-delivery.sh::runtimeRollback` | integration | covered |
 | REQ-138 | 代理安全 | 冷启动时首次登录后 SSH 探测暂时中断，在原等待预算内再次核验，恢复正常不得重建隧道 | `crates/cabin-core/src/manager.rs` | `scripts/test_mcp_contract.py::coldPortRecovery` | integration | covered |
 | REQ-139 | 初次使用 | 隔离 HOME、新建真实测试舱、首次执行与 MCP；可选签名引擎下模拟首个端口检查中断并验证恢复 | `crates/cabin-core/src/manager.rs` | `scripts/test-cold-start.sh::signedColdStart` | live | covered |
+| REQ-140 | 代理安全 | 转发子进程退出或连接检查失败，即使输出含 OK 也不发送设置凭据、不发布失效 PID | `crates/cabin-core/src/net.rs` | `scripts/verify.sh::tunnelBeforeSetup` | integration | covered |
+| REQ-141 | 代理安全 | 签名 CLI 真实测试舱拒绝转发时不下发代理配置，重试后同实例恢复 CLI、MCP 和外网 | `crates/cabin-core/src/net.rs` | `scripts/test-cold-start.sh::deniedTunnel` | live | covered |

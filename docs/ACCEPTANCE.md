@@ -9,7 +9,7 @@
 | 门禁层级 | 命令 | 耗时 | 适用时机 | 覆盖范围 |
 |---------|------|------|---------|---------|
 | **Tier 1 · 快速全量门禁** | `./scripts/verify.sh` | 分钟级 | 每次 commit / push（pre-push hook 强制） | 静态红线、Clippy 零警告、Rust 单测、前端逻辑单测、TS/Vite/Storybook 构建、全状态 DOM 几何防裁切审计、CLI 沙箱集成测试、MCP 契约测试、RTM 棘轮门禁 |
-| **Tier 2 · 新舱冷启动** | `bash scripts/test-cold-start.sh /绝对路径/cabin 测试镜像 /已授权密钥 --allow-cold-boot [本机签名候选引擎绝对路径]` | 分钟级 | 启动、SSH 或网络变更后 | 仅在无运行舱且已授权时执行。要求带 Guest Agent 的本机测试底座和已授权的 admin。临时 HOME 和注册表，共用真实 Tart 库，创建并回收独立克隆，不切舱、不录屏。指定增强候选需本机有健康代理，注入一次只读端口检查中断。不能替代首次授权或完整镜像下载验收。 |
+| **Tier 2 · 新舱冷启动** | `bash scripts/test-cold-start.sh /绝对路径/cabin 测试镜像 /已授权密钥 --allow-cold-boot [本机签名候选引擎绝对路径]` | 分钟级 | 启动、SSH 或网络变更后 | 仅在无运行舱且已授权时执行。要求带 Guest Agent 的本机测试底座和已授权的 admin。临时 HOME 和注册表，共用真实 Tart 库，创建并回收独立克隆，不切舱、不录屏。指定增强候选需本机有健康代理，注入一次只读端口检查中断，再对临时舱拒绝一次转发，确认不下发设置并实测重新联网。不能替代首次授权或完整镜像下载验收。 |
 | **Tier 2 · 免截图连续性** | `python3 scripts/test-mcp-continuity.py "$HOME/.local/bin/cabin" <运行中的舱名>` | ~55s | 调整 SSH、超时、执行与审计后 | 独立 MCP 连接先执行限时 sleep，随后连续 13 次核对返回值、失败记录、实例、网络和预览版本；不启停或切换计算舱，不申请录屏权限。 |
 | **Tier 2 · 实机通信门禁** | `./scripts/verify.sh --live [cabin]` | 含 Tier 1 | 改动 SSH / 网络 / MCP 视觉 / 审计流后 | SSH ControlMaster 复用延迟 (<250ms)、命令超时熔断 (exit 124)、外网连通性与代理状态、MCP `cabin_screenshot` JPEG 图像契约、审计事件端到端落盘回读 |
 | **Tier 3 · 标准安装盘** | `bash scripts/test-release-dmg.sh /绝对路径/Cabin-0.2.1-macos-arm64.dmg` | 秒级 | 正式发布前和公开下载后 | 默认验证装订、公证和 Gatekeeper；仅本地候选可显式加 `--candidate`，不能作为正式通过。两种模式均只读挂载、验签、比对内置与独立 CLI、检查许可及空目录首装。 |

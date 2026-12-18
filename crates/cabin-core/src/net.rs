@@ -172,7 +172,7 @@ pub fn sync_guest_network(
 
     // The long-lived tunnel belongs to the VM, not to the desktop's launchd group.
     use std::os::unix::process::CommandExt;
-    let child = Command::new("ssh")
+    let mut child = Command::new("ssh")
         .process_group(0)
         .args(&ssh_args)
         .stdin(Stdio::null())
@@ -180,19 +180,37 @@ pub fn sync_guest_network(
         .stderr(Stdio::null())
         .spawn()?;
     let pid_file = paths.logs_dir().join(format!("{cabin_name}-proxy.pid"));
-    let _ = fs::write(&pid_file, crate::detach_child(child).to_string());
-
-    // 等待反向隧道在 guest 端监听就绪（最多 4 秒）
-    let mut tunnel_ready = false;
-    for _ in 0..8 {
-        if let Ok(out) = target.exec(&format!("nc -z -w 1 127.0.0.1 {port} >/dev/null 2>&1 && echo OK")) {
-            if out.stdout.contains("OK") {
-                tunnel_ready = true;
-                break;
+    // Keep ownership until both the forwarder and its guest listener are ready.
+    // An unrelated listener can answer while ExitOnForwardFailure is exiting.
+    let ready = (|| -> Result<bool> {
+        let cmd = format!("nc -z -w 1 127.0.0.1 {port} >/dev/null 2>&1 && echo OK");
+        for _ in 0..8 {
+            if child.try_wait()?.is_some() { break; }
+            let out = target.exec_with_options(&cmd, None, Some(6))?;
+            if out.exit_code == 0 && out.stdout.trim() == "OK" {
+                if child.try_wait()?.is_some() { break; }
+                fs::write(&pid_file, child.id().to_string())?;
+                return Ok(true);
             }
+            if out.exit_code != 1 { break; }
+            std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        Ok(false)
+    })();
+    if !matches!(ready, Ok(true)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        ready?;
+        return Ok(NetSyncReport {
+            cabin: cabin_name.to_string(),
+            host_proxy: Some(proxy),
+            tunnel_started: false,
+            system_proxy_applied: false,
+            outer_net_ok: false,
+            detail: "未确认代理隧道已连通，未更改舱内代理设置。请检查连接后重试。".into(),
+        });
     }
+    crate::detach_child(child);
 
     // 2. 在舱内配置 macOS 系统全局代理（Safari/Chrome/所有 App 生效）+ Shell 环境变量（curl/git/cargo/npm/pi 生效）
     let setup_script = format!(
@@ -237,7 +255,7 @@ echo "PROXY_CONFIGURED"
     Ok(NetSyncReport {
         cabin: cabin_name.to_string(),
         host_proxy: Some(proxy),
-        tunnel_started: tunnel_ready,
+        tunnel_started: true,
         system_proxy_applied,
         outer_net_ok: result.is_ok(),
         detail: result.unwrap_or_else(|e| e.into()),

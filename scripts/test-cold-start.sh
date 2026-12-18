@@ -40,7 +40,13 @@ if [[ $# == 5 ]]; then
   bash scripts/install-runtime.sh "$5" --local-build
   window=true
   mkdir "$p/bin"
-  printf '%s\n' '#!/bin/bash' 'case "${!#}" in *"nc -z -w 1 127.0.0.1"*) if mkdir "$HOME/interrupted" 2>/dev/null; then exit 255; fi;; esac' 'exec /usr/bin/ssh "$@"' >"$p/bin/ssh"
+  printf '%s\n' '#!/bin/bash' \
+    'if [[ -f $HOME/refuse ]]; then' \
+    '  if [[ $1 == -N ]]; then touch "$HOME/refused"; exit 255; fi' \
+    '  if [[ ${!#} == *networksetup* ]]; then touch "$HOME/unwanted-write"; exit 255; fi' \
+    'fi' \
+    'case "${!#}" in *"nc -z -w 1 127.0.0.1"*) if mkdir "$HOME/interrupted" 2>/dev/null; then exit 255; fi;; esac' \
+    'exec /usr/bin/ssh "$@"' >"$p/bin/ssh"
   chmod 700 "$p/bin/ssh"
   export PATH="$p/bin:$PATH"
 fi
@@ -57,6 +63,20 @@ if [[ $window == true ]]; then [[ -d $p/interrupted && -s $CABIN_HOME/logs/$name
 "$cli" exec "$name" -- /usr/bin/sw_vers -productVersion | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$'
 echo "首次执行耗时 $((SECONDS-start)) 秒，独立窗口：${window}"
 bash scripts/test-connection-live.sh "$cli" "$name" --verify-host
+if [[ $window == true ]]; then
+  # deniedTunnel: exercise a real replacement after first use. Never execute
+  # an unexpected setup command, even on the pre-fix build.
+  touch "$p/refuse"
+  "$cli" net-sync "$name" --json >"$p/refused.json"
+  [[ -f $p/refused ]]
+  [[ ! -e $p/unwanted-write ]] || { echo '❌ deniedTunnel：隧道失败后仍尝试修改舱内代理'; exit 1; }
+  jq -e '.tunnel_started==false and .system_proxy_applied==false and .outer_net_ok==false and (.detail|contains("未更改"))' "$p/refused.json" >/dev/null
+  [[ ! -e $CABIN_HOME/logs/$name-proxy.pid ]]
+  rm "$p/refuse"
+  "$cli" net-sync "$name" --json | jq -e '.tunnel_started and .system_proxy_applied and .outer_net_ok' >/dev/null
+  bash scripts/test-connection-live.sh "$cli" "$name" --verify-host
+  echo '✅ deniedTunnel：拒绝转发未触发代理设置，恢复后同一实例重新联网。'
+fi
 cleanup
 trap - EXIT
 echo '✅ signedColdStart：新建、冷启动、首次命令、独立登录、主机身份、MCP、联网和清理通过。'
