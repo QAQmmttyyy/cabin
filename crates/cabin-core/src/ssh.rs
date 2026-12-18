@@ -124,7 +124,9 @@ impl SshTarget {
                 // A multiplexed session bypasses the SSH handshake. Bind the
                 // socket to the verified key, destination and login identity.
                 let digest = Sha256::new().chain_update(pin).chain_update(format!("{}@{}:{:?}", self.user, self.host, self.key)).finalize();
-                let id = u64::from_be_bytes(digest[..8].try_into().unwrap());
+                let mut prefix = [0u8; 8];
+                prefix.copy_from_slice(&digest[..8]);
+                let id = u64::from_be_bytes(prefix);
                 let cp = base.with_extension(format!("{id:016x}.sock"));
                 // Leave room for OpenSSH's temporary suffix on Darwin.
                 if cp.as_os_str().len() < 85 {
