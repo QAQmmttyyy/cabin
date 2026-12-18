@@ -107,7 +107,7 @@ const confirmProxyRisk: ConfirmDialogState = {
       env_proxy: { host: "127.0.0.1", port: 7890 },
       system_proxy_enabled: true,
       is_loopback: true,
-      reachable: true,
+      reachable: false,
       detected_clients: ["FlClash", "FlClashCore"],
     },
     reason: "",

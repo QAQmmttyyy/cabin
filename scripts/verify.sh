@@ -295,7 +295,14 @@ else:
 
         subprocess.run([bin_path, "create", "demo", "--base", "test-gold"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
 
-        # 1. 启动前默认拦截活跃本地回环代理
+        # Never use the developer's actual system proxy, even if enabled.
+        write_exec(os.path.join(fake_bin, 'scutil'), '#!/bin/sh\necho HTTPSEnable : 1\necho HTTPSProxy : 127.0.0.1\necho HTTPSPort : "$QA_PORT"\n')
+        down = socket.socket()
+        down.bind(('127.0.0.1', 0))  # reserved without listen()
+        wired_env['QA_PORT'] = str(down.getsockname()[1])
+        preflight = subprocess.run([bin_path, 'proxy-check', '--json'], env=wired_env, capture_output=True, text=True, timeout=5)
+        assert preflight.returncode == 1 and json.loads(preflight.stdout)['blocked'] is True
+        # 1. 持续不可达时仍拦截，且不会启动虚拟机。
         blocked_start = subprocess.run([bin_path, "start", "demo", "--wait", "5"], env=wired_env, capture_output=True, text=True)
         assert blocked_start.returncode != 0 and "宿主机代理保护阻止启动" in blocked_start.stderr, blocked_start.stderr
         st0 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
@@ -321,8 +328,12 @@ else:
                 assert run([bin_path,'stop','demo']).returncode == 0
         check_native_launch()
 
-        # 2. --allow-proxy-risk 放行并落盘基线
-        subprocess.run([bin_path, "start", "demo", "--wait", "5", "--allow-proxy-risk"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
+        # 2. 代理恢复，无须 --allow-proxy-risk，也必须落盘基线。
+        down.close()
+        wired_env['QA_PORT'] = str(listener.port)
+        ready = json.loads(subprocess.check_output([bin_path, 'proxy-check', '--json'], env=wired_env, timeout=5))
+        assert ready['risk']=='low' and not ready['blocked'] and ready['snapshot']['reachable'] and ready['snapshot']['is_loopback'], ready
+        subprocess.run([bin_path, "start", "demo", "--wait", "5"], env=wired_env, check=True, stdout=subprocess.DEVNULL)
         st1 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
         assert st1["running"] is True, st1
         # A healthy probe intentionally skips tunnel creation; exercise explicit rebuild.
@@ -332,6 +343,8 @@ else:
         assert {'--no-graphics','--no-usb-accessories','--no-audio','--no-clipboard'} <= set(json.loads((pathlib.Path(tmp)/'boot-argv.json').read_text()))
         guard_file = os.path.join(tmp, "logs", "demo-proxy-guard.json")
         assert os.path.exists(guard_file), "missing persisted proxy baseline"
+        with open(guard_file) as f: healthy_base = json.load(f)
+        assert healthy_base['had_active_proxy'] and healthy_base['proxy']['port']==listener.port
 
         # 3. 活跃代理下运行中计算舱 snapshot 不得被误拦、不得丢失 running 状态
         subprocess.run([bin_path, "snapshot", "demo", "pre-e2e"], env=wired_env, check=True, stdout=subprocess.DEVNULL)

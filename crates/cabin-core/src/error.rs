@@ -38,7 +38,7 @@ pub enum CabinError {
     #[error("宿主机代理保护阻止启动：{0}")]
     ProxyStartupBlocked(String),
 
-    #[error("宿主机原有代理已中断：{0}")]
+    #[error("宿主机代理连接检查未通过：{0}")]
     HostProxyInterrupted(String),
 
     #[error("找不到可执行文件 '{0}'，请确认已安装并在 PATH 中")]

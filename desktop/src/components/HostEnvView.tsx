@@ -13,7 +13,7 @@ function formatCheckHintForGui(check: EnvCheck): {
       check.hint.includes("CABIN_ALLOW_PROXY_RISK"))
   ) {
     return {
-      text: "建议优先复用已在运行的计算舱；冷启动时桌面端会自动弹出确认框，确认风险后可一键继续启动。",
+      text: "暂时无法连接时，可以稍后重试；如果只需离线操作，仍可启动计算舱。",
       copyable: false,
     };
   }

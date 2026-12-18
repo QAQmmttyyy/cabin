@@ -571,7 +571,8 @@ export function App() {
           const spec = buildProxyStartConfirm(
             cabin.name,
             null,
-            needSwitch && runningOther ? runningOther.name : null
+            needSwitch && runningOther ? runningOther.name : null,
+            !!restartPid
           );
           setConfirmDialog({
             ...spec,
@@ -589,7 +590,8 @@ export function App() {
       }
     };
 
-    // 启动前先快速评估宿主机代理风险：若命中保护，用清晰的图形确认框让用户一键放行，不再甩 CLI 报错
+    // Keep the button busy during a slow preflight; the backend rechecks before launch.
+    setBusyKey(`start-${cabin.name}`);
     let proxyAssessment: StartProxyRiskAssessment | null = null;
     try {
       proxyAssessment = await invoke<StartProxyRiskAssessment>(
@@ -598,13 +600,16 @@ export function App() {
       );
     } catch {
       proxyAssessment = null;
+    } finally {
+      setBusyKey(null);
     }
 
     if (proxyAssessment?.blocked) {
       const spec = buildProxyStartConfirm(
         cabin.name,
         proxyAssessment,
-        needSwitch && runningOther ? runningOther.name : null
+        needSwitch && runningOther ? runningOther.name : null,
+        !!restartPid
       );
       setConfirmDialog({
         ...spec,
@@ -619,8 +624,8 @@ export function App() {
     if (needSwitch && runningOther) {
       setConfirmDialog({
         title: `切换到计算舱 "${cabin.name}"`,
-        description: `当前宿主机活跃配额已满（${activeCount}/${maxActive}），需要先停止正在运行的计算舱。`,
-        detail: `将优雅停止 "${runningOther.name}"（完整保留其文件与快照），随后启动 "${cabin.name}"。`,
+        description: `需要先停止「${runningOther.name}」。正在运行的任务会中断，请先保存工作。`,
+        detail: `这台 Mac 最多同时运行 ${maxActive} 个计算舱。已保存的文件和快照会保留。`,
         confirmLabel: "停止旧舱并启动",
         onConfirm: () => {
           setConfirmDialog(null);

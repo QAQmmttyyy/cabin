@@ -414,7 +414,7 @@ sys.exit(0)
         assert!(!after.window_runtime && !after.detachable);
         assert!(after.running && after.isolate_audio && after.isolate_clipboard);
         assert_eq!(after.desktop_mode, Some(next));
-        let blocked = env.open_manager(|| loopback_snap(7890, true, vec!["FlClash"]));
+        let blocked = env.open_manager(|| loopback_snap(7890, false, vec!["FlClash"]));
         assert!(matches!(blocked.launch_desktop("demo", &key, next, Some(99), false, StartProxyGuardOptions::default()), Err(CabinError::ProxyStartupBlocked(_))));
         assert!(mgr.launch_desktop("demo", &key, next, Some(99), false, StartProxyGuardOptions::default()).is_err());
         assert!(mgr.status("demo").unwrap().running);
@@ -426,12 +426,12 @@ sys.exit(0)
         let env = TestEnv::new("start-guard");
         let _path_guard = PathGuard::prepend(&env.bin_dir);
 
-        let mgr = env.open_manager(|| loopback_snap(7890, true, vec!["FlClash", "FlClashCore"]));
+        let mgr = env.open_manager(|| loopback_snap(7890, false, vec!["FlClash", "FlClashCore"]));
         env.create_demo(&mgr);
 
-        // 0. 桌面端启动前预检：停止态命中活跃本地代理必须返回 blocked=true
+        // 0. 即使代理进程存在，持续不可达时仍须确认。
         let pre = mgr.assess_start_proxy_risk("demo").expect("assess pre-start");
-        assert!(pre.blocked, "cold start under local proxy must report blocked");
+        assert!(pre.blocked, "cold start under unreachable proxy must report blocked");
         assert_eq!(pre.snapshot.proxy.as_ref().map(|p| p.port), Some(7890));
         assert!(pre.snapshot.detected_clients.iter().any(|c| c == "FlClash"));
 
@@ -471,7 +471,11 @@ sys.exit(0)
         assert!(err_text.contains("宿主机代理保护阻止启动"), "{err_text}");
         assert!(!mgr.status("demo").expect("status").running);
 
-        // 3. MCP cabin_start 传入 allow_proxy_risk=true 放行并落盘基线
+        // 3. 代理恢复后无需放行，桌面预检和 MCP 都应通过，并落盘基线。
+        let mgr = env.open_manager(|| loopback_snap(7890, true, vec!["FlClash", "FlClashCore"]));
+        assert!(!mgr.assess_start_proxy_risk("demo").unwrap().blocked);
+        let report = mgr.doctor().unwrap();
+        assert!(report.checks.iter().any(|c| c.id == "host_proxy" && c.status == "ok" && !c.detail.contains("远端")));
         let allowed_resp = handle_request(
             &mgr,
             &json!({
@@ -480,7 +484,7 @@ sys.exit(0)
                 "method": "tools/call",
                 "params": {
                     "name": "cabin_start",
-                    "arguments": { "name": "demo", "wait_secs": 5, "allow_proxy_risk": true }
+                    "arguments": { "name": "demo", "wait_secs": 5 }
                 }
             }),
         )
@@ -507,6 +511,27 @@ sys.exit(0)
                 port: 7890
             })
         );
+    }
+
+    #[test]
+    fn startup_rechecks_transient_proxy_without_overwriting_baseline() {
+        let _lock = PATH_LOCK.lock().unwrap();
+        let env = TestEnv::new("transient-proxy");
+        let _path_guard = PathGuard::prepend(&env.bin_dir);
+        let count = AtomicUsize::new(0);
+        let mgr = env.open_manager(move || {
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            loopback_snap(7890, n != 0 && n != 2, vec!["FlClash"])
+        });
+        env.create_demo(&mgr);
+        let started = mgr.start_with_guard("demo", false, 5, StartProxyGuardOptions::default()).unwrap();
+        assert!(started.running);
+        let base = load_proxy_baseline(&env.paths, "demo").unwrap().unwrap();
+        assert!(base.had_active_proxy);
+        assert!(!mgr.list_events(Some("demo"), 20).iter().any(|e| e.action == "proxy_interrupted"));
+        let changed = env.open_manager(|| loopback_snap(7891, true, vec![]));
+        assert!(matches!(changed.start("demo", false, 0), Err(CabinError::HostProxyInterrupted(_))));
+        assert_eq!(load_proxy_baseline(&env.paths, "demo").unwrap().unwrap(), base);
     }
 
     #[test]

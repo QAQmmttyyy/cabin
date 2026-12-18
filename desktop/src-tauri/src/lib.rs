@@ -179,12 +179,16 @@ async fn start_cabin(
             res.is_ok(),
             t0.elapsed().as_millis() as u64,
             match &res {
-                Ok(_) if allow_risk => "确认代理风险后启动并就绪".into(),
+                Ok(_) if allow_risk => "已确认继续启动，计算舱已就绪".into(),
                 Ok(_) => "启动并就绪".into(),
                 Err(e) => e.to_string(),
             },
         );
-        res.map_err(|e| e.to_string())
+        res.map_err(|e| match e {
+            cabin_core::CabinError::HostProxyInterrupted(_) =>
+                "未能确认这台 Mac 的原代理连接。请查看计算舱状态，连接恢复后再继续操作。".into(),
+            _ => e.to_string(),
+        })
     })
     .await
 }
@@ -612,7 +616,11 @@ async fn exec_cabin_command(
                 Err(e) => e.to_string(),
             },
         );
-        let out = res.map_err(|e| e.to_string())?;
+        let out = res.map_err(|e| match e {
+            cabin_core::CabinError::HostProxyInterrupted(_) =>
+                "本次命令未执行。原代理连接不可用或配置已变更，请检查连接后重试。".to_string(),
+            _ => e.to_string(),
+        })?;
         let (clean_stdout, next_cwd) = extract_pwd_marker(&out.stdout, &prev_cwd);
         Ok(TerminalExecResult {
             exit_code: out.exit_code,

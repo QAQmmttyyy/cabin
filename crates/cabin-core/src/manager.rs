@@ -11,7 +11,7 @@ use crate::net::{
 };
 use crate::proxy_guard::{
     clear_proxy_baseline, evaluate_pre_start, format_blocked_message, inspect_host_proxy,
-    load_proxy_baseline, save_proxy_baseline, verify_continuity, HostProxyBaseline,
+    load_proxy_baseline, save_proxy_baseline, startup_proxy, verify_continuity, HostProxyBaseline,
     HostProxySnapshot, PreStartAssessment, ProxyRiskLevel, StartProxyGuardOptions,
 };
 use crate::ssh::{close_control_master, shell_quote, ExecOutput, SshTarget};
@@ -325,34 +325,22 @@ impl CabinManager {
             },
         });
 
-        let proxy_snap = self.inspect_proxy();
+        let proxy_snap = startup_proxy(|| self.inspect_proxy(), None);
         let proxy_eval = evaluate_pre_start(&proxy_snap, false, StartProxyGuardOptions::default());
         let (proxy_status, proxy_detail, proxy_hint) = match (proxy_eval.risk, proxy_snap.proxy.as_ref()) {
             (ProxyRiskLevel::None, _) => (
                 "ok".to_string(),
-                "宿主机未配置本地代理（直连模式，无冷启动代理中断风险）".to_string(),
+                "未检测到代理配置".to_string(),
                 None,
             ),
             (ProxyRiskLevel::Low, Some(pr)) => (
                 "ok".to_string(),
-                format!("宿主机远端代理 {}:{} 可达", pr.host, pr.port),
+                format!("代理 {}:{} 可达", pr.host, pr.port),
                 None,
             ),
             (_, Some(pr)) => (
                 "warn".to_string(),
-                if proxy_snap.reachable {
-                    let clients = if proxy_snap.detected_clients.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · 进程: {}", proxy_snap.detected_clients.join(", "))
-                    };
-                    format!(
-                        "检测到活跃本地代理 {}:{}（默认阻止高风险冷启动{}）",
-                        pr.host, pr.port, clients
-                    )
-                } else {
-                    format!("宿主机已配置代理 {}:{} 但当前不可达（默认阻止启动）", pr.host, pr.port)
-                },
+                format!("暂时无法连接代理 {}:{}", pr.host, pr.port),
                 proxy_eval.hint,
             ),
             _ => (
@@ -391,7 +379,7 @@ impl CabinManager {
         let target = self.ssh_target(name, false)?;
         let script = r#"
 echo "OS=$(sw_vers -productVersion 2>/dev/null || echo unknown)"
-(curl -sI --max-time 5 https://www.google.com 2>/dev/null | grep -q "HTTP/") && echo "GOOGLE=ok" || echo "GOOGLE=missing"
+curl -fsI --suppress-connect-headers --max-time 5 https://www.google.com >/dev/null 2>&1 && echo "GOOGLE=ok" || echo "GOOGLE=missing"
 nc -z -w 1 127.0.0.1 5900 >/dev/null 2>&1 && echo "VNC=ok" || echo "VNC=missing"
 command -v git >/dev/null 2>&1 && echo "GIT=$(git --version | awk '{print $3}')" || echo "GIT=missing"
 command -v node >/dev/null 2>&1 && echo "NODE=$(node -v)" || echo "NODE=missing"
@@ -1017,8 +1005,9 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             return Err(CabinError::InvalidArgument("计算舱已运行。要操作桌面请点「接管」；声音和剪贴板更改需要重启。".into()));
         }
 
-        let pre_snapshot = self.inspect_proxy();
-        let assessment = evaluate_pre_start(&pre_snapshot, already_running && restart.is_none(), guard);
+        let reuse = already_running && restart.is_none();
+        let pre_snapshot = startup_proxy(|| self.inspect_proxy(), None);
+        let assessment = evaluate_pre_start(&pre_snapshot, reuse, guard);
         if assessment.blocked {
             let msg = format_blocked_message(&assessment);
             self.record_activity(
@@ -1032,7 +1021,12 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             return Err(CabinError::ProxyStartupBlocked(msg));
         }
 
-        let baseline = if pre_snapshot.has_active_proxy() {
+        // An idempotent start must not silently acknowledge a proxy change.
+        let existing = if reuse { load_proxy_baseline(&self.paths, name)? } else { None };
+        let baseline = if let Some(base) = existing {
+            self.verify_baseline_now(name, Some(&base), "reuse")?;
+            Some(base)
+        } else if pre_snapshot.has_active_proxy() {
             let base = HostProxyBaseline::from_snapshot(Some(name), &pre_snapshot);
             save_proxy_baseline(&self.paths, name, &base)?;
             Some(base)
@@ -1128,7 +1122,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
         let vms = self.tart.list()?;
         let already_running = vms.iter().any(|v| v.name == rec.vm_name && v.running);
-        let pre_snapshot = self.inspect_proxy();
+        let pre_snapshot = startup_proxy(|| self.inspect_proxy(), None);
         Ok(evaluate_pre_start(
             &pre_snapshot,
             already_running,
@@ -1199,7 +1193,11 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         if !base.had_active_proxy {
             return Ok(());
         }
-        let current = self.inspect_proxy();
+        let current = if matches!(phase, "startup" | "post-start" | "post-net-sync" | "restart") {
+            startup_proxy(|| self.inspect_proxy(), Some(base))
+        } else {
+            self.inspect_proxy()
+        };
         if let Err(interrupted) = verify_continuity(base, &current, phase) {
             let msg = interrupted.format_message_for_cabin(Some(name));
             self.record_activity(

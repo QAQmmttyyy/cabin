@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`87` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`89` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -19,10 +19,10 @@
 | REQ-003 | 生命周期 | 系统底座镜像按场景优先级自动匹配，非法显式底座报错拦截 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/src/manager.rs::resolves_preferred_base_image` | unit | covered |
 | REQ-004 | 生命周期 | CLI 沙箱端到端闭环（blueprints / list / doctor / start / snapshot / rollback） | `crates/cabin-cli/src/main.rs` | `scripts/verify.sh::CLI 沙箱端到端集成测试` | integration | covered |
 | REQ-005 | 生命周期 | 磁盘占用与配额格式化（精确展示已用/配额 GB，防 0/空值错显） | `desktop/src/utils.ts` | `desktop/tests/ui.test.mjs::formatDiskUsage` | unit | covered |
-| REQ-006 | 代理安全 | 宿主机活跃本地代理（如 FlClash:7890）默认阻止高风险冷启动 | `crates/cabin-core/src/proxy_guard.rs` | `crates/cabin-core/src/proxy_guard.rs::active_local_proxy_blocks_cold_start_by_default` | unit | covered |
+| REQ-006 | 代理安全 | 可达本地代理与远端同为低风险，冷启动默认放行并保留连续性检查 | `crates/cabin-core/src/proxy_guard.rs` | `crates/cabin-core/src/proxy_guard.rs::active_local_proxy_allows_cold_start_by_default` | unit | covered |
 | REQ-007 | 代理安全 | 运行中计算舱复用不被代理守卫误拦；无代理直连环境零干扰 | `crates/cabin-core/src/proxy_guard.rs` | `crates/cabin-core/src/proxy_guard.rs::existing_running_cabin_is_not_blocked_even_with_local_proxy` | unit | covered |
 | REQ-008 | 代理安全 | 桌面端点击启动命中代理保护时，先预检并弹出人话确认框一键「仍要启动」（不泄漏 CLI/MCP 参数） | `desktop/src/App.tsx` | `desktop/tests/ui.test.mjs::代理风险确认交互` | unit | covered |
-| REQ-009 | 代理安全 | 后端预检 `assess_start_proxy_risk` 停止态返回拦截、运行态返回放行 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::assess_start_proxy_risk` | integration | covered |
+| REQ-009 | 代理安全 | 后端预检 `assess_start_proxy_risk` 只在代理持续不可达时拦截冷启动，代理恢复后无需授权 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::assess_start_proxy_risk` | integration | covered |
 | REQ-010 | 代理安全 | 运行期代理漂移/中断立即熔断 exec/dispatch，保留体检并支持基线刷新脱困 | `crates/cabin-core/src/proxy_guard.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::runtime_proxy_drift_blocks_exec_keeps_check_available_and_supports_recovery` | integration | covered |
 | REQ-011 | 代理安全 | 活跃本地代理下创建快照保持计算舱运行态不中断；回滚清理代理基线 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::snapshot_running_cabin_preserves_running_state_under_active_loopback_proxy` | integration | covered |
 | REQ-012 | 手动接管 | 移除废弃内嵌直接接管，主操作语义统一为「接管桌面」（调用 macOS 原生屏幕共享） | `desktop/src/components/CabinWorkspace.tsx` | `desktop/tests/ui.test.mjs::产品收口与跨进程实时同步契约` | unit | covered |
@@ -101,3 +101,5 @@
 | REQ-085 | 窗口模式 | 仅用户请求可通过 MCP 接管，默认启动不打开窗口 | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::user_requested` | integration | covered |
 | REQ-086 | 窗口模式 | 真机 30 次红钮关窗、⌘W/⌘Q、最小化恢复与全屏关窗，SSH 任务、PID、IP、隔离不变（需独立测试舱及前台许可） | `runtime/tart/Window.swift` | `scripts/test-takeover-live.sh::cmd-w cmd-q mini close full` | live | covered |
 | REQ-087 | 窗口模式 | 桌面或 MCP 长期运行时回收已退出的虚拟机与代理子进程，不阻塞父进程退出 | `crates/cabin-core/src/lib.rs` | `crates/cabin-core/src/lib.rs::detached_child_is_reaped` | unit | covered |
+| REQ-088 | 代理安全 | 启动前与启动中短暂不可达会复查，恢复后不误报；重复启动不能覆盖已变更的基线 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::startup_rechecks_transient_proxy_without_overwriting_baseline` | integration | covered |
+| REQ-089 | 代理安全 | 签名桌面端遇可达本地代理不弹窗，直接到达只读驱动的 run 边界，持续不可达且取消则零启动（--proxy-only） | `desktop/src/App.tsx` | `scripts/test_ui_smoke.sh::本机真实可达代理` | live | covered |

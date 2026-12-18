@@ -150,7 +150,8 @@ export function isProxyStartupBlockedError(err: unknown): boolean {
 export function buildProxyStartConfirm(
   cabinName: string,
   assessment?: StartProxyRiskAssessment | null,
-  switchFromCabin?: string | null
+  switchFromCabin?: string | null,
+  restart = false
 ): {
   title: string;
   description: string;
@@ -158,8 +159,8 @@ export function buildProxyStartConfirm(
   confirmLabel: string;
 } {
   const proxy = assessment?.snapshot.proxy;
-  const clients = assessment?.snapshot.detected_clients ?? [];
-  const proxyInfo = [clients.join(" / "), proxy && `${proxy.host}:${proxy.port}`].filter(Boolean).join(" · ");
+  const endpoint = proxy ? `（${proxy.host}:${proxy.port}）` : "";
+  const action = restart ? "重启" : "启动";
 
   const detailParts: string[] = [];
   if (switchFromCabin) {
@@ -167,14 +168,13 @@ export function buildProxyStartConfirm(
       `将先停止「${switchFromCabin}」，正在运行的任务会中断。请先保存工作。`
     );
   }
-  detailParts.push(
-    "不会更改这台 Mac 的代理设置。启动后会检查连接，若未恢复会提醒你。"
-  );
+  if (restart) detailParts.push("重启会中断正在运行的任务。请先保存工作。");
+  detailParts.push("可以稍后重试。如果只需离线操作，也可以继续。不会更改这台 Mac 的代理设置。");
 
   return {
-    title: `启动「${cabinName}」可能短暂断网`,
-    description: `使用本机代理${proxyInfo ? `（${proxyInfo}）` : ""}的连接可能中断几秒。如果正在开会或传输文件，建议稍后再启动。`,
+    title: `继续${action}「${cabinName}」？`,
+    description: `暂时无法连接这台 Mac 配置的代理${endpoint}。计算舱可能无法访问外网。`,
     detail: detailParts.join("\n"),
-    confirmLabel: switchFromCabin ? "停止旧舱并启动" : "仍要启动",
+    confirmLabel: switchFromCabin ? "停止旧舱并启动" : restart ? "仍要重启" : "仍要启动",
   };
 }

@@ -155,7 +155,7 @@ pub fn tool_definitions() -> Value {
                     "name": { "type": "string" },
                     "auto_switch": { "type": "boolean", "description": "达到活跃上限时是否自动停止其他舱再切换", "default": true },
                     "wait_secs": { "type": "integer", "default": 90 },
-                    "allow_proxy_risk": { "type": "boolean", "description": "仅在明确确认宿主机活跃本地代理可容忍冷启动网络变更时设为 true；默认 false 会在风险启动前阻止", "default": false }
+                    "allow_proxy_risk": { "type": "boolean", "description": "代理可达时无需设置。仅在代理不可达且已明确同意继续启动时设为 true，不跳过运行期连接检查。", "default": false }
                 }
             }
         },

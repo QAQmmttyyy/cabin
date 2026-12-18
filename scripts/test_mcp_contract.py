@@ -159,7 +159,12 @@ else:
                 "HTTPS_PROXY": f"http://127.0.0.1:{listener.port}",
                 "HTTP_PROXY": f"http://127.0.0.1:{listener.port}",
             }
-            # 1. create -> start blocked -> start allowed -> snapshot keeps running
+            # Use a private scutil fixture, never the developer's live system proxy.
+            write_exec(os.path.join(fake_bin, 'scutil'), '#!/bin/sh\necho HTTPSEnable : 1\necho HTTPSProxy : 127.0.0.1\necho HTTPSPort : "$QA_PORT"\n')
+            down = socket.socket()
+            down.bind(('127.0.0.1', 0))
+            extra_env['QA_PORT'] = str(down.getsockname()[1])
+            # 1. Unreachable -> blocked -> explicitly allowed -> snapshot keeps running
             resps = send_batch(
                 cabin_bin,
                 tmp,
@@ -231,6 +236,17 @@ else:
             cabins_after_snap = json.loads(by_id[5]["contents"][0]["text"])
             assert cabins_after_snap[0]["running"] is True, cabins_after_snap
             assert any(s["tag"] == "snap1" for s in cabins_after_snap[0]["snapshots"]), cabins_after_snap
+
+            down.close()
+            extra_env['QA_PORT'] = str(listener.port)
+            healthy = send_batch(cabin_bin, tmp, [json.dumps({
+                'jsonrpc':'2.0', 'id':i, 'method':'tools/call',
+                'params':{'name':tool, 'arguments':args},
+            }) for i, tool, args in [(6,'cabin_stop',{'name':'demo'}), (7,'cabin_start',{'name':'demo','wait_secs':5})]], extra_env)
+            assert len(healthy)==2 and all('isError' not in r['result'] for r in healthy), healthy
+            with open(os.path.join(tmp, 'logs', 'demo-proxy-guard.json')) as f:
+                base = json.load(f)
+            assert base['had_active_proxy'] and base['proxy']['port']==listener.port, base
 
             # 2. 注入漂移基线 -> cabin_exec 拦截 -> cabin_check 可用 -> cabin_exec(acknowledge_proxy_change=true) 脱困
             guard_file = os.path.join(tmp, "logs", "demo-proxy-guard.json")

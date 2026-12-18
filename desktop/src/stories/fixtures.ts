@@ -130,7 +130,7 @@ export const MOCK_NET_DEGRADED: NetworkState = {
   mode: "degraded",
   online: false,
   host_proxy_port: 7890,
-  summary: "宿主机代理 :7890 通道未建立（可能因宿主机休眠或代理重启）",
+  summary: "尚未连通舱内代理端口 :7890",
 };
 
 export const MOCK_EVENTS: CabinEvent[] = [

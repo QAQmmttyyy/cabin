@@ -25,7 +25,7 @@ const KNOWN_LOCAL_PROXY_CLIENTS: &[&str] = &[
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StartProxyGuardOptions {
-    /// 显式确认宿主机本地代理在 VM 冷启动网络变更期间可能波动，放行启动
+    /// 代理不可达时，明确选择继续启动。不会跳过已有连接的连续性检查。
     pub allow_risky_start: bool,
 }
 
@@ -119,7 +119,7 @@ impl ProxyInterruption {
             None => "若为意外中断请在宿主机手动恢复代理后重试；若为主动切换/关闭代理，请刷新基线后重试。".to_string(),
         };
         format!(
-            "阶段 [{}] 检测到宿主机原活跃代理 {} 中断（{}）。已阻止后续测试与舱内执行，避免级联失败。Cabin 未自动修改或恢复宿主机网络/代理配置，{}",
+            "阶段 [{}] 未能确认原代理 {} 仍可用（{}）。依赖原连接的操作已暂停。Cabin 未自动修改或恢复宿主机网络/代理配置。{}",
             self.phase, endpoint, joined, recovery_hint
         )
     }
@@ -152,6 +152,22 @@ pub fn inspect_host_proxy() -> HostProxySnapshot {
         .unwrap_or(false);
 
     build_snapshot(system_proxy, env_proxy, reachable, detected_clients)
+}
+
+/// Retry failed startup probes, not changes to an established configuration.
+/// Runtime exec/dispatch checks deliberately bypass this grace period.
+pub fn startup_proxy(inspect: impl Fn() -> HostProxySnapshot, baseline: Option<&HostProxyBaseline>) -> HostProxySnapshot {
+    let mut snap = inspect();
+    for delay in [300, 600] {
+        if snap.proxy.is_none() || snap.reachable || baseline.is_some_and(|base| {
+            base.proxy != snap.proxy || (base.system_proxy_enabled && !snap.system_proxy_enabled)
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(delay));
+        snap = inspect();
+    }
+    snap
 }
 
 pub fn build_snapshot(
@@ -272,8 +288,8 @@ pub fn is_loopback_host(host: &str) -> bool {
 }
 
 pub fn probe_tcp_reachable(host: &str, port: u16, timeout: Duration) -> bool {
-    let addr_str = format!("{host}:{port}");
-    let Ok(addrs) = addr_str.to_socket_addrs() else {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let Ok(addrs) = (host, port).to_socket_addrs() else {
         return false;
     };
     let candidates: Vec<SocketAddr> = addrs.take(4).collect();
@@ -288,7 +304,7 @@ pub fn probe_tcp_reachable(host: &str, port: u16, timeout: Duration) -> bool {
 /// 启动前评估宿主机代理依赖与风险：
 /// - 无代理用户：无风险，直接放行；
 /// - 既有运行中计算舱：不会触发 VM 冷启动/虚拟网桥新建，直接放行；
-/// - 宿主机存在活跃本地回环代理（或已配置代理但不可达）且未显式放行：默认阻止风险启动。
+/// - 本地与远端一视同仁。只有已配置但连不上的代理需要确认。
 pub fn evaluate_pre_start(
     snapshot: &HostProxySnapshot,
     vm_already_running: bool,
@@ -299,7 +315,7 @@ pub fn evaluate_pre_start(
             risk: ProxyRiskLevel::None,
             blocked: false,
             snapshot: snapshot.clone(),
-            reason: "宿主机未配置活跃代理，无代理中断风险".into(),
+            reason: "未检测到代理配置".into(),
             hint: None,
         };
     };
@@ -321,37 +337,16 @@ pub fn evaluate_pre_start(
         (false, true) => "环境变量",
         (false, false) => "未知来源",
     };
-    let clients_note = if snapshot.detected_clients.is_empty() {
-        String::new()
-    } else {
-        format!("，检测到本地代理进程：{}", snapshot.detected_clients.join(", "))
-    };
-
     if !snapshot.reachable {
         return PreStartAssessment {
             risk: ProxyRiskLevel::High,
             blocked: !opts.allow_risky_start,
             snapshot: snapshot.clone(),
             reason: format!(
-                "启动前检测到宿主机已配置代理 {endpoint}（来源：{source}{clients_note}），但当前不可达。未能保障代理可用，默认阻止启动（Cabin 未启动虚拟机，也未修改宿主机网络或代理）。"
+                "代理 {endpoint}（来源：{source}）当前不可达。需要此代理的网络请求可能无法完成。"
             ),
             hint: Some(
-                "请先在宿主机手动检查并恢复代理；若确认本次启动不依赖该代理，可显式传入 --allow-proxy-risk（MCP: allow_proxy_risk=true 或 CABIN_ALLOW_PROXY_RISK=1）放行。"
-                    .into(),
-            ),
-        };
-    }
-
-    if snapshot.is_loopback {
-        return PreStartAssessment {
-            risk: ProxyRiskLevel::High,
-            blocked: !opts.allow_risky_start,
-            snapshot: snapshot.clone(),
-            reason: format!(
-                "启动前检测到宿主机活跃本地代理 {endpoint}（来源：{source}{clients_note}）。冷启动计算舱会经 Apple Virtualization.framework 拉起 vmenet/bridge100 并触发宿主机网络配置变更，无法保障当前活跃代理不中断，已默认阻止风险启动（Cabin 未启动虚拟机，也未修改宿主机网络或代理）。"
-            ),
-            hint: Some(
-                "建议优先复用已在运行的计算舱；若确认本次自举测试已做好应对或可容忍代理波动，可显式传入 --allow-proxy-risk（MCP: allow_proxy_risk=true 或 CABIN_ALLOW_PROXY_RISK=1）放行；放行后若启动期间或之后原代理中断，Cabin 仍会立即阻止后续测试。"
+                "可稍后重试。如果本次不需要该代理，可用 --allow-proxy-risk（MCP: allow_proxy_risk=true 或 CABIN_ALLOW_PROXY_RISK=1）继续启动。"
                     .into(),
             ),
         };
@@ -362,7 +357,7 @@ pub fn evaluate_pre_start(
         blocked: false,
         snapshot: snapshot.clone(),
         reason: format!(
-            "宿主机配置了远端代理 {endpoint}（来源：{source}）且当前可达，继续启动并监控代理连续性"
+            "代理 {endpoint}（来源：{source}）可达，启动时将继续检查连接。"
         ),
         hint: None,
     }
@@ -410,7 +405,7 @@ pub fn verify_continuity(
         Some(_) => {
             if !current.reachable {
                 reasons.push(format!(
-                    "原活跃代理 {}:{} 当前不可达（端口未监听或连接被拒）",
+                    "原代理 {}:{} 当前不可达",
                     expected.host, expected.port
                 ));
             }
@@ -425,7 +420,7 @@ pub fn verify_continuity(
             .collect();
         if !missing_clients.is_empty() {
             let names: Vec<&str> = missing_clients.iter().map(|s| s.as_str()).collect();
-            reasons.push(format!("原活跃代理进程已退出：{}", names.join(", ")));
+            reasons.push(format!("本次未检测到进程：{}", names.join(", ")));
         }
         return Err(ProxyInterruption {
             expected_proxy: expected.clone(),
@@ -514,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn active_local_proxy_blocks_cold_start_by_default() {
+    fn active_local_proxy_allows_cold_start_by_default() {
         let snap = build_snapshot(
             Some(loopback_proxy()),
             None,
@@ -522,19 +517,21 @@ mod tests {
             vec!["FlClash".into(), "FlClashCore".into()],
         );
         let res = evaluate_pre_start(&snap, false, StartProxyGuardOptions::default());
-        assert_eq!(res.risk, ProxyRiskLevel::High);
-        assert!(res.blocked);
+        assert_eq!(res.risk, ProxyRiskLevel::Low);
+        assert!(!res.blocked);
         assert!(res.reason.contains("127.0.0.1:7890"));
-        assert!(res.reason.contains("FlClash"));
-        assert!(res.reason.contains("未修改宿主机网络或代理"));
+        assert_eq!(res.snapshot.detected_clients, ["FlClash", "FlClashCore"]);
+        assert!(res.hint.is_none() && !res.reason.contains("中断"));
+        let env_only = build_snapshot(None, Some(loopback_proxy()), true, vec![]);
+        assert!(!evaluate_pre_start(&env_only, false, StartProxyGuardOptions::default()).blocked);
     }
 
     #[test]
-    fn active_local_proxy_allows_cold_start_when_explicitly_opted_in() {
+    fn unreachable_proxy_allows_cold_start_when_explicitly_opted_in() {
         let snap = build_snapshot(
             Some(loopback_proxy()),
             None,
-            true,
+            false,
             vec!["FlClash".into(), "FlClashCore".into()],
         );
         let res = evaluate_pre_start(

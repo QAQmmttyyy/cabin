@@ -18,15 +18,27 @@ check_proxy_dialog() (
   root=$(cd "$(dirname "$0")/.." && pwd)
   cli="$root/target/release/cabin"
   cmp "$root/desktop/src-tauri/target/release/bundle/macos/Cabin.app/Contents/MacOS/cabin-desktop" "$APP/Contents/MacOS/cabin-desktop"
-  # proxy-check exits 1 when protection is working as intended.
-  risk=$("$cli" proxy-check --json) || [[ $? == 1 ]]
-  jq -e '.blocked == true' <<<"$risk" >/dev/null || { echo '此项需要本机代理保护处于拦截状态'; exit 1; }
   tmp=$(mktemp -d /tmp/cabin-dialog.XXXXXX)
   pid=''
   trap 'if [[ -n "$pid" && "$(ps -p "$pid" -o comm=)" == "$APP/Contents/MacOS/cabin-desktop" ]]; then kill -TERM "$pid"; fi; rm -rf "$tmp"' EXIT
+  # Only this sandbox sees an unavailable proxy. Never disconnect a real one.
+  printf '%s\n' '#!/bin/sh' 'if test -f "$CABIN_HOME/healthy"; then exec /usr/sbin/scutil "$@"; fi' 'echo HTTPSEnable : 1' 'echo HTTPSProxy : 127.0.0.1' 'echo HTTPSPort : 1' > "$tmp/scutil"
+  chmod 700 "$tmp/scutil"
+  unset CABIN_ALLOW_PROXY_RISK
+  risk=$(CABIN_HOME="$tmp" PATH="$tmp:$PATH" "$cli" proxy-check --json) || [[ $? == 1 ]]
+  jq -e '.blocked and (.snapshot.reachable|not) and .snapshot.proxy.port==1' <<<"$risk" >/dev/null
   "$cli" list --json | jq -e 'first(.[]|select(.running==false)) | {version:1,cabins:{(.name):{name,vm_name,cpu,memory_mb,base_image,blueprint,ssh_user,created_at:1}}}' > "$tmp/registry.json"
   name=$(jq -er '.cabins|keys[0]' "$tmp/registry.json")
-  printf '%s\n' '#!/bin/sh' 'echo "$PPID" > "$CABIN_HOME/pid"' 'case "$1" in list|get|--version) exec tart "$@";; *) touch "$CABIN_HOME/blocked"; exit 1;; esac' > "$tmp/read-only"
+  # A real active VM must neither exhaust the sandbox quota nor be switchable.
+  cat > "$tmp/read-only" <<'DRIVER'
+#!/bin/sh
+echo "$PPID" > "$CABIN_HOME/pid"
+case "$1" in
+  list) tart "$@" | jq 'map(select(.Running == false))' ;;
+  get|--version) exec tart "$@" ;;
+  *) echo "$1" >> "$CABIN_HOME/blocked"; exit 1 ;;
+esac
+DRIVER
   chmod 700 "$tmp/read-only"
   if [[ ${1:-} == --window-only ]]; then
     # Probe the installed independent-window path. The sandbox has no disk or
@@ -40,7 +52,7 @@ check_proxy_dialog() (
     open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$tmp:$PATH" --env "REAL_TART=$(command -v tart)" --env "TART_HOME=$tmp/store"
   else
     jq -n --arg bin "$tmp/read-only" '{tart_bin:$bin}' > "$tmp/config.json"
-    open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$PATH"
+    open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$tmp:$PATH"
   fi
   for _ in {1..40}; do [[ -s "$tmp/pid" ]] && break; sleep .2; done
   pid=$(<"$tmp/pid")
@@ -59,17 +71,30 @@ check_proxy_dialog() (
   fi
   press_button '启动计算舱'
   if [[ ${1:-} != --window-only ]]; then press_button '启动并接管'; fi
+  for _ in {1..15}; do snapshot | jq -e 'any(..|objects; .name=="仍要启动")' >/dev/null && break; sleep .2; done
   snapshot | jq -e --arg name "$name" '
     [..|objects|select(.role=="statictext" or .role=="button")] as $nodes |
     ($nodes|map(.name)|join("")) as $text |
-    ($text|contains($name) and contains("短暂断网") and contains("可能中断几秒") and contains("不会更改") and contains("仍要启动")) and
-    ([$nodes[]|select(.name|contains("短暂断网"))|.bounds.width] | any(. > 0 and . <= 430))' >/dev/null
+    ($text|contains($name) and contains("暂时无法连接") and contains("127.0.0.1:1") and contains("不会更改") and contains("仍要启动") and (contains("断网")|not)) and
+    ([$nodes[]|select(.name|contains("继续启动"))|.bounds.width] | any(. > 0 and . <= 430))' >/dev/null
   swiftc -parse-as-library "$root/scripts/check_proxy_dialog.swift" -o "$tmp/check-dialog"
   "$tmp/check-dialog" "${wid#w-}" "$pid" "$OUT_DIR/proxy-dialog.png"
   press_button '取消'
   snapshot | jq -e 'any(..|objects; .name=="仍要启动")|not' >/dev/null
   [[ ! -e "$tmp/blocked" && ! -e "$tmp/logs/$name.log" ]]
-  echo '    ✅ 签名应用的代理确认标题、风险、操作与取消通过，未执行启动'
+  echo '    ✅ 签名应用：代理持续不可达的确认、像素及取消通过，未执行启动'
+  # The driver refuses every mutation. Verify a healthy local listener reaches
+  # the actual run boundary without a second confirmation or proxy override.
+  if [[ ${1:-} == --proxy-only ]] && "$cli" proxy-check --json | jq -e '.snapshot.is_loopback and .snapshot.reachable and (.blocked|not)' >/dev/null; then
+    touch "$tmp/healthy"
+    press_button '启动计算舱'
+    press_button '启动并接管'
+    for _ in {1..20}; do [[ -s "$tmp/blocked" ]] && break; sleep .2; done
+    [[ $(head -1 "$tmp/blocked") == run ]]
+    jq -e '.had_active_proxy == true' "$tmp/logs/$name-proxy-guard.json" >/dev/null
+    snapshot | jq -e 'any(..|objects; .name=="仍要启动")|not' >/dev/null
+    echo '    ✅ 本机真实可达代理：无弹窗、保留代理基线，启动由只读驱动截停'
+  fi
 )
 if [[ "${1:-}" == --proxy-only || "${1:-}" == --window-only ]]; then check_proxy_dialog "$1"; exit 0; fi
 

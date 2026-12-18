@@ -322,6 +322,7 @@ async function auditManualPreview(cdp) {
         if (cmd === 'focus_native_window') window.focusArgs = args;
         if (cmd === 'stop_cabin' || cmd === 'start_cabin') {
           if (args.name !== 'demo') throw Error('wrong lifecycle target');
+          if (cmd === 'start_cabin') window.lastStart = args;
           guest.running = cmd === 'start_cabin';
           guest.detachable = guest.running && guest.window_runtime;
           guest.running_mode = args.mode ?? null;
@@ -631,12 +632,13 @@ async function auditManualPreview(cdp) {
     const r=e.getBoundingClientRect(); return r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight && e.scrollWidth<=e.clientWidth+1;
   })`));
   assert.deepEqual(await run(`(${auditModalSurface})()`), []);
-  await step(`window.proxyRisk = {blocked:true,snapshot:{proxy:{host:'127.0.0.1',port:7890},detected_clients:['FlClash']}}; lifecycleButton('启动并接管').click()`);
+  await step(`window.proxyRisk = {blocked:true,snapshot:{proxy:{host:'127.0.0.1',port:7890},reachable:false,detected_clients:['FlClash']}}; lifecycleButton('启动并接管').click()`);
   assert.ok(await run(`!!lifecycleButton('仍要启动') && !calls.includes('start_cabin') &&
-    document.querySelector('[role=alertdialog]').innerText.includes('短暂断网') &&
+    document.querySelector('[role=alertdialog]').innerText.includes('暂时无法连接') &&
+    !/断网|几秒|FlClash/.test(document.querySelector('[role=alertdialog]').innerText) &&
     getComputedStyle(document.querySelector('.hero-viewport')).backgroundColor === 'rgb(0, 0, 0)'`));
   assert.deepEqual(await run(`(${auditModalSurface})()`), []);
-  await step(`lifecycleButton('取消').click(); window.proxyRisk = null`);
+  await step(`lifecycleButton('取消').click(); window.proxyRisk = {blocked:false,risk:'low',snapshot:{proxy:{host:'127.0.0.1',port:7890},reachable:true,is_loopback:true}}`);
   assert.ok(await run(`!document.querySelector('.modal-backdrop') && !calls.includes('start_cabin')`));
   await step(`lifecycleButton('启动计算舱').click()`);
   await step(`document.querySelector('.modal input[type=checkbox]').click()`);
@@ -700,6 +702,7 @@ async function auditManualPreview(cdp) {
   }
   assert.equal(await run(`calls.filter(x=>x==='open_cabin_desktop').length`), shares);
   assert.equal(await run(`calls.filter(x=>x==='start_cabin').length`), 2);
+  assert.ok(await run(`lastStart.allowProxyRisk === false && !document.querySelector('[role=alertdialog]')`), '可达的本地代理不弹窗，不自动授权');
   assert.equal(await captures(), 9);
   await step(`document.querySelector('[title="新建计算舱"]').click()`);
   const enter = name => step(`{

@@ -156,7 +156,7 @@ pub fn sync_guest_network(
             detail: if ok {
                 "宿主机未启用本地代理，舱内直连外网正常".into()
             } else {
-                "宿主机未检测到系统代理（scutil --proxy 为空），且舱内直连 Google 超时".into()
+                "舱内直连 Google 的检查未通过".into()
             },
         });
     };
@@ -267,7 +267,7 @@ echo "PROXY_CONFIGURED"
         detail: if outer_net_ok {
             format!("外网正常（经宿主机代理 :{port}）")
         } else {
-            format!("宿主机代理桥接 :{port} 已建立，但外网探测超时（请确认宿主机代理节点在线）")
+            format!("舱内通过代理 :{port} 访问 Google 的检查未通过")
         },
     })
 }
@@ -290,7 +290,7 @@ pub fn probe_network_state(
                     mode: "degraded".into(),
                     online: false,
                     host_proxy_port: Some(p.port),
-                    summary: format!("宿主机代理 :{0} 通道未建立", p.port),
+                    summary: format!("尚未连通舱内代理端口 :{}", p.port),
                 };
             }
             let ok = check_guest_outer_net(target, Some(p.port));
@@ -302,7 +302,7 @@ pub fn probe_network_state(
                 summary: if ok {
                     format!("外网正常 · 代理 :{}", p.port)
                 } else {
-                    format!("外网不可达（代理 :{}）", p.port)
+                    format!("舱内外网检查未通过 · 代理 :{}", p.port)
                 },
             }
         }
@@ -316,7 +316,7 @@ pub fn probe_network_state(
                 summary: if ok {
                     "外网正常 · 直连".into()
                 } else {
-                    "外网不可达".into()
+                    "舱内外网检查未通过 · 直连".into()
                 },
             }
         }
@@ -359,13 +359,13 @@ pub fn ensure_guest_network(
 fn check_guest_outer_net(target: &SshTarget, proxy_port: Option<u16>) -> bool {
     let cmd = match proxy_port {
         Some(p) => format!(
-            "curl -sI --max-time 6 -x http://127.0.0.1:{p} https://www.google.com | head -n 1"
+            "curl -sI --suppress-connect-headers --max-time 6 -x http://127.0.0.1:{p} https://www.google.com"
         ),
-        None => "curl -sI --max-time 6 https://www.google.com | head -n 1".to_string(),
+        None => "curl -sI --noproxy '*' --max-time 6 https://www.google.com".to_string(),
     };
     target
         .exec(&cmd)
-        .map(|o| o.stdout.contains("HTTP/"))
+        .map(|o| o.exit_code == 0 && o.stdout.starts_with("HTTP/"))
         .unwrap_or(false)
 }
 

@@ -21,7 +21,7 @@ Cabin gives each project its own headless macOS virtual machine—with separate 
 - **Four-way hardware isolation by default**: Cabins boot headless with audio and clipboard disabled (`--no-graphics`, `--no-audio`, `--no-clipboard`). GUI clicks and audio playback inside a cabin never hijack host focus, cursor, or speakers.
 - **Agent execution, human supervision**: Agents drive cabins through the `cabin` CLI, standard stdio MCP (`cabin mcp`), or `SKILL.md`. The `Cabin.app` desktop console is for live monitoring, audit review, native Tart windows or explicit macOS Screen Sharing (`vnc://`), and collecting artifacts from `~/.cabin/artifacts/<name>/` (mounted in-guest at `/Volumes/My Shared Files/inbox`).
 - **APFS CoW snapshots & host quota guard**: Create and restore snapshots in seconds before risky changes (`cabin snapshot` / `cabin rollback`). Host active-VM quotas default to `1` on 16 GB Macs and `2` on 32 GB+ Macs, with `--switch` handling stop-and-start transitions.
-- **Host proxy bridging & startup guard**: Detects host HTTP/SOCKS proxies, syncs connectivity into the guest (`cabin net-sync`), and blocks cold starts or runtime drift by default when an active loopback proxy could be affected unless explicitly confirmed.
+- **Proxy checks**: Start directly with no proxy or a reachable proxy, including loopback. Two failed retries prompt for confirmation. If a previously reachable endpoint changes or becomes unreachable, new exec/dispatch operations pause without stopping the VM. Guest internet access is checked separately.
 
 ## Desktop Console
 

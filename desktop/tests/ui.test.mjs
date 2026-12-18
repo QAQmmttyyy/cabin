@@ -149,7 +149,7 @@ test("代理风险确认交互: 面向桌面端的人话弹窗且绝不泄漏 CL
         proxy: { host: "127.0.0.1", port: 7890 },
         system_proxy_enabled: true,
         is_loopback: true,
-        reachable: true,
+        reachable: false,
         detected_clients: ["FlClash", "FlClashCore"],
       },
       reason: "raw",
@@ -158,10 +158,11 @@ test("代理风险确认交互: 面向桌面端的人话弹窗且绝不泄漏 CL
   );
   assert.match(spec.title, /chatfly-dev/);
   assert.match(spec.description, /127\.0\.0\.1:7890/);
-  assert.match(spec.description, /FlClash/);
+  assert.doesNotMatch(spec.description, /FlClash|断网|开会|几秒/);
   assert.equal(spec.confirmLabel, "仍要启动");
   const allText = `${spec.title}\n${spec.description}\n${spec.detail}`;
-  assert.match(spec.title, /短暂断网/);
+  assert.match(spec.title, /继续启动/);
+  assert.match(spec.description, /暂时无法连接.*外网/);
   assert.match(spec.detail, /不会更改.*代理设置/);
   assert.doesNotMatch(allText, /vmenet|虚拟网桥|冷启动/);
   assert.doesNotMatch(allText, /--allow-proxy-risk/);
@@ -172,6 +173,9 @@ test("代理风险确认交互: 面向桌面端的人话弹窗且绝不泄漏 CL
   assert.equal(switchSpec.confirmLabel, "停止旧舱并启动");
   assert.match(switchSpec.detail, /任务会中断.*保存/);
   assert.match(switchSpec.detail, /chatfly-dev/);
+  const restart = mod.buildProxyStartConfirm("demo", null, null, true);
+  assert.equal(restart.confirmLabel, "仍要重启");
+  assert.match(restart.detail, /中断.*保存/);
 });
 
 test("样式变量完整性: 全仓 styles.css 与全部 TSX 组件零未定义 CSS 变量引用", () => {
@@ -245,7 +249,7 @@ test("HostEnvView 真实渲染: 宿主机代理保护采用两层防裁切行且
             id: "host_proxy",
             label: "宿主机代理保护",
             status: "warn",
-            detail: "检测到活跃本地代理 127.0.0.1:7890（进程: FlClash）",
+            detail: "暂时无法连接代理 127.0.0.1:7890",
             hint: "可显式传入 --allow-proxy-risk（MCP: allow_proxy_risk=true 或 CABIN_ALLOW_PROXY_RISK=1）",
           },
         ],
@@ -255,7 +259,7 @@ test("HostEnvView 真实渲染: 宿主机代理保护采用两层防裁切行且
   assert.match(html, /class="check-row"/);
   assert.match(html, /宿主机代理保护/);
   assert.match(html, /127\.0\.0\.1:7890/);
-  assert.match(html, /冷启动时桌面端会自动弹出确认框/);
+  assert.match(html, /暂时无法连接.*启动/);
   assert.doesNotMatch(html, /--allow-proxy-risk/);
   assert.doesNotMatch(html, /CABIN_ALLOW_PROXY_RISK/);
   assert.doesNotMatch(html, /allow_proxy_risk/);

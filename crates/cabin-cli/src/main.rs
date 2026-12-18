@@ -32,7 +32,7 @@ fn print_help() {
                 [--share-audio] [--share-clipboard]
   proxy-check [--save-baseline FILE]       只读检查宿主机代理风险、校验基线连续性或刷新舱基线
               [--baseline-file FILE] [--phase NAME] [--refresh-cabin NAME]
-  start <name> [--switch] [--wait SEC]     默认后台，保持宿主机代理风险保护
+  start <name> [--switch] [--wait SEC]     默认后台，代理可达直接启动，不可达需确认
                [--allow-proxy-risk] [--native [--share-audio] [--share-clipboard]]
                                            --native 启动并接管；默认隔离声音和剪贴板，共享仅本次，音频含输入和输出
   stop <name>                              优雅停止计算舱，释放宿主机内存
@@ -199,7 +199,11 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
 
-        let snapshot = inspect_host_proxy();
+        let snapshot = if save_baseline.is_none() && baseline_file.is_none() {
+            cabin_core::proxy_guard::startup_proxy(inspect_host_proxy, None)
+        } else {
+            inspect_host_proxy()
+        };
 
         if let Some(save_path) = save_baseline {
             let baseline = HostProxyBaseline::from_snapshot(None, &snapshot);
