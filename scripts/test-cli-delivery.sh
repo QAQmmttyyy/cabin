@@ -28,7 +28,11 @@ for _ in {1..30}; do
 done
 expect() {
   for _ in {1..12}; do
-    agent-desktop snapshot --window-id "${wid:?}" --compact --include-bounds --timeout-ms 4000 > "$t/ax"
+    if ! agent-desktop snapshot --window-id "${wid:?}" --compact --include-bounds --timeout-ms 4000 > "$t/ax"; then
+      # Retry only an observation deadline, never replay a click or use stale refs.
+      jq -e '.error.code=="TIMEOUT" and .error.recovery.retryable==true' "$t/ax" >/dev/null || return 1
+      sleep .25; continue
+    fi
     jq -e --arg text "$1" 'any(..|objects;(.name//"")|contains($text))' "$t/ax" >/dev/null && return 0
     sleep .15
   done
