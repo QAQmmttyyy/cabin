@@ -596,6 +596,7 @@ export function App() {
     if (!cabin.ip || busyKey || liveRequest.current !== undefined) return;
     const request = ++liveSeq.current;
     liveRequest.current = request;
+    setBanner(null);
     setBusyKey(`tile-${cabin.name}`);
     try {
       const session = await invoke<EmbeddedVncSession>("open_embedded_vnc", {

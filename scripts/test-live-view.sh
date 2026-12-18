@@ -48,11 +48,11 @@ mark('ready');
 while(my $c=$server->accept()) {
   unless(-e 'enabled') { print $c "OFF\n"; next; }
   print $c "RFB 003.008\n";
-  next unless read($c,my $version,12)==12;
+  next unless (read($c,my $version,12) // 0)==12;
   print $c "\x01\x01"; read($c,my $auth,1)==1 or next;
   print $c pack('N',0); read($c,my $shared,1)==1 or next;
   print $c pack('nnCCCCnnnCCCxxxN',64,64,32,24,0,1,255,255,255,16,8,0,4),'view';
-  print $c pack('CCnnnnnN',0,0,1,0,0,64,64,0), ("\x55\xaa\x22\x00" x 4096);
+  print $c pack('CCnnnnnN',0,0,1,0,0,64,64,0), ("\x00\xb0\x00\x00" x 4096);
   mark('connected'); while(sysread($c,my $buf,4096)) {} mark('closed');
 }
 PEER
@@ -88,7 +88,9 @@ wait_count() {
   echo "未收到画面事件：$1 $2" >&2; return 1
 }
 press '实时画面'; expect '尚未开启屏幕共享'; test ! -e "$t/blocked"
+if grep -q '参数错误' "$t/ax"; then exit 1; fi
 touch "$t/enabled"; press '实时画面'; wait_count connected 1; expect '退出实时画面'
+if grep -Eq '开启实时画面失败|尚未开启屏幕共享' "$t/ax"; then echo '❌ 重试成功后仍显示失败'; exit 1; fi
 swiftc -parse-as-library "$root/scripts/check_proxy_dialog.swift" -o "$t/capture"
 "$t/capture" "${wid#w-}" "$pid" "$out/live-view.png" --window-only
 # signedLiveView: same-name replacement, explicit exit, and navigation all close the guest stream.
@@ -116,10 +118,10 @@ let img = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: Comma
 var count = 0
 for y in stride(from: 0, to: img.pixelsHigh, by: 8) {
   for x in stride(from: 0, to: img.pixelsWide, by: 8) {
-    if let p = img.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), p.greenComponent > 0.54 && p.greenComponent < 0.8 && p.redComponent < 0.32 && p.blueComponent < 0.46 { count += 1 }
+    if let p = img.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), p.greenComponent > 0.60 && p.greenComponent < 0.8 && p.redComponent < 0.30 && p.blueComponent < 0.30 { count += 1 }
   }
 }
-print("RFB green samples:", count); guard count > 500 else { exit(2) }
+print("RFB green samples:", count); guard count > 1000 else { exit(2) }
 CHECK
 wait_count closed 4; kill -0 "$pid"; test ! -e "$t/blocked"
 echo '    ✅ signedLiveView：未授权时不提权，四次实际画面连接均关闭，同名重建与返回不自动重连，关窗不断舱'

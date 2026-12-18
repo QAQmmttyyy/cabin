@@ -1668,7 +1668,7 @@ pub fn record_activity(
     }
 
     pub fn remote_desktop_checked(&self, name: &str, expected: Option<(&str, Option<i32>, &str)>) -> Result<(String, String, String)> {
-        let changed = || CabinError::InvalidArgument("计算舱或连接地址已变化，请刷新后重试。".into());
+        let changed = || CabinError::Login("计算舱或连接地址已变化，请刷新后重试。");
         let before = self.lifecycle_status(name)?;
         if !before.running { return Err(CabinError::NotRunning(name.into())); }
         if expected.is_some_and(|(id, pid, ip)| id != before.instance_key || pid != before.running_pid || Some(ip) != before.ip.as_deref()) {
@@ -1688,10 +1688,10 @@ pub fn record_activity(
         // before handing the address or an auto-login credential to a viewer.
         let target = self.target_at(rec, ip.clone(), false)?;
         if !target.probe()? {
-            return Err(CabinError::InvalidArgument("暂时无法登录计算舱，未连接屏幕共享。请检查远程登录和公钥授权。".into()));
+            return Err(CabinError::Login("暂时无法登录计算舱，未连接屏幕共享。请检查远程登录和公钥授权。"));
         }
         if !probe_rfb_banner(&ip, Duration::from_secs(2)) {
-            return Err(CabinError::InvalidArgument("暂时无法连接。若尚未开启屏幕共享，请在计算舱的「系统设置 → 通用 → 共享」中开启，再重试。".into()));
+            return Err(CabinError::Login("暂时无法连接。若尚未开启屏幕共享，请在计算舱的「系统设置 → 通用 → 共享」中开启，再重试。"));
         }
         let after = self.lifecycle_status(name)?;
         if !after.running || before.instance_key != after.instance_key || before.running_pid != after.running_pid
