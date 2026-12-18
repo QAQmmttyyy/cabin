@@ -1,4 +1,5 @@
 mod cli_delivery;
+mod preparation;
 mod release;
 mod vnc_proxy;
 
@@ -530,6 +531,21 @@ async fn configure_mcp_client(client_id: String, enable: bool) -> Result<McpClie
 }
 
 #[tauri::command]
+async fn plan_preparation(kind: preparation::Kind) -> Result<preparation::Plan, String> {
+    run_blocking(move || preparation::plan(kind)).await
+}
+
+#[tauri::command]
+async fn run_preparation(id: u32, progress: tauri::ipc::Channel<u8>) -> Result<bool, String> {
+    run_blocking(move || preparation::run(id, progress)).await
+}
+
+#[tauri::command]
+fn cancel_preparation(id: u32) -> Result<(), String> {
+    preparation::cancel(id)
+}
+
+#[tauri::command]
 async fn check_update() -> Result<release::Release, String> {
     run_blocking(release::latest).await
 }
@@ -1041,6 +1057,9 @@ pub fn run() {
             get_cabin_network,
             heal_cabin_network,
             list_cabin_events,
+            plan_preparation,
+            run_preparation,
+            cancel_preparation,
             check_update,
             open_release,
             inspect_cli,
@@ -1056,8 +1075,13 @@ pub fn run() {
             exec_cabin_command,
         ]);
 
-    if let Err(e) = builder.run(tauri::generate_context!()) {
-        eprintln!("Cabin desktop exited with error: {e}");
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => app.run(|_, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                preparation::stop_before_exit();
+            }
+        }),
+        Err(e) => eprintln!("Cabin desktop exited with error: {e}"),
     }
 }
 

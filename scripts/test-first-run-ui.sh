@@ -26,8 +26,11 @@ done
 snap() { agent-desktop snapshot --window-id "${wid:?}" --compact --include-bounds --timeout-ms 4000 > "$t/ax"; }
 has() { jq -e --arg q "$1" '[..|objects|.name? // empty]|join("")|contains($q)' "$t/ax" >/dev/null; }
 expect() {
-  for _ in {1..14}; do snap && has "$1" && return 0; sleep .2; done
-  echo "未找到：$1" >&2; jq -r '[..|objects|.name? // empty]|unique[]' "$t/ax" | head -40 >&2; return 1
+  local started=$SECONDS attempts=0
+  while (( attempts < 14 || SECONDS - started < ${2:-0} )); do
+    attempts=$((attempts+1)); snap && has "$1" && return 0; sleep .2
+  done
+  echo "未找到：$1" >&2; jq -r '.error.code // ([..|objects|.name? // empty]|unique[:40][])' "$t/ax" >&2; return 1
 }
 press() {
   local ref
@@ -51,7 +54,7 @@ shot checks
 if [[ ${3:-} == --check-update ]]; then
   url=$(/usr/bin/curl -q -fsSI --max-time 10 -o /dev/null -w '%{redirect_url}' https://github.com/QAQmmttyyy/cabin/releases/latest)
   [[ $url == https://github.com/QAQmmttyyy/cabin/releases/tag/v* ]]
-  press '检查更新'; expect "公开版 ${url##*/v}"
+  press '检查更新'; expect "公开版 ${url##*/v}" 16
   shot update
 fi
 ln -s "$(command -v tart)" "$t/.local/bin/tart"
@@ -65,6 +68,52 @@ expect '准备 macOS 系统镜像'
 has '尚未检测到已配置的 MCP 客户端'
 if has '新建计算舱' || has '已接 0 个客户端'; then exit 1; fi
 shot image
+if [[ ${4:-} == --plan-image ]]; then
+  # realImagePlan: real GHCR manifest and real empty Tart inventory; do not fetch disk layers.
+  press '查看下载大小'; expect '确认下载' 30; has 'GiB'; has '不会清理'
+  shot plan
+  press '取消'; expect '查看下载大小'
+  test -z "$(find "$t/store" -name 'disk.img' -print -quit)"
+  echo '    ✅ realImagePlan：真实仓库清单、目标卷空间与取消；未拉取磁盘层'
+fi
+if [[ ${5:-} == --exercise-pull ]]; then
+  # signedPreparation: real process/IPC/cancellation, controlled driver for the large download only.
+  mv "$t/.local/bin/tart" "$t/.local/bin/real-tart"
+  tee "$t/.local/bin/tart" >/dev/null <<'DRIVER'
+#!/bin/bash
+set -eu
+image=ghcr.io/cirruslabs/macos-sequoia-base:latest
+case "$1" in
+  pull)
+    [[ $# == 2 && $2 == "$image" && ${TART_NO_AUTO_PRUNE:-} == 1 ]] || exit 2
+    echo $$ >> "$HOME/pulls"
+    echo 'PRIVATE_TEST_DETAIL'
+    if [[ -f $HOME/fail ]]; then exit 1; fi
+    if [[ -f $HOME/empty ]]; then exit 0; fi
+    if [[ -f $HOME/success ]]; then touch "$HOME/done"; exit 0; fi
+    printf '37%%\n'; exec /bin/sleep 45;;
+  list)
+    if [[ -f $HOME/done ]]; then printf '[{"Name":"%s","Source":"OCI","State":"stopped"}]\n' "$image"; exit 0; fi;;
+  --version) ;;
+  *) exit 4;;
+esac
+exec "$HOME/.local/bin/real-tart" "$@"
+DRIVER
+  chmod 700 "$t/.local/bin/tart"
+  run_pull() { press '查看下载大小'; expect '确认下载' 30; press '确认下载'; }
+  run_pull; expect '37%'; shot downloading; press '取消准备'; expect '已取消准备'
+  if kill -0 "$(head -1 "$t/pulls")" 2>/dev/null; then exit 1; fi
+  touch "$t/fail"; run_pull; expect '下载未完成'; rm "$t/fail"
+  if has 'PRIVATE_TEST_DETAIL' || has '新建计算舱'; then exit 1; fi
+  touch "$t/empty"; run_pull; expect '尚未检测到目标镜像'; rm "$t/empty"
+  if has '新建计算舱'; then exit 1; fi
+  touch "$t/success"; run_pull; expect '可以创建计算舱'; has '新建计算舱'
+  test "$(wc -l < "$t/pulls" | xargs)" = 4
+  rm "$t/done" "$t/.local/bin/tart"; mv "$t/.local/bin/real-tart" "$t/.local/bin/tart"
+  press '查看环境检查'; expect '一键初始化环境'; press '重新检测'; expect '尚未准备 macOS 系统镜像'
+  press '开始使用 Cabin'; expect '准备 macOS 系统镜像'
+  echo '    ✅ signedPreparation：受控下载进程进度、取消回收、错误脱敏、空成功拒绝、重试与创建门禁'
+fi
 # signedDigest: actual local metadata, never show raw commands, hidden files or links.
 mkdir -p "$t/.cabin/artifacts/demo"
 mkfile 4k "$t/.cabin/artifacts/demo/qa-result.dmg"

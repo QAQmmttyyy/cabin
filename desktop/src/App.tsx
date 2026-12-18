@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentMcpView } from "./components/AgentMcpView";
@@ -44,6 +44,9 @@ import {
 type CachedThumb = { id: string; url: string };
 type SyncNotice = { text: string; name?: string; id?: string };
 
+type PreparationKind = "image" | "engine";
+type PreparationPlan = {id: number; kind: PreparationKind; download: number; expanded: number; free: number};
+
 export function App() {
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [nav, setNav] = useState<NavMode>({ kind: "cabin", name: "" });
@@ -85,6 +88,7 @@ export function App() {
   const [delivery, setDelivery] = useState<CliDelivery>();
   const cliSeq = useRef(0);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [preparing, setPreparing] = useState<{id?: number; label: string; stopping?: boolean}>();
   const [release, setRelease] = useState<{version: string; newer: boolean}>();
   const [bootstrapReport, setBootstrapReport] = useState<BootstrapReport | null>(
     null
@@ -832,6 +836,47 @@ export function App() {
     }
   }
 
+  async function runPreparation({id, kind}: PreparationPlan) {
+    setPreparing({id, label: kind === "image" ? "正在下载 macOS 镜像…" : "正在安装 Tart…"});
+    const progress = new Channel<number>();
+    progress.onmessage = value => setPreparing(current => current?.id === id && !current.stopping && kind === "image"
+      ? {id, label: value === 100 ? "下载完成，正在核对镜像…" : `正在下载 macOS 镜像 · ${value}%`} : current);
+    try {
+      const done = await invoke<boolean>("run_preparation", { id, progress });
+      notify("ok", !done ? "已取消准备。可重新检测或再试。" : kind === "image" ? "已找到下载的镜像。创建后还需验证登录权限。" : "Tart 已安装，镜像列表可读取。");
+    } catch (e) {
+      notify("err", String(e));
+    } finally {
+      await loadOverview(true);
+      setPreparing(undefined);
+    }
+  }
+
+  async function planPreparation(kind: PreparationKind) {
+    if (preparing) return;
+    setBanner(null);
+    setPreparing({label: kind === "image" ? "正在查询镜像大小，尚未下载…" : "正在检查 Homebrew…"});
+    try {
+      const plan = await invoke<PreparationPlan>("plan_preparation", {kind});
+      const gib = (n: number) => (n / 2 ** 30).toFixed(1);
+      setConfirmDialog(kind === "image" ? {
+        title: "下载 macOS Sequoia 镜像？",
+        description: `从 ghcr.io 下载 Cirrus Labs 基础镜像，预计 ${gib(plan.download)} GiB。虚拟磁盘容量 ${gib(plan.expanded)} GiB，所在磁盘可用 ${plan.free} GiB。`,
+        detail: "不会清理已有镜像，也不会启动计算舱。下载期间可以取消，已传输的数据可能保留在本机缓存。",
+        confirmLabel: "确认下载", onConfirm: () => void runPreparation(plan),
+      } : {
+        title: "安装 Tart 运行环境？",
+        description: "将通过本机 Homebrew 下载并安装 cirruslabs/cli/tart 及所需依赖。不会下载系统镜像或启动计算舱。",
+        detail: "不自动输入密码或授予权限。取消不会移除已经安装的依赖。",
+        confirmLabel: "确认安装", onConfirm: () => void runPreparation(plan),
+      });
+    } catch (e) {
+      notify("err", String(e));
+    } finally {
+      setPreparing(undefined);
+    }
+  }
+
   async function checkUpdate() {
     setCheckingUpdate(true);
     setRelease(undefined);
@@ -917,7 +962,7 @@ export function App() {
   const configuredClientsCount = mcpClients.filter((c) => c.configured).length;
   const skillInstalledCount = skillTargets.filter((s) => s.installed).length;
   const cabinBin = overview?.cabin_bin || "cabin";
-  const canCreate = firstRunStep(overview?.doctor) === "ready";
+  const canCreate = !preparing && firstRunStep(overview?.doctor) === "ready";
   const openCreate = () => {
     if (canCreate) setShowCreate(true);
     else setNav({ kind: overview?.cabins.length ? "env" : "cabin", name: "" });
@@ -951,6 +996,13 @@ export function App() {
       />
 
       <main className="main">
+        {preparing && <div className="toast-wrap"><div className="toast" role="status">
+          <span className="toast-text">{preparing.stopping ? "正在取消…" : preparing.label}</span>
+          {preparing.id !== undefined && <button className="btn btn-sm" disabled={preparing.stopping} onClick={() => {
+            setPreparing({...preparing, stopping: true});
+            void invoke("cancel_preparation", {id: preparing.id}).catch(e => notify("err", String(e)));
+          }}>取消准备</button>}
+        </div></div>}
         {(nav.kind === "env" || (nav.kind === "cabin" && !activeCabin)) && banner && (
           <div className="toast-wrap" role="status">
             <div className={`toast ${banner.kind}`}>
@@ -1105,6 +1157,8 @@ export function App() {
         {nav.kind === "cabin" && !activeCabin && !loading && (
           <OnboardingView
             doctor={overview?.doctor}
+            preparing={!!preparing}
+            onPrepare={kind => void planPreparation(kind)}
             configuredClientsCount={configuredClientsCount}
             skillInstalledCount={skillInstalledCount}
             bootstrapping={busyKey === "bootstrap"}

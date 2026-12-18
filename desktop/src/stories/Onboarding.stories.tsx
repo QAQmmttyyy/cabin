@@ -41,6 +41,7 @@ const meta: Meta<typeof OnboardingFrame> = {
     configuredClientsCount: 0,
     skillInstalledCount: 0,
     onBootstrap: () => {},
+    onPrepare: () => {},
     onOpenCreate: () => {},
     onOpenMcp: () => {},
     onOpenEnv: () => {},
@@ -63,6 +64,13 @@ export const 缺少运行环境_仅已安装指南: Story = {
       checks: [{ id: "tart", label: "运行环境", status: "error", detail: "未找到可用的 Tart", hint: "brew install cirruslabs/cli/tart" }],
     },
   },
+};
+
+export const 待下载镜像: Story = {
+  args: { doctor: { ...MOCK_DOCTOR_OK, registered_cabins: 0, available_bases: [], running_vms: [],
+    checks: [...MOCK_DOCTOR_OK.checks.filter(c => c.id !== "base_images"),
+      { id: "base_images", label: "本地系统镜像", status: "error", detail: "尚未准备 macOS 系统镜像", hint: "tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest" }],
+  } },
 };
 
 export const 环境与Agent已就绪_等待创建首舱: Story = {
