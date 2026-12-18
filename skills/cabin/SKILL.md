@@ -15,6 +15,8 @@ cabin doctor         # 检查 Tart、底座镜像、磁盘空间与活跃配额
 cabin list           # 查看现有计算舱与运行状态
 ```
 
+`setup` 仅准备本机文件，不代表已授权登录。`doctor` 即使缺少 Tart 也可用；`inventory_available:false` 时运行状态未知，不得据此启动、切换或删除。新舱优先使用显式指定的密钥，否则使用 Cabin 专用密钥；只授权公钥，不复制私钥。状态和 MCP 列表不返回屏幕共享密码，升级后重连旧 MCP 客户端。
+
 ## 标准安全工作流（MCP 优先，CLI 等价）
 
 1. **查看可用场景模板与计算舱**：
@@ -28,9 +30,9 @@ cabin list           # 查看现有计算舱与运行状态
    ```
 3. **后台静默启动**（16GB 宿主机默认活跃上限 1 台；带 `--switch` 自动优雅停止旧舱后拉新）：
    ```bash
-   cabin start <name> --switch
+   cabin start <name>
    ```
-   未配置代理或代理端口可达时直接启动，不因为检测到本机代理而请求确认。若复查后仍无法连接，说明当前检查结果，不推断原因；仅用户明确同意本次继续时才用 `--allow-proxy-risk`。不要用重复启动绕过代理变更保护。
+   不自动加 `--switch` 或 `auto_switch:true`：只有获得停止其他计算舱的授权后才可切换。未配置代理或代理端口可达时直接启动，不因为检测到本机代理而请求确认。若复查后仍无法连接，说明当前检查结果，不推断原因；仅用户明确同意本次继续时才用 `--allow-proxy-risk`。不要用重复启动绕过代理变更保护。
    启动时自动挂载共享收件箱 `~/.cabin/artifacts/<name>` → 舱内 `/Volumes/My Shared Files/inbox`，并自动桥接宿主机外网代理。
    仅用户明确要求手动操作时，用 `cabin status <name> --json` 判断实际能力。`detachable:true` 表示当前可随时 `cabin open <name>` 或 `cabin_open(name, user_requested:true)` 接管，关闭窗口不停止任务。`window_runtime:true` 只代表下次启动支持；旧进程 `detachable:false` 且 `running_mode.native:true` 仍可接管，但只能最小化，关窗会停机。旧后台舱不能热切换，禁止为了接管擅自重启。`running_mode:null` 不能推断已隔离。停止状态默认 `cabin start <name>` 后按需 `open`，`--native` 仅用于明确要求立即显示窗口。`--vnc` 只在明确需要屏幕共享时使用。仅经明确授权才加 `--share-audio`（输入及输出）或 `--share-clipboard`（双向，需要 Guest Agent），仅本次启动有效，接管不改变共享状态。
 4. **高风险操作前打 APFS 秒级快照**：

@@ -1624,11 +1624,8 @@ pub fn record_activity(
                 forward_agent: false,
                 control_path: Some(self.paths.ssh_control_socket(name)),
             };
-            let pass_q = shell_quote(&rec.vnc_password);
-            let activate = format!(
-                "echo {pass_q} | sudo -S /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -privs -all -restart -agent >/dev/null 2>&1 || true"
-            );
-            let _ = target.exec(&activate);
+            let activate = "sudo -S /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -privs -all -restart -agent >/dev/null 2>&1 || true";
+            let _ = target.exec_with_password(activate, &rec.vnc_password);
             for _ in 0..8 {
                 if probe_rfb_banner(&ip, Duration::from_secs(2)) {
                     break;
@@ -1715,8 +1712,8 @@ pub fn record_activity(
             thread::sleep(Duration::from_secs(1));
         }
         let detail = last_ip
-            .map(|ip| format!("{} (ip={ip})", rec.name))
-            .unwrap_or_else(|| rec.name.clone());
+            .map(|ip| format!("已取得「{}」的地址 {ip}，但尚未建立登录连接。请检查远程登录和账号 {} 的公钥授权。", rec.name, rec.ssh_user))
+            .unwrap_or_else(|| format!("暂未取得「{}」的网络地址，请稍后重新检查运行状态。", rec.name));
         Err(CabinError::BootTimeout(detail))
     }
 

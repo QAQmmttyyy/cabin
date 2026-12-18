@@ -1,6 +1,6 @@
 use crate::error::{CabinError, Result};
 use serde::Serialize;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -88,7 +88,15 @@ impl SshTarget {
         cwd: Option<&str>,
         timeout_secs: Option<u64>,
     ) -> Result<ExecOutput> {
-        self.exec_bounded(shell_cmd, cwd, timeout_secs, None)
+        self.exec_bounded(shell_cmd, cwd, timeout_secs, None, None)
+    }
+
+    /// Feed sudo via a private pipe, never via a host or guest process argument.
+    pub(crate) fn exec_with_password(&self, shell_cmd: &str, password: &str) -> Result<ExecOutput> {
+        if password.len() > 1024 || password.contains(['\n', '\r', '\0']) {
+            return Err(CabinError::InvalidArgument("无法使用当前登录凭据".into()));
+        }
+        self.exec_bounded(shell_cmd, None, Some(30), None, Some(password))
     }
 
     fn exec_bounded(
@@ -97,9 +105,11 @@ impl SshTarget {
         cwd: Option<&str>,
         timeout_secs: Option<u64>,
         capture_limit: Option<u64>,
+        password: Option<&str>,
     ) -> Result<ExecOutput> {
-        let mut args = self.base_args(8, capture_limit.is_none());
-        if capture_limit.is_some() {
+        let direct = capture_limit.is_some() || password.is_some();
+        let mut args = self.base_args(8, !direct);
+        if direct {
             // A name-scoped ControlMaster can outlive the Tart instance.
             // Use Tart's address directly: user HostName/ProxyJump rules must
             // not retarget a screenshot to a different guest.
@@ -115,7 +125,11 @@ impl SshTarget {
         let wrapped = format!(
             "[ -f \"$HOME/.cabin_proxy.sh\" ] && source \"$HOME/.cabin_proxy.sh\"; export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; {cd_prefix}{shell_cmd}"
         );
-        args.push(wrapped);
+        if password.is_some() {
+            args.push(shell_cmd.to_string());
+        } else {
+            args.push(wrapped);
+        }
 
         let Some(limit_secs) = timeout_secs else {
             let out = Command::new("ssh").args(&args).output()?;
@@ -128,11 +142,18 @@ impl SshTarget {
 
         let mut child = Command::new("ssh")
             .args(&args)
-            .stdin(Stdio::null())
+            .stdin(if password.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
 
+        if let (Some(mut input), Some(password)) = (child.stdin.take(), password) {
+            if let Err(e) = writeln!(input, "{password}") {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.into());
+            }
+        }
         let deadline = Instant::now() + Duration::from_secs(limit_secs.max(1));
         let mut timed_out = false;
 
@@ -247,7 +268,7 @@ impl SshTarget {
         let cmd = format!(r#"d=$(mktemp -d) || exit 1; img="$d/image.{}"; trap 'rm -f "$img"; rmdir "$d"' EXIT; {capture} && /usr/bin/base64 -i "$img""#, if thumbnail { "jpg" } else { "png" });
         // macOS base64 -i appends one LF even with line wrapping disabled.
         let max_encoded = Self::preview_limit(thumbnail).div_ceil(3) * 4 + 1;
-        let res = self.exec_bounded(&cmd, None, Some(30), Some(max_encoded as u64))?;
+        let res = self.exec_bounded(&cmd, None, Some(30), Some(max_encoded as u64), None)?;
         if res.exit_code != 0 {
             return Err(CabinError::CommandFailed {
                 cmd: "screencapture (guest)".into(),

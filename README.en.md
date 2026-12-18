@@ -60,6 +60,10 @@ For on-demand takeover, install the [independent window runtime](runtime/tart/RE
 
 ## Quick Start
 
+Run `cabin doctor` even if Tart is missing. `inventory_available: false` means VM state is unknown, not that all guests stopped. `cabin setup` prepares local files only. It does not download a guest or grant login access. New cabins use an explicit `--ssh-key`, the configured `default_ssh_key`, or Cabin’s own key, in that order. Existing cabin records keep their selected keys.
+
+Enable Remote Login in the base image. For a Cabin-generated key, append only the contents of `~/.cabin/id_ed25519.pub` to `~/.ssh/authorized_keys` for the guest login account (default `admin`). Never transfer the private key. Ordinary status, list and MCP responses omit the screen sharing password. Use explicit reveal/copy in the desktop overview. Reconnect MCP clients after upgrading.
+
 ```bash
 # 1. Initialize ~/.cabin, Ed25519 SSH key, and install SKILL.md
 cabin setup
@@ -71,7 +75,7 @@ cabin doctor
 cabin create my-app-dev --blueprint macos-gui-audio --cpu 2 --memory 4096
 
 # 4. Boot silently in the background (use --switch to stop other cabins at quota)
-cabin start my-app-dev --switch
+cabin start my-app-dev
 
 # 5. Run commands or dispatch an in-cabin agent
 cabin exec my-app-dev -- uname -a
@@ -113,7 +117,7 @@ Cabin embeds a standard JSON-RPC 2.0 stdio MCP server (`cabin mcp`) with 17 tool
 <details>
 <summary>MCP Tools, Resources, Prompts &amp; CLI Subcommands</summary>
 
-### MCP Tools (16)
+### MCP Tools (17)
 
 | Category | Tools |
 | --- | --- |

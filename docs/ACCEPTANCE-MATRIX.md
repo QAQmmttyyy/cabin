@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`89` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`97` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -103,3 +103,11 @@
 | REQ-087 | 窗口模式 | 桌面或 MCP 长期运行时回收已退出的虚拟机与代理子进程，不阻塞父进程退出 | `crates/cabin-core/src/lib.rs` | `crates/cabin-core/src/lib.rs::detached_child_is_reaped` | unit | covered |
 | REQ-088 | 代理安全 | 启动前与启动中短暂不可达会复查，恢复后不误报；重复启动不能覆盖已变更的基线 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::startup_rechecks_transient_proxy_without_overwriting_baseline` | integration | covered |
 | REQ-089 | 代理安全 | 签名桌面端遇可达本地代理不弹窗，直接到达只读驱动的 run 边界，持续不可达且取消则零启动（--proxy-only） | `desktop/src/App.tsx` | `scripts/test_ui_smoke.sh::本机真实可达代理` | live | covered |
+| REQ-090 | 桌面隐私 | 普通状态、列表、MCP 工具和资源不含登录密码，已有凭据保留 | `crates/cabin-core/src/manager.rs` | `scripts/test_mcp_contract.py::credential-test-only` | integration | covered |
+| REQ-091 | 桌面隐私 | 仅显式请求显示或复制密码，失焦隐藏，复制不回显 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::screenPasswordOnDemand` | integration | covered |
+| REQ-092 | 初次使用 | 缺少运行环境时诊断可用，显式密钥优先，否则只用专用密钥，重试不覆盖 | `crates/cabin-core/src/config.rs` | `scripts/test-first-run.sh::firstRun` | integration | covered |
+| REQ-093 | 初次使用 | 签名窗口缺运行程序不白屏，修复后重检、初始化、安装指南不等于已连接，密码显隐 | `desktop/src/components/OnboardingView.tsx` | `scripts/test-first-run-ui.sh::signedFirstRun` | live | covered |
+| REQ-094 | 代理安全 | 单站失败走备用站点，DNS 或 SSH 失败不误重建代理隧道 | `crates/cabin-core/src/net.rs` | `scripts/test_mcp_contract.py::multiSiteContinuity` | integration | covered |
+| REQ-095 | 桌面隐私 | 登录凭据经标准输入而非命令行参数传递，注册表新写入仅所有者可读写 | `crates/cabin-core/src/ssh.rs` | `scripts/verify.sh::credential-pipe` | integration | covered |
+| REQ-096 | 初次使用 | 已授权运行舱实际执行 CLI/MCP 首条命令，状态无密码，运行实例不变 | `crates/cabin-core/src/mcp.rs` | `scripts/test-connection-live.sh::liveConnection` | live | covered |
+| REQ-097 | 生命周期 | MCP 未显式授权切换时，启动另一台计算舱不能中断占用配额的原实例 | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::defaultNoSwitch` | integration | covered |

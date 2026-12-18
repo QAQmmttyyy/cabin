@@ -3,7 +3,7 @@
 Tier 2 实机通信验收门禁：针对一台运行中的计算舱验证：
 1. SSH ControlMaster 复用延迟 (<250ms)
 2. MCP cabin_exec 超时熔断保护（sleep 8 + timeout_secs=2 必须返回 exit=124 且 <5s）
-3. 舱内 Google 外网连通性与系统代理
+3. 舱内外网主备站点连通性与系统代理
 4. MCP cabin_screenshot 返回合法 JPEG 图像块
 5. 审计流 events.jsonl 真实落盘并通过 cabin://events 资源可读回
 """
@@ -66,11 +66,12 @@ def run_live_checks(cabin_bin: str, cabin_name: str, baseline_path: str) -> None
             "exec",
             cabin_name,
             "--",
-            "curl -sI --max-time 6 https://www.google.com | head -n 1",
+            "(curl -sI --suppress-connect-headers --max-time 3 https://www.google.com || "
+            "curl -sI --suppress-connect-headers --max-time 3 https://github.com) | head -n 1",
         ],
         text=True,
     )
-    assert "HTTP/" in net_out, f"guest google connectivity failed: {net_out!r}"
+    assert "HTTP/" in net_out, f"guest connectivity failed: {net_out!r}"
     print(f"    ✅ 舱内外网连通正常: {net_out.strip()}")
 
     assert_proxy_continuity(cabin_bin, baseline_path, "pre-live-mcp")

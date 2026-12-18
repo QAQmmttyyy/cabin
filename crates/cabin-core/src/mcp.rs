@@ -153,7 +153,7 @@ pub fn tool_definitions() -> Value {
                 "required": ["name"],
                 "properties": {
                     "name": { "type": "string" },
-                    "auto_switch": { "type": "boolean", "description": "达到活跃上限时是否自动停止其他舱再切换", "default": true },
+                    "auto_switch": { "type": "boolean", "description": "默认不切换。仅用户明确同意停止其他运行中的计算舱时传 true，切换会中断其中的任务。", "default": false },
                     "wait_secs": { "type": "integer", "default": 90 },
                     "allow_proxy_risk": { "type": "boolean", "description": "代理可达时无需设置。仅在代理不可达且已明确同意继续启动时设为 true，不跳过运行期连接检查。", "default": false }
                 }
@@ -278,7 +278,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "cabin_net_sync",
-            "description": "探测并自愈计算舱的宿主机网络代理桥接，确保舱内浏览器与终端具备与宿主机一致的外网访问能力。",
+            "description": "检查舱内代理与外网连通性。仅在舱内代理端口不可达时尝试重建桥接；站点探测失败不会中断现有连接。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name"],
@@ -546,7 +546,7 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
             let auto_switch = args
                 .get("auto_switch")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+                .unwrap_or(false);
             let wait_secs = args
                 .get("wait_secs")
                 .and_then(|v| v.as_u64())

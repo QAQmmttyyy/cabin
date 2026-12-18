@@ -32,7 +32,7 @@ pub enum CabinError {
     #[error("计算舱 '{0}' 未运行，请先执行 `cabin start {0}`")]
     NotRunning(String),
 
-    #[error("计算舱 '{0}' 网络或 SSH 超时未就绪")]
+    #[error("等待计算舱就绪超时：{0}")]
     BootTimeout(String),
 
     #[error("宿主机代理保护阻止启动：{0}")]

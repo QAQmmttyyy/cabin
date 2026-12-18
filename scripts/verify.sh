@@ -257,7 +257,12 @@ if "-N" in a and "-R" in a:
     sys.exit(0)
 if "-O" in a and "exit" in a: sys.exit(0)
 cmd = a[-1] if a else ""
-if "screencapture" in cmd:
+if "PROXY_CONFIGURED" in cmd:
+    import os, pathlib
+    if 'qa-sudo-only' not in str(a) and sys.stdin.readline().strip() == 'qa-sudo-only':
+        (pathlib.Path(os.environ['CABIN_HOME'])/'credential-pipe').touch()
+    print('PROXY_CONFIGURED')
+elif "screencapture" in cmd:
     import base64, os, pathlib, time
     root = pathlib.Path(os.environ['CABIN_HOME'])
     with (root/'capture-count').open('ab') as attempts: attempts.write(b'x')
@@ -307,6 +312,14 @@ else:
         assert blocked_start.returncode != 0 and "宿主机代理保护阻止启动" in blocked_start.stderr, blocked_start.stderr
         st0 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
         assert st0["running"] is False, st0
+        registry_path = pathlib.Path(tmp)/'registry.json'
+        assert not registry_path.stat().st_mode & 0o077
+        record = json.loads(registry_path.read_text())
+        record['cabins']['demo']['vnc_password'] = 'qa-sudo-only'
+        registry_path.write_text(json.dumps(record))
+        for args in [('list',), ('status','demo')]:
+            raw = subprocess.check_output([bin_path,*args,'--json'], env=wired_env, text=True)
+            assert 'instance_key' in raw and 'vnc_password' not in raw and 'qa-sudo-only' not in raw
 
         # Native launch must pass through the same proxy guard. Its sharing
         # choices apply to this boot only, never to a later Agent session.
@@ -338,6 +351,7 @@ else:
         assert st1["running"] is True, st1
         # A healthy probe intentionally skips tunnel creation; exercise explicit rebuild.
         subprocess.run([bin_path, 'net-sync', 'demo'], env=wired_env, check=True, stdout=subprocess.DEVNULL, timeout=10)
+        assert (pathlib.Path(tmp)/'credential-pipe').is_file(), '登录凭据必须经 stdin 传输，不得进入进程参数'
         for label in ['vm-group', 'tunnel-group']:
             assert (pathlib.Path(tmp)/label).read_text() == 'True', f'{label} must not share parent process group'
         assert {'--no-graphics','--no-usb-accessories','--no-audio','--no-clipboard'} <= set(json.loads((pathlib.Path(tmp)/'boot-argv.json').read_text()))
@@ -1084,12 +1098,14 @@ PY
     echo "    ⚠️ 当前没有运行中的计算舱，跳过 Tier 2 实机门禁（可先 cabin start <name>）"
   else
     echo "    目标运行计算舱：$LIVE_CABIN"
+    bash "$ROOT/scripts/test-connection-live.sh" "$BIN" "$LIVE_CABIN"
     python3 "$ROOT/scripts/test_live_cabin.py" "$BIN" "$LIVE_CABIN"
   fi
 fi
 
 if [ "$RUN_UI" -eq 1 ]; then
   echo "==> [Tier 3] 桌面应用签名与 UI 冒烟门禁"
+  bash "$ROOT/scripts/test-first-run-ui.sh"
   bash "$ROOT/scripts/test_ui_smoke.sh"
 fi
 

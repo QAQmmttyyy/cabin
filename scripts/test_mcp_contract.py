@@ -275,6 +275,14 @@ else:
                 base = json.load(f)
             assert base['had_active_proxy'] and base['proxy']['port']==listener.port, base
 
+            # defaultNoSwitch: the ordinary start tool must not stop another project's VM.
+            quota = send_batch(cabin_bin, tmp, [json.dumps({
+                'jsonrpc':'2.0', 'id':i, 'method':'tools/call', 'params':{'name':tool, 'arguments':args},
+            }) for i,tool,args in [(1,'cabin_create',{'name':'other','base_image':'test-gold'}),
+                                   (2,'cabin_start',{'name':'other','wait_secs':1}), (3,'cabin_list',{})]], extra_env)
+            assert not quota[0]['result'].get('isError') and quota[1]['result'].get('isError')
+            guests = json.loads(quota[2]['result']['content'][0]['text'])
+            assert {guest['name']:guest['running'] for guest in guests} == {'demo':True,'other':False}
             # multiSiteContinuity: an external check failing is not a broken SSH bridge.
             for scenario, online, expected in [('fallback',True,'外网正常'), ('dns',False,'域名解析'),
                                                 ('timeout',False,'两个站点'), ('ssh',False,'未能确认')]:
@@ -435,6 +443,7 @@ def main() -> None:
         assert "user_requested" in tools["cabin_open"]["inputSchema"]["required"]
         assert tools["cabin_open"]["inputSchema"]["properties"]["user_requested"]["const"] is True
         assert "allow_proxy_risk" in tools["cabin_start"]["inputSchema"]["properties"], tools["cabin_start"]
+        assert tools['cabin_start']['inputSchema']['properties']['auto_switch']['default'] is False
         assert "acknowledge_proxy_change" in tools["cabin_exec"]["inputSchema"]["properties"], tools["cabin_exec"]
         assert "acknowledge_proxy_change" in tools["cabin_dispatch"]["inputSchema"]["properties"], tools["cabin_dispatch"]
 

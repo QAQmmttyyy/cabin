@@ -26,6 +26,8 @@ import ScreenCaptureKit
         let pixels = NSBitmapImageRep(cgImage: image)
         try pixels.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[3]))
 
+        if args.count == 5 && args[4] == "--window-only" { return }
+
         // The upper half of the centered sheet covers the black VM preview.
         // Check both sides independently, allowing for text and antialiasing.
         for side in [-1, 1] {

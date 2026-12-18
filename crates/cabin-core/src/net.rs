@@ -1,6 +1,6 @@
 use crate::config::CabinPaths;
 use crate::error::Result;
-use crate::ssh::{shell_quote, SshTarget};
+use crate::ssh::SshTarget;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::process::{Command, Stdio};
@@ -214,11 +214,10 @@ pub fn sync_guest_network(
     }
 
     // 2. 在舱内配置 macOS 系统全局代理（Safari/Chrome/所有 App 生效）+ Shell 环境变量（curl/git/cargo/npm/pi 生效）
-    let pass_q = shell_quote(sudo_password);
     let setup_script = format!(
         r#"
 set -e
-PASS={pass_q}
+IFS= read -r PASS
 PORT={port}
 networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while IFS= read -r svc; do
   [ -z "$svc" ] && continue
@@ -250,7 +249,7 @@ echo "PROXY_CONFIGURED"
 "#
     );
 
-    let cfg_res = target.exec(&setup_script)?;
+    let cfg_res = target.exec_with_password(&setup_script, sudo_password)?;
     let system_proxy_applied = cfg_res.stdout.contains("PROXY_CONFIGURED");
     let result = check_guest_outer_net(target, Some(port));
 
