@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { IconCheckCircle, IconCopy, IconPlay, IconSparkles } from "../Icons";
-import type { McpClientStatus, McpProbeResult, SkillTargetStatus } from "../types";
+import type { CliDelivery, McpClientStatus, McpProbeResult, SkillTargetStatus } from "../types";
 import { buildAgentSetupPrompt, buildSkillSetupPrompt } from "../utils";
 
 export interface AgentMcpViewProps {
   cabinBin: string;
+  delivery?: CliDelivery;
+  onCheckCli: () => void;
+  onChangeCli: (rollback: boolean) => void;
   clients: McpClientStatus[];
   skillTargets: SkillTargetStatus[];
   probe: McpProbeResult | null;
@@ -20,6 +23,9 @@ export interface AgentMcpViewProps {
 
 export function AgentMcpView({
   cabinBin,
+  delivery,
+  onCheckCli,
+  onChangeCli,
   clients,
   skillTargets,
   probe,
@@ -34,6 +40,9 @@ export function AgentMcpView({
 }: AgentMcpViewProps) {
   const [configTab, setConfigTab] = useState<"prompt" | "json">("prompt");
 
+  const installed = delivery?.installed;
+  const matched = installed && installed.hash === delivery.bundled?.hash;
+  const missing = delivery && !installed && !delivery.blocked;
   const mcpSnippet = JSON.stringify(
     {
       mcpServers: {
@@ -70,7 +79,7 @@ export function AgentMcpView({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busyKey === "mcp-test"}
+            disabled={!!busyKey || !delivery || missing}
             onClick={onTestMcp}
           >
             <IconPlay size={12} />
@@ -100,10 +109,32 @@ export function AgentMcpView({
           {/* 1. 本地 MCP Server 实测状态 */}
           <div className="group-card">
             <div className="group-row">
+              <span className="group-row-label" aria-live="polite">
+                {delivery ? `桌面 ${delivery.desktop} · 命令行 ${installed?.version ?? (missing ? "未安装" : "待核实")}` : "命令行版本待检查"}
+                <span className="group-row-hint">
+                  {!delivery ? "检查本机版本，不联网下载。" : delivery.blocked ? "入口由其他方式管理，或文件、备份、目录未通过检查。不会覆盖，请按原方式更新。"
+                    : !delivery.bundled ? "未找到匹配的签名命令行，请使用完整安装包。"
+                    : matched ? "桌面和命令行来自同一构建。"
+                    : missing ? "安装到 ~/.local/bin/cabin，无需管理员权限。"
+                    : "与桌面内置构建不同。同步将保留当前版本，方便回退。"}
+                </span>
+              </span>
+              <span className="group-row-value">
+                <button className="btn btn-sm" disabled={!!busyKey} onClick={onCheckCli}>检查版本</button>
+                {delivery && !delivery.blocked && delivery.bundled && (!matched || (delivery.previous && delivery.previous.hash !== installed?.hash)) && (
+                  <button className={`btn btn-sm ${matched ? "" : "btn-primary"}`} disabled={!!busyKey} onClick={() => onChangeCli(!!matched)}>
+                    {busyKey === "cli-update" ? "切换中…" : matched ? "回退命令行" : installed ? "同步命令行" : "安装命令行"}
+                  </button>
+                )}
+              </span>
+            </div>
+            <div className="group-row">
               <span className="group-row-label">
                 本地 MCP 进程入口
                 <span className="group-row-hint">
-                  运行在本机的 stdio 服务（并非云端商店插件，因此无需在市场搜索）
+                  {delivery?.stale ? `${delivery.stale} 个 MCP 进程仍在使用其他构建。请在任务结束后重连，再检查版本。`
+                    : installed && delivery?.stale === null ? "无法核对常驻进程。更新后请在客户端重新连接。"
+                    : "测试只验证新连接，不代表已打开的客户端已更新。"}
                 </span>
               </span>
               <span className="group-row-value mono">{cabinBin} mcp</span>
@@ -160,7 +191,7 @@ export function AgentMcpView({
                   <button
                     type="button"
                     className={`btn btn-sm ${c.configured ? "" : "btn-primary"}`}
-                    disabled={busyKey === `mcp-cfg-${c.id}`}
+                    disabled={!!busyKey || (!c.configured && (!delivery || missing))}
                     onClick={() => onToggleClient(c)}
                   >
                     {busyKey === `mcp-cfg-${c.id}`

@@ -26,6 +26,7 @@ import type {
   ExecOutput,
   GuestHealth,
   McpClientStatus,
+  CliDelivery,
   McpProbeResult,
   NetworkState,
   OverviewPayload,
@@ -81,6 +82,8 @@ export function App() {
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([]);
   const [skillTargets, setSkillTargets] = useState<SkillTargetStatus[]>([]);
   const [mcpProbe, setMcpProbe] = useState<McpProbeResult | null>(null);
+  const [delivery, setDelivery] = useState<CliDelivery>();
+  const cliSeq = useRef(0);
   const [bootstrapReport, setBootstrapReport] = useState<BootstrapReport | null>(
     null
   );
@@ -469,11 +472,24 @@ export function App() {
     }
   }, [tab, activeCabin?.name, activeCabin?.running]);
 
-  useEffect(() => {
-    if (nav.kind === "mcp") {
-      void loadMcpAndSkills();
+  const checkCli = useCallback(async () => {
+    const seq = ++cliSeq.current;
+    setMcpProbe(null);
+    try {
+      const status = await invoke<CliDelivery>("inspect_cli");
+      if (seq === cliSeq.current) setDelivery(status);
+    } catch (e) {
+      if (seq !== cliSeq.current) return;
+      setDelivery(undefined);
+      notify("err", String(e));
     }
-  }, [nav.kind, loadMcpAndSkills]);
+  }, [notify]);
+
+  useEffect(() => {
+    if (nav.kind !== "mcp") return;
+    void loadMcpAndSkills();
+    void checkCli();
+  }, [nav.kind, loadMcpAndSkills, checkCli]);
 
   async function runAction(key: string, fn: () => Promise<void>) {
     setBusyKey(key);
@@ -813,10 +829,46 @@ export function App() {
     }
   }
 
+  function changeCli(rollback: boolean) {
+    if (!delivery || busyKey || delivery.blocked) return;
+    const { installed, previous, bundled } = delivery;
+    const target = rollback ? previous : bundled;
+    if (!target) return;
+    const apply = async () => {
+      const seq = ++cliSeq.current;
+      setBusyKey("cli-update");
+      setMcpProbe(null);
+      try {
+        const result = await invoke<CliDelivery>("apply_cli", {
+          rollback, expected: installed?.hash ?? null, target: target.hash, backup: previous?.hash ?? null,
+        });
+        if (seq === cliSeq.current) setDelivery(result);
+        else await checkCli();
+        notify("ok", rollback ? "已回退命令行。请在任务结束后重新连接 MCP。" : "命令行已同步。不会自动重启正在使用的 MCP。 ");
+        await loadOverview(true);
+      } catch (e) {
+        notify("err", String(e));
+        await checkCli();
+      } finally {
+        setBusyKey(null);
+      }
+    };
+    if (!installed) return void apply();
+    setConfirmDialog({
+      title: rollback ? "回退命令行？" : "同步命令行？",
+      description: `将 ~/.local/bin/cabin 从 ${installed.version}（${installed.hash.slice(0, 8)}）切换到 ${target.version}（${target.hash.slice(0, 8)}）。计算舱和正在运行的任务不会停止。`,
+      detail: rollback ? "旧版可能缺少安全修复。只回退命令行，不更改桌面应用、使用指南或客户端配置。" : "保留当前版本作为唯一备份。不改使用指南和客户端配置。请在任务结束后重新连接 MCP。",
+      confirmLabel: rollback ? "确认回退" : "确认同步", danger: rollback,
+      onConfirm: () => void apply(),
+    });
+  }
+
   async function handleTestMcp() {
+    const seq = ++cliSeq.current;
     setBusyKey("mcp-test");
     try {
       const res = await invoke<McpProbeResult>("test_mcp_server");
+      if (seq !== cliSeq.current) return;
       setMcpProbe(res);
       notify(
         res.ok ? "ok" : "err",
@@ -1044,7 +1096,10 @@ export function App() {
 
         {nav.kind === "mcp" && (
           <AgentMcpView
-            cabinBin={cabinBin}
+            cabinBin={delivery?.entry ?? cabinBin}
+            delivery={delivery}
+            onCheckCli={() => void checkCli()}
+            onChangeCli={changeCli}
             clients={mcpClients}
             skillTargets={skillTargets}
             probe={mcpProbe}

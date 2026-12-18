@@ -17,6 +17,8 @@ cabin-core = { path = "../../crates/cabin-core" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+libc = "0.2"
+semver = "1"
 base64 = "0.22"
 tokio = { version = "1", features = ["net", "io-util", "sync", "time", "macros", "rt-multi-thread"] }
 tokio-tungstenite = "0.26"

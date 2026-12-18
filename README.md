@@ -35,7 +35,11 @@ Cabin 为每个项目分配一台后台运行的独立 macOS 虚拟机——屏�
 
 ## 下载安装
 
-[下载 macOS 安装盘（Apple Silicon）](https://github.com/QAQmmttyyy/cabin/releases/latest)。将 `Cabin.app` 拖入「应用程序」。使用 Agent 或命令行时，打开安装盘后在终端执行：
+[下载 macOS 安装盘（Apple Silicon）](https://github.com/QAQmmttyyy/cabin/releases/latest)。将 `Cabin.app` 拖入「应用程序」。对于内置签名命令行的安装包，打开「Agent 与 MCP → 安装命令行」。升级应用后在同一页面检查版本、同步或回退命令行。只管理 `~/.local/bin/cabin`，不需要管理员权限，不改 shell 配置。终端找不到 `cabin` 时，请把 `~/.local/bin` 加入 `PATH`。
+
+同步前会核验签名、版本和构建标识，保留一份上次使用的命令行（`~/.local/bin/.cabin-previous`）。回退只切换命令行，不回退桌面端或计算舱。符号链接、其他安装路径和未通过验证的文件不会被覆盖。此处检查本机版本，不查询线上更新；只识别由该绝对路径直接启动的 `cabin mcp`。请在任务结束后重连客户端，再检查版本。测试通信会新建连接，不能证明旧进程已更新。
+
+使用不含内置命令行的旧安装盘（如 0.2.0）时，可在挂载后手动安装：
 
 ```bash
 mkdir -p "$HOME/.local/bin"
@@ -44,7 +48,7 @@ export PATH="$HOME/.local/bin:$PATH"
 cabin --version
 ```
 
-仍需单独安装 [Tart](https://tart.run/) 并准备支持 SSH 登录的 macOS 基础镜像。安装盘不包含虚拟机或[可选独立窗口引擎](runtime/tart/README.md)。使用官方启动方式时，若需临时离开接管窗口，请最小化，不要直接关闭。升级时请同步替换桌面端和 CLI，再重新连接 MCP。`cabin skill install` 会更新各客户端的 Cabin 操作指南（包括已有的 FlyAgent 接入），不会改写 `mcp.json`；如手动定制过指南，请先备份。
+仍需单独安装 [Tart](https://tart.run/) 并准备支持 SSH 登录的 macOS 基础镜像。安装盘不包含虚拟机或[可选独立窗口引擎](runtime/tart/README.md)。使用官方启动方式时，若需临时离开接管窗口，请最小化，不要直接关闭。升级时请同步替换桌面端和 CLI，再重新连接 MCP。`cabin setup` 只补缺失的指南。显式执行 `cabin skill install` 会更新各客户端的 Cabin 操作指南（包括已有的 FlyAgent 接入），不会改写 `mcp.json`；如手动定制过指南，请先备份。
 
 ## 环境要求与构建
 

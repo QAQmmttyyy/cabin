@@ -1,3 +1,4 @@
+mod cli_delivery;
 mod vnc_proxy;
 
 use base64::Engine;
@@ -528,6 +529,16 @@ async fn configure_mcp_client(client_id: String, enable: bool) -> Result<McpClie
 }
 
 #[tauri::command]
+async fn inspect_cli() -> Result<cli_delivery::Delivery, String> {
+    run_blocking(cli_delivery::inspect).await
+}
+
+#[tauri::command]
+async fn apply_cli(rollback: bool, expected: Option<String>, target: String, backup: Option<String>) -> Result<cli_delivery::Delivery, String> {
+    run_blocking(move || cli_delivery::apply(rollback, expected, target, backup)).await
+}
+
+#[tauri::command]
 async fn test_mcp_server() -> Result<McpProbeResult, String> {
     run_blocking(|| Ok(test_mcp_stdio())).await
 }
@@ -1019,6 +1030,8 @@ pub fn run() {
             get_cabin_network,
             heal_cabin_network,
             list_cabin_events,
+            inspect_cli,
+            apply_cli,
             detect_mcp_clients,
             configure_mcp_client,
             test_mcp_server,

@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`105` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`108` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -119,3 +119,6 @@
 | REQ-103 | 网络与通信 | 系统终端严格校验主机身份、只用指定登录密钥，不复用旧连接 | `desktop/src-tauri/src/lib.rs` | `crates/cabin-core/src/ssh.rs::terminal_uses_strict_host_and_explicit_key` | unit | covered |
 | REQ-104 | 网络与通信 | 签名工作台在 SSH 身份异常时提示核验，恢复后可重检，原身份及隧道不变 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/test_ui_smoke.sh::signedHostIdentity` | live | covered |
 | REQ-105 | 网络与通信 | 已装 Guest Agent 的运行舱通过独立通道核对主机指纹，再实际执行 CLI/MCP | `crates/cabin-core/src/manager.rs` | `scripts/test-connection-live.sh::guestHostKey` | live | covered |
+| REQ-106 | 安装与升级 | 初始化只补缺失指南，保留已有通用和 Pi 定制内容 | `crates/cabin-core/src/clients.rs` | `scripts/test-first-run.sh::preserveGuides` | CLI | covered |
+| REQ-107 | 安装与升级 | 同版不同构建可同步，宽窄窗口确认、取消不写入、回退风险提示与常驻进程提醒 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::cliDelivery` | DOM | covered |
+| REQ-108 | 安装与升级 | 签名应用首装、真实握手、旧版同步及回退、常驻进程不中断、拒绝未知文件及过期操作 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::signedDelivery` | live | covered |

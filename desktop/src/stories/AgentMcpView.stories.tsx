@@ -86,6 +86,11 @@ const meta: Meta<typeof McpFrame> = {
   component: McpFrame,
   args: {
     cabinBin: "/Users/demo/.local/bin/cabin",
+    delivery: {
+      desktop: "0.2.1", installed: {version: "0.2.1", hash: "same"}, previous: {version: "0.2.0", hash: "old"},
+      bundled: {version: "0.2.1", hash: "same"}, stale: 1, blocked: false, entry: "/Users/demo/.local/bin/cabin",
+    },
+    onCheckCli: () => {}, onChangeCli: () => {},
     clients: MOCK_MCP_CLIENTS,
     skillTargets: MOCK_SKILL_TARGETS,
     probe: null,
@@ -104,6 +109,10 @@ export default meta;
 type Story = StoryObj<typeof McpFrame>;
 
 export const 默认态_MCP与Skill与Prompt一键复制: Story = {};
+
+export const 首次安装命令行: Story = {
+  args: { delivery: { desktop: "0.2.1", installed: null, previous: null, bundled: {version: "0.2.1", hash: "same"}, stale: null, blocked: false, entry: "cabin" }, cabinBin: "cabin" },
+};
 
 export const 握手已通过_生产态: Story = {
   args: {

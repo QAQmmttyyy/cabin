@@ -319,6 +319,13 @@ async function auditManualPreview(cdp) {
           if (args.instance !== guest.instance_key || args.name !== guest.name) throw Error('wrong credential target');
           return 'qa-only';
         }
+        if (cmd === 'inspect_cli') return structuredClone(window.cliState);
+        if (cmd === 'apply_cli') {
+          window.cliArgs = args;
+          const s = window.cliState;
+          s.previous = s.installed; s.installed = s.bundled; s.stale = 1;
+          return structuredClone(s);
+        }
         if (cmd === 'get_cabin_network') return { online: true };
         if (cmd === 'check_start_proxy_risk') return window.proxyRisk ?? { blocked: false };
         if (cmd === 'save_desktop_mode') {
@@ -392,6 +399,31 @@ async function auditManualPreview(cdp) {
   await step(`Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => window.copied = text}});
     document.querySelector('.cred-value-wrap .btn').click()`);
   assert.ok(await run(`window.copied==='qa-only' && !document.body.textContent.includes('qa-only') && calls.filter(c=>c==='read_screen_password').length===2`));
+  // cliDelivery: same version, different signed builds. Cancellation must stay read-only.
+  await step(`window.cliState = {desktop:'0.2.1',installed:{version:'0.2.1',hash:'original'},bundled:{version:'0.2.1',hash:'packaged'},previous:null,entry:'/Users/demo/.local/bin/cabin',blocked:false,stale:0};
+    window.deliveryButton = title => [...document.querySelectorAll('button')].find(b=>!b.disabled && b.textContent.trim()===title);
+    document.querySelector('.nav-row').click()`);
+  for (const width of [880, 1180]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height:700, deviceScaleFactor:2, mobile:false});
+    await step(`deliveryButton('同步命令行').click()`);
+    assert.ok(await run(`!!deliveryButton('确认同步') && document.activeElement.textContent==='取消'`));
+    assert.deepEqual(await run(`(${auditModalSurface})()`), []);
+    await step(`deliveryButton('取消').click()`);
+    assert.equal(await run(`calls.includes('apply_cli')`), false);
+  }
+  await step(`deliveryButton('同步命令行').click()`);
+  await step(`deliveryButton('确认同步').click()`);
+  assert.deepEqual(await run(`cliArgs`), {expected:'original',target:'packaged',backup:null,rollback:false});
+  assert.ok(await run(`document.body.innerText.includes('1 个 MCP 进程仍在使用其他构建')`));
+  for (const width of [1180, 880]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height:700, deviceScaleFactor:2, mobile:false});
+    await step(`deliveryButton('回退命令行').click()`);
+    assert.ok(await run(`!!deliveryButton('确认回退') && document.body.innerText.includes('缺少安全修复')`));
+    assert.deepEqual(await run(`(${auditModalSurface})()`), []);
+    await step(`deliveryButton('取消').click()`);
+  }
+  assert.equal(await run(`calls.filter(c=>c==='apply_cli').length`), 1);
+  await step(`document.querySelector('.sidebar-item').click()`);
   for (const success of [false, true]) {
     await step('shotButton().click()');
     await step(`document.querySelector('.nav-row').click()`);

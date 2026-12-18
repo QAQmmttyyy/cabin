@@ -106,6 +106,18 @@ export interface McpClientStatus {
   detail: string;
 }
 
+interface CliBuild { version: string; hash: string }
+
+export interface CliDelivery {
+  desktop: string;
+  installed: CliBuild | null;
+  previous: CliBuild | null;
+  bundled: CliBuild | null;
+  blocked: boolean;
+  stale: number | null;
+  entry: string;
+}
+
 export interface McpProbeResult {
   ok: boolean;
   binary_path: string;

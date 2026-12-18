@@ -35,7 +35,11 @@ Cabin gives each project its own headless macOS virtual machine—with separate 
 
 ## Requirements & Build
 
-[Download the Apple Silicon disk image](https://github.com/QAQmmttyyy/cabin/releases/latest). Drag `Cabin.app` to Applications. For CLI and MCP, run the following with the disk image mounted:
+[Download the Apple Silicon disk image](https://github.com/QAQmmttyyy/cabin/releases/latest). Drag `Cabin.app` to Applications. In packages with a signed helper, use **Agent & MCP** to install, sync or roll back `~/.local/bin/cabin`. No administrator privileges, shell edits or network downloads are required. Add `~/.local/bin` to your shell's `PATH` if needed.
+
+The check compares local signed builds, not online releases. It preserves one prior CLI at `~/.local/bin/.cabin-previous` and refuses symlinks, alternate installations and unverified binaries. Rollback affects only the CLI. Only direct `cabin mcp` processes started via this absolute path are checked. Reconnect clients after active tasks finish; a successful new handshake does not refresh existing connections. `cabin setup` preserves existing guides; back up custom guides before explicitly running `cabin skill install`.
+
+For older packages without the helper (including 0.2.0), run the following with the disk image mounted:
 
 ```bash
 mkdir -p "$HOME/.local/bin"
