@@ -224,6 +224,8 @@ elif a[0] == "get":
     v = vms[a[1]]
     print(json.dumps({{"CPU": v["cpu"], "Memory": v["memory"], "Disk": v["disk"], "Size": str(v["size"]), "State": "running" if v["running"] else "stopped", "Running": v["running"], "Display": "1440x900", "OS": "darwin"}}))
 elif a[0] == "clone":
+    assert os.getenv('TART_NO_AUTO_PRUNE') == '1'
+    if os.getenv('FAIL_CLONE'): sys.exit(71)
     (pathlib.Path(os.environ['TART_HOME'])/'vms'/a[2]).mkdir(parents=True)
     vms[a[2]] = dict(vms[a[1]]); vms[a[2]]["running"] = False; save(d)
 elif a[0] == "set":
@@ -387,9 +389,19 @@ else:
         st2 = json.loads(subprocess.check_output([bin_path, "status", "demo", "--json"], env=wired_env, text=True))
         assert st2["running"] is True and any(s["tag"] == "pre-e2e" for s in st2["snapshots"]), st2
 
+        # snapshotFailureRecovery: replacement failure must keep both the tag and the live cabin.
+        rejected = subprocess.run([bin_path,'snapshot','demo','pre-e2e'], env={**wired_env,'FAIL_CLONE':'1'}, capture_output=True, timeout=20)
+        assert rejected.returncode != 0
+        recovered = json.loads(subprocess.check_output([bin_path,'status','demo','--json'], env=wired_env, timeout=5))
+        assert recovered['running'] and recovered['snapshots'] == st2['snapshots']
+        assert st2['snapshots'][0]['vm_name'] in json.loads(pathlib.Path(state_file).read_text())['vms']
+
         # 4. 模拟运行期代理变化/中断：exec 熔断且给出脱困指令，但只读 check 仍可用并报告 warn
         with open(guard_file, "w", encoding="utf-8") as f:
             json.dump({"cabin": "demo", "recorded_at": 1, "had_active_proxy": True, "proxy": {"host": "127.0.0.1", "port": 1}, "system_proxy_enabled": True, "detected_clients": ["FlClashCore"]}, f)
+        blocked_snapshot = subprocess.run([bin_path,'snapshot','demo','pre-e2e'], env=wired_env, capture_output=True, timeout=10)
+        assert blocked_snapshot.returncode != 0 and json.loads(pathlib.Path(guard_file).read_text())['proxy']['port'] == 1
+        assert json.loads(pathlib.Path(state_file).read_text())['vms']['cabin-demo']['running']
         blocked_exec = subprocess.run([bin_path, "exec", "demo", "--", "echo", "nope"], env=wired_env, capture_output=True, text=True)
         assert blocked_exec.returncode != 0, blocked_exec.stdout
         assert "--refresh-cabin demo" in blocked_exec.stderr and "--ack-proxy-change" in blocked_exec.stderr, blocked_exec.stderr

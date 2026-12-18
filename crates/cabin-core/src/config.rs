@@ -326,6 +326,29 @@ impl Registry {
         paths.ensure_dirs()?;
         atomic_write_json(&paths.registry_file(), self)
     }
+
+    // Legacy snapshot names could also be legal cabin names, or refer to two
+    // different (cabin, tag) pairs. Never mutate storage with ambiguous owners.
+    pub(crate) fn storage_record(&self, name: &str) -> Result<&CabinRecord> {
+        validate_name(name)?;
+        let rec = self.cabins.get(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
+        let unique = |vm: &str| self.cabins.values().flat_map(|c| {
+            std::iter::once(&c.vm_name).chain(c.snapshots.iter().map(|s| &s.vm_name))
+        }).filter(|n| n.eq_ignore_ascii_case(vm)).count() == 1;
+        if rec.name != name || rec.vm_name != cabin_vm_name(name) || !unique(&rec.vm_name) {
+            return Err(CabinError::InvalidArgument("计算舱磁盘归属不明确，未修改磁盘。".into()));
+        }
+        for snap in &rec.snapshots {
+            validate_name(&snap.tag)?;
+            let legacy = snapshot_vm_name(&rec.name, &snap.tag);
+            let versioned = snap.vm_name.strip_prefix(&legacy).and_then(|s| s.strip_prefix('.'))
+                .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+            if !(snap.vm_name == legacy || versioned) || !unique(&snap.vm_name) {
+                return Err(CabinError::InvalidArgument("快照磁盘归属不明确，未修改磁盘。请先核对计算舱与快照记录。".into()));
+            }
+        }
+        Ok(rec)
+    }
 }
 
 pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {

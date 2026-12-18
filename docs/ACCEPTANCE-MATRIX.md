@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`145` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`147` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -159,3 +159,5 @@
 | REQ-143 | 初次使用 | 从签名安装盘应用同步的 CLI 在新建真实计算舱上启动内置接管引擎，核对运行文件、隔离及联网恢复 | `scripts/package-macos.sh` | `scripts/test-cold-start.sh::bundledBoot` | live | covered |
 | REQ-144 | 版本交付 | 从已签名的应用重封安装盘，仅签磁盘；挂载后与源应用、内置引擎和两份命令行逐文件比对，正式封盘拒绝未装订应用 | `scripts/seal-macos-dmg.sh` | `scripts/test-release-dmg.sh::sealedPayload` | live | covered |
 | REQ-145 | 窗口模式 | 签名应用在没有独立引擎的临时配置中直接提供接管，不再要求选择启动方式；取消风险确认不会启动计算舱 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/test_ui_smoke.sh::bundledDesktop` | live | covered |
+| REQ-146 | 生命周期 | 真实 Tart 隔离磁盘：同名不同舱、旧记录冲突、快照替换失败、空校验、注册表写入失败、回滚改名失败或假成功均保护原盘，重试与清理可核验 | `crates/cabin-core/src/manager.rs` | `scripts/test-snapshot-storage.sh::snapshotStorage` | live | covered |
+| REQ-147 | 生命周期 | 运行中快照替换失败仍恢复原舱并保留原快照；代理中断不短停、不覆盖基线 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::snapshotFailureRecovery` | integration | covered |

@@ -9,6 +9,7 @@
 | 门禁层级 | 命令 | 耗时 | 适用时机 | 覆盖范围 |
 |---------|------|------|---------|---------|
 | **Tier 1 · 快速全量门禁** | `./scripts/verify.sh` | 分钟级 | 每次 commit / push（pre-push hook 强制） | 静态红线、Clippy 零警告、Rust 单测、前端逻辑单测、TS/Vite/Storybook 构建、全状态 DOM 几何防裁切审计、CLI 沙箱集成测试、MCP 契约测试、RTM 棘轮门禁 |
+| **Tier 2 · 快照与回滚** | `bash scripts/test-snapshot-storage.sh /绝对路径/cabin /绝对路径/已停止的测试底座目录` | 秒级 | 快照、回滚或磁盘归属变更后 | 独立 HOME、注册表和 Tart 库。只复制测试底座的配置和 NVRAM，使用临时稀疏盘核验真实克隆、改名失败与恢复、旧快照兼容和同名保护。不启动虚拟机。若实际回滚时连恢复改名也失败，按报错中的 `.before-` 名称核对原盘，禁止直接删除或重建同名舱。 |
 | **Tier 2 · 新舱冷启动** | `bash scripts/test-cold-start.sh /绝对路径/cabin 测试镜像 /已授权密钥 --allow-cold-boot [--bundled 或本机签名候选引擎绝对路径]` | 分钟级 | 启动、SSH 或网络变更后 | 仅在无运行舱且已授权时执行。要求带 Guest Agent 的本机测试底座和已授权的 admin。临时 HOME 和注册表，共用真实 Tart 库，创建并回收独立克隆，不切舱、不录屏。安装盘验收传入应用内 `Contents/Helpers/cabin` 和 `--bundled`，将应用和同步 CLI 复制到临时 HOME，核对 VM 进程实际使用应用内引擎且没有独立安装目录。此场景需本机有健康代理，注入一次只读端口检查中断，再对临时舱拒绝一次转发，确认不下发设置并实测重新联网。不能替代首次授权或完整镜像下载验收。 |
 | **Tier 2 · 免截图连续性** | `python3 scripts/test-mcp-continuity.py "$HOME/.local/bin/cabin" <运行中的舱名>` | ~55s | 调整 SSH、超时、执行与审计后 | 独立 MCP 连接先执行限时 sleep，随后连续 13 次核对返回值、失败记录、实例、网络和预览版本；不启停或切换计算舱，不申请录屏权限。 |
 | **Tier 2 · 实机通信门禁** | `./scripts/verify.sh --live [cabin]` | 含 Tier 1 | 改动 SSH / 网络 / MCP 视觉 / 审计流后 | SSH ControlMaster 复用延迟 (<250ms)、命令超时熔断 (exit 124)、外网连通性与代理状态、MCP `cabin_screenshot` JPEG 图像契约、审计事件端到端落盘回读 |

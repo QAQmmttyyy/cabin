@@ -858,7 +858,9 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         let vms = self.tart.list()?;
         let base_image = resolve_base_image(&vms, req.base_image.as_deref(), &bp.preferred_bases)?;
         let vm_name = cabin_vm_name(&req.name);
-        if vms.iter().any(|v| v.name.eq_ignore_ascii_case(&vm_name)) {
+        if vms.iter().any(|v| v.name.eq_ignore_ascii_case(&vm_name))
+            || reg.cabins.values().flat_map(|c| &c.snapshots).any(|s| s.vm_name.eq_ignore_ascii_case(&vm_name))
+        {
             return Err(CabinError::AlreadyExists(req.name));
         }
 
@@ -1471,37 +1473,52 @@ pub fn record_activity(
         self.lifecycle_status(name)
     }
 
+    // A dot keeps temporary and versioned VM names outside the cabin namespace.
+    fn storage_id() -> Result<String> {
+        use std::io::Read;
+        let mut bytes = [0; 16];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+    }
+
+    fn verify_clone(&self, vm: &str, cpu: u32, memory_mb: u32) -> Result<()> {
+        let info = self.tart.get(vm)?;
+        if info.running || info.cpu != cpu || info.memory_mb != memory_mb || cpu == 0 || memory_mb == 0 {
+            return Err(CabinError::InvalidArgument("磁盘副本未通过校验，未删除原盘。".into()));
+        }
+        Ok(())
+    }
+
+    fn discard_clone(&self, name: &str, vm: &str) {
+        if self.tart.delete(vm).is_err() {
+            self.record_activity("core", "storage_cleanup", Some(name), false, 0,
+                format!("未能清理磁盘 {vm}，请核对后处理。"));
+        }
+    }
+
     /// 秒级 APFS 快照（若正在运行先短停确保文件系统一致性，再按原状态恢复）
     pub fn snapshot(&self, name: &str, tag: &str, note: Option<String>) -> Result<SnapshotRecord> {
         validate_name(tag)?;
         let (writer, mut reg) = Registry::for_update(&self.paths)?;
-        let rec = reg
-            .cabins
-            .get(name)
-            .cloned()
-            .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
-
-        let snap_vm = snapshot_vm_name(name, tag);
-        if self.tart.exists(&snap_vm)? {
-            self.tart.delete(&snap_vm)?;
-        }
-
-        let was_running = self
-            .tart
-            .get(&rec.vm_name)
-            .map(|i| i.running)
-            .unwrap_or(false);
+        let rec = reg.storage_record(name)?.clone();
+        let previous = rec.snapshots.iter().find(|s| s.tag == tag);
+        let snap_vm = format!("{}.{}", snapshot_vm_name(name, tag), Self::storage_id()?);
+        let source = self.tart.get(&rec.vm_name)?;
         let mut previous_mode = crate::tart_window::running(&rec.vm_name).map(|(_, m)| m);
-        if was_running {
+        if source.running {
+            self.verify_cabin_proxy_guard(name, "restart")?;
             // A snapshot should never steal focus, even if the original start used --native.
             if self.checked_runner(&rec)?.is_some() {
                 if let Some(mode) = &mut previous_mode { mode.native = false; }
             }
             self.tart.stop(&rec.vm_name)?;
             thread::sleep(Duration::from_secs(1));
+            if self.tart.get(&rec.vm_name)?.running {
+                return Err(CabinError::InvalidArgument("尚未确认计算舱停止，未创建快照。".into()));
+            }
+            stop_proxy_tunnel(&self.paths, name);
+            close_control_master(&self.paths.ssh_control_socket(name));
         }
-
-        self.tart.clone_vm(&rec.vm_name, &snap_vm)?;
 
         let snap = SnapshotRecord {
             tag: tag.to_string(),
@@ -1509,37 +1526,43 @@ pub fn record_activity(
             created_at: now_unix(),
             note,
         };
-        if let Some(entry) = reg.cabins.get_mut(name) {
-            entry.snapshots.retain(|s| s.tag != tag);
-            entry.snapshots.push(snap.clone());
-        }
-        reg.save(&self.paths)?;
+        // Publish through the registry only after the new clone is readable.
+        // A failed clone or registry write leaves the previous tag usable.
+        let saved = self.tart.clone_vm(&rec.vm_name, &snap.vm_name).and_then(|()| {
+            let result = self.verify_clone(&snap.vm_name, source.cpu, source.memory_mb).and_then(|()| {
+                if let Some(entry) = reg.cabins.get_mut(name) {
+                    entry.snapshots.retain(|s| s.tag != tag);
+                    entry.snapshots.push(snap.clone());
+                }
+                reg.save(&self.paths)
+            });
+            if result.is_err() {
+                self.discard_clone(name, &snap.vm_name);
+            } else if let Some(old) = previous {
+                self.discard_clone(name, &old.vm_name);
+            }
+            result
+        });
         drop(writer);
 
-        if was_running {
-            // Restore the live mode, never apply pending sharing changes via a snapshot.
-            let _ = self.start_with_mode(
-                name,
-                false,
-                60,
-                StartProxyGuardOptions {
-                    allow_risky_start: true,
-                },
-                previous_mode,
-            )?;
+        if source.running {
+            // A snapshot is not consent to bypass the startup proxy guard.
+            let resumed = self.verify_cabin_proxy_guard(name, "restart").and_then(|()| {
+                self.start_with_mode(name, false, 60, StartProxyGuardOptions::default(), previous_mode)
+            });
+            if let Err(err) = resumed {
+                let outcome = if saved.is_ok() { "快照已保存" } else { "快照未保存" };
+                return Err(CabinError::InvalidArgument(format!("{outcome}，未确认计算舱已恢复。请检查运行状态：{err}")));
+            }
         }
+        saved?;
         Ok(snap)
     }
 
     /// 秒级回滚到指定快照（先克隆校验再切换，绝不裸删原舱）
     pub fn rollback(&self, name: &str, tag: &str) -> Result<CabinStatus> {
         let (_writer, mut reg) = Registry::for_update(&self.paths)?;
-        let rec = reg
-            .cabins
-            .get(name)
-            .cloned()
-            .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
-
+        let rec = reg.storage_record(name)?.clone();
         let snap = rec
             .snapshots
             .iter()
@@ -1554,42 +1577,48 @@ pub fn record_activity(
             ));
         }
 
-        if self
-            .tart
-            .get(&rec.vm_name)
-            .map(|i| i.running)
-            .unwrap_or(false)
-        {
-            self.tart.stop(&rec.vm_name)?;
-            thread::sleep(Duration::from_secs(1));
-        }
-        stop_proxy_tunnel(&self.paths, name);
-        clear_proxy_baseline(&self.paths, name);
-        close_control_master(&self.paths.ssh_control_socket(name));
-
-        let tmp_vm = format!("{}-rollback-{}", rec.vm_name, now_unix());
+        let id = Self::storage_id()?;
+        let tmp_vm = format!("{}.rollback-{id}", rec.vm_name);
+        let backup = format!("{}.before-{id}", rec.vm_name);
         self.tart.clone_vm(&snap.vm_name, &tmp_vm)?;
-        self.tart.set_resources(&tmp_vm, rec.cpu, rec.memory_mb)?;
-
-        if self.tart.exists(&rec.vm_name)? {
-            self.tart.delete(&rec.vm_name)?;
+        let switch = (|| -> Result<()> {
+            self.tart.set_resources(&tmp_vm, rec.cpu, rec.memory_mb)?;
+            self.verify_clone(&tmp_vm, rec.cpu, rec.memory_mb)?;
+            if self.tart.get(&rec.vm_name)?.running {
+                self.tart.stop(&rec.vm_name)?;
+                thread::sleep(Duration::from_secs(1));
+            }
+            stop_proxy_tunnel(&self.paths, name);
+            clear_proxy_baseline(&self.paths, name);
+            close_control_master(&self.paths.ssh_control_socket(name));
+            if let Some(entry) = reg.cabins.get_mut(name) { entry.daemon_pid = None; }
+            reg.save(&self.paths)?;
+            self.tart.rename(&rec.vm_name, &backup)?;
+            let promoted = self.tart.rename(&tmp_vm, &rec.vm_name)
+                .and_then(|()| self.verify_clone(&rec.vm_name, rec.cpu, rec.memory_mb));
+            if let Err(err) = promoted {
+                // Tart refuses to overwrite a destination. On an ambiguous result
+                // keep both disks rather than guessing which one to remove.
+                if self.tart.rename(&backup, &rec.vm_name).and_then(|()| self.tart.get(&rec.vm_name)).is_err() {
+                    return Err(CabinError::InvalidArgument(format!("回滚未完成，原盘保留在 {backup}。请勿重建同名舱，先核对磁盘。")));
+                }
+                return Err(err);
+            }
+            Ok(())
+        })();
+        if let Err(err) = switch {
+            self.discard_clone(name, &tmp_vm);
+            return Err(err);
         }
-        self.tart.rename(&tmp_vm, &rec.vm_name)?;
-
-        if let Some(entry) = reg.cabins.get_mut(name) {
-            entry.daemon_pid = None;
-        }
-        reg.save(&self.paths)?;
+        self.discard_clone(name, &backup);
         self.lifecycle_status(name)
     }
 
     pub fn delete(&self, name: &str) -> Result<()> {
         let _guard = self.lock_preview(name)?;
         let (_writer, mut reg) = Registry::for_update(&self.paths)?;
-        let rec = reg
-            .cabins
-            .remove(name)
-            .ok_or_else(|| CabinError::NotFound(name.to_string()))?;
+        let rec = reg.storage_record(name)?.clone();
+        reg.cabins.remove(name);
         if self
             .tart
             .get(&rec.vm_name)

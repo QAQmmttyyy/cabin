@@ -192,7 +192,12 @@ impl TartDriver {
     }
 
     fn run_capture(&self, args: &[&str]) -> Result<String> {
-        let out = Command::new(&self.bin).args(args).output().map_err(|e| {
+        let mut command = Command::new(&self.bin);
+        if args.first() == Some(&"clone") {
+            // A failed clone must never reclaim other local VMs or snapshots.
+            command.env("TART_NO_AUTO_PRUNE", "1");
+        }
+        let out = command.args(args).output().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 CabinError::BinaryNotFound(self.bin.display().to_string())
             } else {
