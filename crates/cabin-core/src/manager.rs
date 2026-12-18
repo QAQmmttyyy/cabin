@@ -1662,8 +1662,18 @@ pub fn record_activity(
         Ok(dest)
     }
 
-    /// 确保舱内 ARD / VNC (5900) 已激活并返回内嵌直连所需信息 (ip, user, password)
+    /// Viewing a screen is not consent to grant remote management privileges.
     pub fn ensure_remote_desktop(&self, name: &str) -> Result<(String, String, String)> {
+        self.remote_desktop_checked(name, None)
+    }
+
+    pub fn remote_desktop_checked(&self, name: &str, expected: Option<(&str, Option<i32>, &str)>) -> Result<(String, String, String)> {
+        let changed = || CabinError::InvalidArgument("计算舱或连接地址已变化，请刷新后重试。".into());
+        let before = self.lifecycle_status(name)?;
+        if !before.running { return Err(CabinError::NotRunning(name.into())); }
+        if expected.is_some_and(|(id, pid, ip)| id != before.instance_key || pid != before.running_pid || Some(ip) != before.ip.as_deref()) {
+            return Err(changed());
+        }
         let reg = Registry::load(&self.paths)?;
         let rec = reg
             .cabins
@@ -1673,6 +1683,7 @@ pub fn record_activity(
             return Err(CabinError::NotRunning(name.to_string()));
         };
 
+        if self.instance_key(rec) != before.instance_key || before.ip.as_ref() != Some(&ip) { return Err(changed()); }
         // A reachable VNC port alone does not identify the guest. Check SSH
         // before handing the address or an auto-login credential to a viewer.
         let target = self.target_at(rec, ip.clone(), false)?;
@@ -1680,16 +1691,11 @@ pub fn record_activity(
             return Err(CabinError::InvalidArgument("暂时无法登录计算舱，未连接屏幕共享。请检查远程登录和公钥授权。".into()));
         }
         if !probe_rfb_banner(&ip, Duration::from_secs(2)) {
-            let activate = "sudo -S /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -activate -configure -access -on -privs -all -restart -agent >/dev/null 2>&1 || true";
-            target.exec_with_password(activate, &rec.vnc_password)?;
-            for _ in 0..8 {
-                if probe_rfb_banner(&ip, Duration::from_secs(2)) {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(500));
-            }
+            return Err(CabinError::InvalidArgument("暂时无法连接。若尚未开启屏幕共享，请在计算舱的「系统设置 → 通用 → 共享」中开启，再重试。".into()));
         }
-
+        let after = self.lifecycle_status(name)?;
+        if !after.running || before.instance_key != after.instance_key || before.running_pid != after.running_pid
+            || after.ip.as_ref() != Some(&ip) || after.ssh_user != rec.ssh_user { return Err(changed()); }
         Ok((ip, rec.ssh_user.clone(), rec.vnc_password.clone()))
     }
 

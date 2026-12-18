@@ -38,7 +38,7 @@ struct StateChangePayload {
     failed_previews: std::collections::HashSet<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Serialize)]
 struct EmbeddedVncSession {
     ws_url: String,
     username: String,
@@ -331,18 +331,15 @@ async fn read_screen_password(name: String, instance: String) -> Result<String, 
 
 #[tauri::command]
 async fn open_embedded_vnc(
-    name: String,
+    name: String, instance: String, running_pid: Option<i32>, address: String, request: u32,
     pool: State<'_, VncProxyPool>,
 ) -> Result<EmbeddedVncSession, String> {
-    let name_clone = name.clone();
+    let cancel = pool.begin(request);
     let (ip, username, password) = run_blocking(move || {
-        let mgr = open_manager()?;
-        mgr.ensure_remote_desktop(&name_clone)
+        open_manager()?.remote_desktop_checked(&name, Some((&instance, running_pid, &address)))
             .map_err(|e| e.to_string())
-    })
-    .await?;
-
-    let ws_url = pool.ensure_proxy(&name, &ip).await?;
+    }).await?;
+    let ws_url = vnc_proxy::open(format!("{ip}:5900"), cancel).await?;
     Ok(EmbeddedVncSession {
         ws_url,
         username,
@@ -352,8 +349,8 @@ async fn open_embedded_vnc(
 }
 
 #[tauri::command]
-async fn close_embedded_vnc(name: String, pool: State<'_, VncProxyPool>) -> Result<(), String> {
-    pool.close_proxy(&name);
+async fn close_embedded_vnc(request: u32, pool: State<'_, VncProxyPool>) -> Result<(), String> {
+    pool.close(Some(request));
     Ok(())
 }
 
@@ -1030,6 +1027,8 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();
+                    window.state::<VncProxyPool>().close(None);
+                    let _ = window.emit("cabin:state-changed", StateChangePayload { reason: "window-hidden".into(), ..Default::default() });
                     let _ = window.hide();
                 }
             }
