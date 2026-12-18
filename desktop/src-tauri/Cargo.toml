@@ -3,6 +3,7 @@ name = "cabin-desktop"
 version = "0.2.1"
 description = "Cabin — AI Agent 独立计算舱总控台"
 authors = ["cabin"]
+license = "MIT"
 edition = "2021"
 
 [lib]

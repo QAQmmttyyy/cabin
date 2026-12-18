@@ -56,11 +56,15 @@ cabin --version
 
 ```bash
 # 安装 Rust CLI（cabin）
-cargo install --path crates/cabin-cli
+cargo install --locked --path crates/cabin-cli
 
 # 可选：构建 macOS 桌面应用（Cabin.app）
-cd desktop && npm install && npm run tauri build
+cd desktop && npm ci && npm run tauri build -- --bundles app -- --locked
 ```
+
+## 开源许可
+
+Cabin 自有代码采用 [MIT 许可](LICENSE)。第三方代码按各自许可提供。标准安装盘不含 Tart、增强引擎或 macOS 镜像。可选引擎使用的 Tart 2.43.0 及其衍生部分适用 [FSL-1.1-ALv2](runtime/tart/LICENSE)，不因 Cabin 采用 MIT 而改为 MIT。该许可允许非商业再分发，须附许可文本或链接并保留版权声明；限制的是许可中定义的商业竞争用途。详见[引擎说明](runtime/tart/README.md)。
 
 ## 快速开始
 

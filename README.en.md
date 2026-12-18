@@ -54,13 +54,17 @@ Build prerequisites: Apple Silicon Mac (macOS 13+), [Tart](https://tart.run/) (`
 
 ```bash
 # Install the Rust CLI (`cabin`)
-cargo install --path crates/cabin-cli
+cargo install --locked --path crates/cabin-cli
 
 # Optional: build the macOS desktop app (`Cabin.app`)
-cd desktop && npm install && npm run tauri build
+cd desktop && npm ci && npm run tauri build -- --bundles app -- --locked
 ```
 
 For on-demand takeover, install the [independent window runtime](runtime/tart/README.md). With `detachable:true`, closing the VM window leaves the guest running. `window_runtime` describes the next boot only. On legacy runners, minimize instead of closing and use explicit `--vnc` for headless guests.
+
+## License
+
+Cabin’s original code is [MIT licensed](LICENSE). Third-party code retains its own terms. The standard disk image does not include Tart, the enhanced runtime or a macOS image. Tart 2.43.0 and derivative portions of the optional runtime remain under [FSL-1.1-ALv2](runtime/tart/LICENSE), not MIT. Non-commercial redistribution is permitted with a copy of or link to the terms and all copyright notices retained. The restriction concerns commercial competing uses as defined in that license. See the [runtime notes](runtime/tart/README.md).
 
 ## Quick Start
 
