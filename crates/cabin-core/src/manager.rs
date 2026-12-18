@@ -1199,10 +1199,30 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
         drop(writer);
         if wait_ssh_secs > 0 {
-            self.wait_ready(&rec, Duration::from_secs(wait_ssh_secs), baseline.as_ref())?;
+            let owner = self.instance_key(&rec);
+            let started = Instant::now();
+            let budget = Duration::from_secs(wait_ssh_secs);
+            let ip = self.wait_ready(&rec, budget, baseline.as_ref())?;
             self.verify_baseline_now(name, baseline.as_ref(), "post-start")?;
-            // 启动就绪后自动自愈/同步宿主机外网（Google/GitHub 与宿主机一致）
-            let _ = self.ensure_network(name);
+            // Only the read-only probe can return unknown. Never replay a sync, a
+            // guest command or a failed identity check. Share the original boot budget.
+            let network = self.ensure_network(name);
+            if !reuse && network.is_ok_and(|state| state.mode == "unknown")
+                && budget.saturating_sub(started.elapsed()) > Duration::from_secs(1)
+            {
+                thread::sleep(Duration::from_secs(1));
+                let remaining = budget.saturating_sub(started.elapsed());
+                let ready_ip = self.wait_ready(&rec, remaining, baseline.as_ref())?;
+                let current = Registry::load(&self.paths)?;
+                if ready_ip != ip || !current.cabins.get(name).is_some_and(|c| {
+                    self.instance_key(c) == owner && c.daemon_pid == reg.cabins[name].daemon_pid
+                        && c.ssh_user == rec.ssh_user && c.ssh_key == rec.ssh_key
+                }) {
+                    return Err(CabinError::Login("计算舱或连接设置已变化，未重试网络检查。请刷新状态。"));
+                }
+                self.verify_baseline_now(name, baseline.as_ref(), "post-start")?;
+                let _ = self.ensure_network(name);
+            }
             self.verify_baseline_now(name, baseline.as_ref(), "post-net-sync")?;
         }
         self.lifecycle_status(name)

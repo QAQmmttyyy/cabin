@@ -151,6 +151,10 @@ if "sw_vers -productVersion" in cmd:
     print("OS=15.4\\nGOOGLE=ok\\nVNC=ok\\nGIT=2.47.0\\nNODE=v22.0.0\\nRUST=1.85.0\\nPI=1.0.0\\nAUDIO_CTL=ok\\nBLACKHOLE=ok")
 elif "nc -z -w 1 127.0.0.1" in cmd and "echo OK" in cmd:
     if probe == 'ssh': sys.exit(255)
+    if probe == 'boot':
+        samples = pathlib.Path(os.environ['CABIN_HOME'])/'boot-port'
+        with samples.open('a') as f: f.write('p')
+        if samples.read_text() == 'p': sys.exit(255)
     print("OK")
 elif "curl -sI" in cmd:
     if probe == 'dns': sys.exit(6)
@@ -279,6 +283,17 @@ else:
             with open(os.path.join(tmp, 'logs', 'demo-proxy-guard.json')) as f:
                 base = json.load(f)
             assert base['had_active_proxy'] and base['proxy']['port']==listener.port, base
+
+            # coldPortRecovery: a successful login can precede a transient SSH failure.
+            restarted = send_batch(cabin_bin, tmp, [json.dumps({
+                'jsonrpc':'2.0', 'id':i, 'method':'tools/call',
+                'params':{'name':tool, 'arguments':args},
+            }) for i, tool, args in [(1,'cabin_stop',{'name':'demo'}), (2,'cabin_start',{'name':'demo','wait_secs':5})]],
+                {**extra_env, 'QA_NETWORK':'boot'})
+            assert len(restarted)==2 and all('isError' not in r['result'] for r in restarted)
+            with open(os.path.join(tmp, 'boot-port')) as f:
+                assert f.read() == 'pp', 'coldPortRecovery: first SSH failure skipped a read-only retry'
+            assert not os.path.exists(os.path.join(tmp, 'unwanted-rebuild'))
 
             # defaultNoSwitch: the ordinary start tool must not stop another project's VM.
             quota = send_batch(cabin_bin, tmp, [json.dumps({
