@@ -1142,7 +1142,7 @@ export function App() {
               setConfirmDialog({
                 title: `回滚到快照 "${tag}"`,
                 description: `计算舱 "${activeCabin.name}" 当前磁盘状态将被替换为快照 "${tag}" 时的状态。`,
-                detail: "Cabin 采用先克隆校验再切换机制，不会破坏该快照本身。",
+                detail: "请先导出要保留的文件。回滚会中断任务，快照后的磁盘改动将丢失。快照本身保留，计算舱保持停止。",
                 confirmLabel: "确认回滚",
                 danger: true,
                 onConfirm: () => {
@@ -1150,7 +1150,7 @@ export function App() {
                   setConfirmDialog(null);
                   void runAction(`rb-${tag}`, async () => {
                     await invoke("rollback_cabin", { name: target, tag });
-                    notify("ok", `已回滚到快照 "${tag}"`);
+                    notify("ok", `已回滚到快照 "${tag}"，计算舱已停止。需要继续工作时请重新启动。`);
                   });
                 },
               })

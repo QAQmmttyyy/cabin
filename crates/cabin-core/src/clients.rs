@@ -143,7 +143,7 @@ pub fn detect_mcp_clients() -> Result<Vec<McpClientStatus>> {
             configured: json_has_cabin_mcp(&claude_code_cfg),
             config_path: claude_code_cfg.to_string_lossy().to_string(),
             supports_auto_config: true,
-            detail: "通过 stdio MCP 接入全部计算舱工具、桌面视觉截屏与资源订阅".into(),
+            detail: "通过 stdio MCP 接入全部计算舱工具、桌面视觉截屏与资源读取".into(),
         },
         McpClientStatus {
             id: "cursor".into(),

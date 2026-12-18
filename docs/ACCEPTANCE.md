@@ -25,6 +25,8 @@
 
 ### 生成本地标准候选安装盘（维护者）
 
+最后一次产品修改后，再按新用户顺序对照中英文 README、截图、安装/升级/回退、CLI 帮助、MCP 工具和两个工作流、Skill、桌面提示、架构、依赖、许可、相关项目指南和发布说明。第 8 关 `check_release_guides` 通过实际 CLI 与 MCP 检查版本、双语附件路径、相对链接、示例顺序、工具和资源清单、接入配置与示例计数。界面变化须从当前 Storybook 重截对应示例，核对真实文案和控件。发布后还要匿名回读线上 README、图片与附件，对照发行提交和最终 SHA；离线检查不代表线上已更新。
+
 在独立的 `git archive` 导出目录中，先按 README 用 `--locked` 构建 CLI (`cargo build --locked --release --bin cabin`) 和桌面包。设置 `RUSTFLAGS` 将主目录和导出目录（含真实物理路径）映射到 `/build` 和 `/src`。从相同源码以 `scripts/package-runtime.sh` 制备签名引擎，解压到独立目录后运行 `bash scripts/package-macos.sh /绝对路径/新输出目录 /绝对路径/CabinRuntime.app`。安装盘只交付一份内置引擎，核对嵌套及外层签名、许可、拒绝损坏副本。脚本对两套锁文件读取 macOS 依赖，生成许可及源码链接，使用维护者 Developer ID 依次签名 CLI、应用、安装盘，不改本机安装、不提交 Apple、不上传。依赖工作区缺少正文的例外：objc2 系列用[上游工作区声明](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md)；alloc-stdlib 0.3.0 使用与 [上游许可](https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE) 相同的同仓库 alloc-no-stdlib 3.0.0 正文。升级依赖时重核。
 
 ### 正式封盘（仅获发布授权后）

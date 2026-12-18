@@ -37,8 +37,8 @@ fn print_help() {
                [--allow-proxy-risk] [--native [--share-audio] [--share-clipboard]]
                                            --native 启动并接管；默认隔离声音和剪贴板，共享仅本次，音频含输入和输出
   stop <name>                              优雅停止计算舱，释放宿主机内存
-  snapshot <name> <tag> [--note TEXT]      创建秒级 APFS 写时复制快照
-  rollback <name> <tag>                    秒级回滚到指定快照
+  snapshot <name> <tag> [--note TEXT]      创建 APFS 快照；运行中会短暂停机并尝试重启，请先保存工作
+  rollback <name> <tag>                    用快照替换当前磁盘，完成后保持停止；请先导出所需文件
   exec <name> [-A|--forward-agent]         在舱内执行 shell 命令
               [--ack-proxy-change] -- CMD
   dispatch <name> <prompt>                 向舱内 Agent（默认 pi -p）派发任务
@@ -551,7 +551,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
             if as_json {
                 print_json(&st)?;
             } else {
-                println!("✅ 计算舱 '{}' 已秒级回滚到快照 '{}'", st.name, tag);
+                println!("✅ 计算舱 '{}' 已回滚到快照 '{}'，保持停止。需要继续工作时请重新启动。", st.name, tag);
             }
         }
         "exec" => {

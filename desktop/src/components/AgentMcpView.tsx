@@ -72,7 +72,7 @@ export function AgentMcpView({
           <div className="topbar-meta">
             <span>本地 stdio MCP Server（本机直连、无需联网下载）</span>
             <span>·</span>
-            <span>标准工具、视觉截屏、资源订阅与 Agent Skill</span>
+            <span>标准工具、视觉截屏、资源读取与 Agent Skill</span>
           </div>
         </div>
         <div className="topbar-actions">

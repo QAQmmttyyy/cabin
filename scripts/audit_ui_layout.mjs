@@ -403,6 +403,19 @@ async function auditManualPreview(cdp) {
       await new Promise(r => setTimeout(r, 250));
     }
   };
+  // snapshotGuidance: use the real workspace and rollback sheet without changing a guest.
+  await step(`guest.snapshots = [{tag:'before-refactor', created_at:10}]; syncCabin({})`);
+  await step(`window.tabByText = text => [...document.querySelectorAll('button')].find(b=>b.innerText.startsWith(text)); tabByText('快照').click()`);
+  assert.ok(await run(`document.body.innerText.includes('短暂停机') && document.body.innerText.includes('同名快照')`));
+  for (const width of [1180, 880]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height:700, deviceScaleFactor:2, mobile:false});
+    await step(`tabByText('回滚到此快照').click()`);
+    assert.ok(await run(`document.activeElement.innerText==='取消' && document.querySelector('[role=alertdialog]').innerText.includes('保持停止')`));
+    assert.deepEqual(await run(`(${auditModalSurface})()`), []);
+    await step(`tabByText('取消').click()`);
+    assert.ok(await run(`!calls.includes('rollback_cabin') && !calls.includes('snapshot_cabin')`));
+  }
+  await step(`tabByText('概览').click()`);
   // screenPasswordOnDemand: no credential in ordinary status, refresh or connection notifications.
   assert.equal(await run(`calls.includes('read_screen_password')`), false);
   await step(`document.querySelector('[aria-label="显示密码"]').click()`);

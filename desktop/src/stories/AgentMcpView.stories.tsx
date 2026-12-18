@@ -10,6 +10,8 @@ import {
   MOCK_SKILL_TARGETS,
 } from "./fixtures";
 
+const success = `MCP 通信正常（${MOCK_MCP_PROBE_OK.protocol_version} · ${MOCK_MCP_PROBE_OK.tool_count} 工具 · ${MOCK_MCP_PROBE_OK.latency_ms}ms）`;
+
 function McpFrame(props: AgentMcpViewProps) {
   const [clients, setClients] = useState(props.clients);
   const [skills, setSkills] = useState(props.skillTargets);
@@ -23,8 +25,8 @@ function McpFrame(props: AgentMcpViewProps) {
         nav={{ kind: "mcp" }}
         busy={false}
         configuredClientsCount={clients.filter((c) => c.configured).length}
-        envOkCount={8}
-        envTotal={8}
+        envOkCount={9}
+        envTotal={9}
         activeCount={1}
         maxActive={1}
         hostMemoryGb={16}
@@ -45,7 +47,7 @@ function McpFrame(props: AgentMcpViewProps) {
             setProbe(MOCK_MCP_PROBE_OK);
             setBanner({
               kind: "ok",
-              text: "MCP 通信正常（2025-03-26 · 17 工具 · 68ms）",
+              text: success,
             });
           }}
           onToggleClient={(target) => {
@@ -117,7 +119,7 @@ export const 首次安装命令行: Story = {
 export const 握手已通过_生产态: Story = {
   args: {
     probe: MOCK_MCP_PROBE_OK,
-    banner: { kind: "ok", text: "MCP 通信正常（2025-03-26 · 17 工具 · 68ms）" },
+    banner: { kind: "ok", text: success },
   },
 };
 

@@ -98,7 +98,7 @@ export function buildAgentSetupPrompt(cabinBin: string): string {
       2
     ),
     "```",
-    `2. 完整执行版本检查和安装命令：\`${skillInstallCommand(cabinBin)}\`。若失败请停止，升级 CLI 并重启 MCP，或在新版 Cabin 桌面端一键安装 Skill。截图只读取本次成功响应的 preview_path。`,
+    `2. 先备份定制指南，安装会覆盖已有指南。完整执行版本检查和安装命令：\`${skillInstallCommand(cabinBin)}\`。若失败请停止，升级 CLI 并重启 MCP，或在新版 Cabin 桌面端一键安装 Skill。截图只读取本次成功响应的 preview_path。`,
     `3. 执行 \`${cabinBin} doctor\` 或调用 MCP 工具 \`cabin_doctor\` / \`cabin_list\` 验证通信畅通，并向我汇报当前可用的隔离计算舱状态。`,
   ].join("\n");
 }
@@ -107,7 +107,7 @@ export function buildAgentSetupPrompt(cabinBin: string): string {
 export function buildSkillSetupPrompt(cabinBin: string): string {
   return [
     "请为当前环境安装并启用本机的 Cabin Agent Skill：",
-    `1. 完整执行版本检查和安装命令：\`${skillInstallCommand(cabinBin)}\`（如需自定义目录，可追加 \`--dir <你的技能目录>/cabin\`）。`,
+    `1. 先备份定制指南，安装会覆盖已有指南。完整执行版本检查和安装命令：\`${skillInstallCommand(cabinBin)}\`（如需自定义目录，可追加 \`--dir <你的技能目录>/cabin\`）。`,
     "2. 若失败请停止，升级 CLI 并重启 MCP，或在新版 Cabin 桌面端一键安装 SKILL.md。截图只读取本次成功响应的 preview_path。",
     "3. 今后当我要求「建隔离舱」「在隔离环境跑测试」「别抢我鼠标/音频」「快照回滚」时，优先按该 Skill 调用 Cabin MCP 或 CLI 完成。",
   ].join("\n");

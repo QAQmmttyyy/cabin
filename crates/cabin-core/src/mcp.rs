@@ -218,7 +218,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "cabin_snapshot",
-            "description": "为计算舱创建秒级 APFS 写时复制快照，用于高风险操作前的安全存档点。",
+            "description": "创建 APFS 快照，同名会替换旧快照。运行中会短暂停机并尝试重启，原进程不会续跑。先确认工作已保存、任务已结束且允许停机。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name", "tag"],
@@ -231,7 +231,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "cabin_rollback",
-            "description": "将计算舱秒级回滚到指定历史快照。",
+            "description": "用指定快照替换当前磁盘，快照后的改动会丢失，完成后保持停止。先导出所需文件并获得用户明确授权。",
             "inputSchema": {
                 "type": "object",
                 "required": ["name", "tag"],
@@ -438,18 +438,18 @@ fn handle_prompt_get(params: &Value) -> std::result::Result<Value, String> {
         "isolated-dev-workflow" => format!(
             "请完全在隔离计算舱 `{cabin}` 内完成以下任务，严禁在宿主机执行破坏性操作：\n\
             1. 调用 `cabin_start` 确保 `{cabin}` 运行就绪；\n\
-            2. 调用 `cabin_snapshot` 为当前稳定状态打快照（如 `pre-task`）；\n\
-            3. 使用 `cabin_exec`（必要时开启 `forward_agent: true`）在舱内完成：{task}；\n\
+            2. 快照会短暂停机。先确认任务已结束、工作已保存且允许停机，再用 `cabin_snapshot` 创建新标签。复查运行状态后继续；\n\
+            3. 使用 `cabin_exec`（仅经明确授权才开启 `forward_agent: true`）在舱内完成：{task}；\n\
             4. 运行测试并如需 UI 验证可调用 `cabin_screenshot` 视觉确认；\n\
             5. 将最终构建产物（如 `.dmg` / 报告）放入 `/Volumes/My Shared Files/inbox` 或用 `cabin_pull` 交付至宿主机收件箱。"
         ),
         "gui-e2e-verify" => format!(
             "请在隔离计算舱 `{cabin}` 内执行端到端 GUI 验收：\n\
             1. 用 `cabin_check` 核验舱内声卡/外网/工具链就绪；\n\
-            2. 用 `cabin_snapshot` 留存干净基线；\n\
+            2. 快照会短暂停机。先确认任务已结束、工作已保存且允许停机，再用 `cabin_snapshot` 创建新标签。复查运行状态后继续；\n\
             3. 用 `cabin_exec` 运行端到端测试套件；\n\
             4. 用 `cabin_screenshot` 截取界面画面完成视觉检查；\n\
-            5. 如需复原环境，调用 `cabin_rollback` 秒级回滚。"
+            5. 先导出报告。只有用户明确授权放弃快照后的改动才调用 `cabin_rollback`，回滚后保持停止。"
         ),
         other => return Err(format!("未知 Prompt: {other}")),
     };

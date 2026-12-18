@@ -7,9 +7,13 @@ Cabin 0.2.1 · Apple Silicon · macOS 13+
    在舱内「系统设置 → 通用 → 共享」为目标账号开启远程登录。在 Cabin「概览 → 查看登录公钥」取得整行公钥，可用纯文本文件通过「收件箱」传入，在舱内 /Volumes/My Shared Files/inbox 打开并与原文核对。只追加该公钥到目标账号的 ~/.ssh/authorized_keys，不要覆盖已有授权或复制私钥。回到「概览」点「验证登录」，通过后可在「终端」执行 sw_vers。主机密钥变化时先独立核验，勿直接删除旧记录。
 5. 只有界面明确说明关窗后任务继续时，才可直接关闭接管窗口。否则请最小化，避免停舱。查看实时画面需要另行开启屏幕共享，不是执行命令的必需条件。当前版本可能在本机 ~/.cabin/registry.json 中明文保存屏幕共享凭据，请勿共享该文件或复用个人密码。
 
+6. 创建快照前保存工作并等任务结束。运行中的计算舱会短暂停机并尝试重启，同名快照会被替换。回滚前先导出文件，回滚会放弃快照后的磁盘改动，完成后保持停止。
+
 English
 Drag Cabin.app to Applications and launch it there. Before upgrading, wait for active tasks to finish and quit the old manager. Keep existing cabins and ~/.cabin. Use Agent & MCP to install or sync the bundled CLI, add ~/.local/bin to PATH if needed, then reconnect MCP clients. The standalone CLI is identical.
 The window runtime is included. Install the full Tart management tool separately and prepare a macOS image. Review download size and source before confirming. Use a dedicated test account and image. For first-time authorization, start the cabin and take over. If prompted for a launch mode, choose the windowed option. Enable Remote Login inside the trusted guest. You can transfer the public key as plain text through the inbox at /Volumes/My Shared Files/inbox. Check it against the original, append only the displayed public key to the account's ~/.ssh/authorized_keys, then verify login and run sw_vers in Terminal. Check changed host keys independently. Minimize standard Tart windows to avoid stopping the guest. Screen Sharing is optional. Its credentials may be stored in plain text in ~/.cabin/registry.json. Do not share this file or reuse personal passwords.
+
+Save your work and wait for tasks to finish before taking a snapshot. A running guest briefly stops and Cabin attempts to restart it. Reusing a tag replaces the previous snapshot. Export files before rollback: it discards later disk changes and leaves the guest stopped.
 
 开源许可和第三方声明 / Licenses and source links: Cabin.app/Contents/Resources/LICENSE.txt, THIRD-PARTY.txt
 内置接管引擎 / Bundled runtime: modified Tart 2.43.0 (FSL-1.1-ALv2, not MIT). See Cabin.app/Contents/Helpers/CabinRuntime.app/Contents/Resources/ (upstream-LICENSE, CHANGES.txt, upstream.lock).

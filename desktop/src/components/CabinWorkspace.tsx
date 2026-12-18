@@ -852,6 +852,9 @@ export function CabinWorkspace({
 
           {tab === "snapshots" && (
             <div>
+              <p className="group-row-hint" style={{ color: "var(--ink-secondary)" }}>
+                运行中创建快照会短暂停机，再尝试重启。请先保存工作，等任务结束。创建成功后会替换同名快照。
+              </p>
               <div className="inline-form">
                 <input
                   className="input"
@@ -881,7 +884,7 @@ export function CabinWorkspace({
               <div className="group-card">
                 {cabin.snapshots.length === 0 ? (
                   <div className="empty-inline">
-                    暂无快照——建议在高风险改动或升级系统前创建一个 APFS 秒级还原点。
+                    暂无快照。可以在升级系统或做重要改动前创建快照。
                   </div>
                 ) : (
                   cabin.snapshots.map((s) => (

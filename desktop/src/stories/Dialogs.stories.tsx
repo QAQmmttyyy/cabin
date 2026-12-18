@@ -129,7 +129,7 @@ export const 回滚确认_长快照名称: StoryObj = {
       <ConfirmSheet dialog={{
         title: `回滚到快照「${"before-".repeat(6)}update」`,
         description: "当前磁盘内容将被快照替换。请先备份要保留的文件。",
-        detail: "回滚不会删除这个快照。",
+        detail: "请先导出要保留的文件。回滚会中断任务，快照后的磁盘改动将丢失。快照本身保留，计算舱保持停止。",
         confirmLabel: "确认回滚",
         danger: true,
         onConfirm: () => {},

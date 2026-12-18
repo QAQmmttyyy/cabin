@@ -6,6 +6,8 @@ prompts/list+get、以及标准 JSON-RPC / Tool 错误码契约。
 """
 import json
 import os
+from pathlib import Path
+import re
 import socket
 import stat
 import subprocess
@@ -394,6 +396,57 @@ else:
             listener.close()
 
 
+def check_release_guides(binary, version, tools, resources, templates, prompts):
+    root = Path(__file__).resolve().parents[1]
+    help_text = subprocess.check_output([binary, '--help'], text=True, timeout=5)
+    commands = set(re.findall(r'^  ([a-z][a-z-]*)\s', help_text.split('子命令:\n')[-1], re.M))
+    assert {'login-check', 'snapshot', 'rollback', 'open'} <= commands
+    fixture = (root / 'desktop/src/stories/fixtures.ts').read_text().split('const MOCK_MCP_PROBE_OK:')[1].split('};')[0]
+    assert f'server_version: "{version}"' in fixture
+    # The Agent & MCP story shows one cabin, which adds its own status resource.
+    for key, count in [('tool', len(tools)), ('resource', len(resources) + 1), ('prompt', len(prompts))]:
+        assert f'{key}_count: {count},' in fixture, f'Storybook {key} count differs from MCP'
+    assert (root / 'docs/INSTALL.txt').read_text().startswith(f'Cabin {version} ·')
+    base = f'https://github.com/QAQmmttyyy/cabin/releases/download/v{version}/'
+    for file in ['README.md', 'README.en.md']:
+        text = (root / file).read_text()
+        for asset in [f'Cabin-{version}-macos-arm64.dmg', 'SHA256SUMS.txt']:
+            assert f']({base}{asset})' in text, f'{file}: missing {asset}'
+        for link in re.findall(r'\]\(([^)]+)\)|src="([^"]+)"', text):
+            path = ''.join(link).split('#')[0]
+            if path and '://' not in path:
+                assert (root / path).is_file(), f'{file}: missing {path}'
+        assert re.search(rf'<summary>{len(tools)} (?:个 )?MCP ', text)
+        config = json.loads(re.search(r'```json\n(.*?)\n```', text, re.S)[1])['mcpServers']['cabin']
+        assert config == {'command': '/Users/demo/.local/bin/cabin', 'args': ['mcp']}
+        for item in [*tools, *resources, *templates, *prompts, *commands]:
+            assert f'`{item}`' in text, f'{file}: missing {item}'
+        assert not re.search(r'cabin (?:pull \S+ |dispatch [^`\n]*--workdir )~/', text), f'{file}: host expands guest path'
+        # A rollback leaves the VM stopped. Check the actual order, including across fenced blocks.
+        running = set()
+        steps = re.findall(r'^cabin (start|stop|rollback|snapshot|exec|dispatch|open|screen|pull|login-check) ([\w-]+)', text, re.M)
+        assert {'snapshot', 'rollback', 'login-check', 'exec'} <= {op for op, _ in steps}
+        for op, name in steps:
+            if op == 'start':
+                running.add(name)
+            elif op in ('stop', 'rollback'):
+                running.discard(name)
+            elif op != 'snapshot':
+                assert name in running, f'{file}: {op} requires a running {name}'
+    print('    ✅ releaseGuides：双语下载、命令顺序、资源、MCP 与示例数据一致')
+
+
+def check_snapshot_guidance(binary, tools, dev, gui):
+    help_text = subprocess.check_output([binary, '--help'], text=True, timeout=5)
+    skill = subprocess.check_output([binary, 'skill', 'show'], text=True, timeout=5)
+    assert skill.strip() == (Path(__file__).resolve().parents[1] / 'skills/cabin/SKILL.md').read_text().strip()
+    for text in [help_text, skill, tools['cabin_snapshot']['description'], dev, gui]:
+        assert '短暂停机' in text and '秒级' not in text, 'missing snapshot downtime warning'
+    for text in [help_text, skill, tools['cabin_rollback']['description'], gui]:
+        assert '保持停止' in text, 'missing stopped state after rollback'
+    assert '明确授权' in dev and '明确授权' in gui
+
+
 def main() -> None:
     cabin_bin = sys.argv[1]
     with tempfile.TemporaryDirectory(prefix="cabin-mcp-contract-") as tmp:
@@ -497,6 +550,15 @@ def main() -> None:
         assert "isolated-dev-workflow" in prompts and "gui-e2e-verify" in prompts
         prompt_text = by_id[8]["result"]["messages"][0]["content"]["text"]
         assert "demo" in prompt_text and "run tests" in prompt_text
+
+        templates = [t['uriTemplate'] for t in by_id[5]['result']['resourceTemplates']]
+        check_release_guides(cabin_bin, init['serverInfo']['version'], tools, res_uris, templates, prompts)
+
+        gui = send_batch(cabin_bin, tmp, [json.dumps({
+            'jsonrpc': '2.0', 'id': 14, 'method': 'prompts/get',
+            'params': {'name': 'gui-e2e-verify', 'arguments': {'cabin': 'demo'}},
+        })])[0]['result']['messages'][0]['content']['text']
+        check_snapshot_guidance(cabin_bin, tools, prompt_text, gui)
 
         # 错误契约校验
         assert by_id[9]["error"]["code"] == -32601, by_id[9]

@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`149` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`152` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -163,3 +163,6 @@
 | REQ-147 | 生命周期 | 运行中快照替换失败仍恢复原舱并保留原快照；代理中断不短停、不覆盖基线 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::snapshotFailureRecovery` | integration | covered |
 | REQ-148 | 代理安全 | MCP 显式允许一次风险启动不等同于授权快照重启；无基线且仍不可达时不停止、不存档，恢复后可正常快照 | `crates/cabin-core/src/manager.rs` | `scripts/test_mcp_contract.py::snapshotPreflight` | integration | covered |
 | REQ-149 | 生命周期 | 签名版临时 macOS 客体写入、运行中快照、改写、回滚、开机核验旧内容，核对 SSH 身份和 MCP 联网并清理 | `crates/cabin-core/src/manager.rs` | `scripts/test-snapshot-live.sh::snapshotBoot` | live | covered |
+| REQ-150 | 真机交付 | 双语 README 的下载、校验、链接、示例运行顺序、CLI、MCP 配置与清单、安装说明和截图示例数据对齐当前构建 | `README.md` | `scripts/test_mcp_contract.py::check_release_guides` | integration | covered |
+| REQ-151 | 生命周期 | 真实 CLI 帮助、编译内置 Skill、MCP 工具说明和两条工作流警示快照停机、回滚状态与授权 | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::check_snapshot_guidance` | integration | covered |
+| REQ-152 | 生命周期 | 生产工作台快照页警示短停与替换，宽窄窗口实际回滚确认提示停舱，取消不修改 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::snapshotGuidance` | dom-layout | covered |

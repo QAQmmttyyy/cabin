@@ -1,168 +1,129 @@
-<p align="left">
-  <img src="desktop/src/cabin-icon.png" width="52" height="52" alt="Cabin icon" />
-</p>
+<img src="desktop/src/cabin-icon.png" width="52" height="52" alt="Cabin icon" />
 
 # Cabin
 
-**Hardware-isolated macOS compute cabins for AI agents.**
+**Let an AI agent work on a separate Mac while you keep using yours.** [简体中文](README.md) · English
 
-[简体中文](README.md) · English
+[Download Cabin 0.2.1](https://github.com/QAQmmttyyy/cabin/releases/download/v0.2.1/Cabin-0.2.1-macos-arm64.dmg) · [SHA-256 checksums](https://github.com/QAQmmttyyy/cabin/releases/download/v0.2.1/SHA256SUMS.txt) · [Release notes](https://github.com/QAQmmttyyy/cabin/releases/latest)
 
-`Apple Silicon` · `macOS 13+` · `Apple Virtualization.framework (via Tart)` · `Rust + Tauri v2`
+**Apple Silicon · macOS 13+ · Apple notarized**. One disk image includes the window runtime and CLI. To run a cabin you also need the full [Tart](https://tart.run/) management tool and a macOS image. The setup walkthrough helps you prepare both.
 
-Cabin gives each project its own headless macOS virtual machine—with separate screen, keyboard, mouse, audio, and clipboard—so AI agents can build apps, run GUI/audio E2E tests, and capture screenshots without touching your host session.
+Each project gets its own macOS virtual machine. By default the agent can build, drive the GUI and test audio without using your keyboard, mouse, screen, speakers or clipboard. Click **接管** (Take over) when you need the desktop. **On detachable instances, closing the window leaves the guest running.** Use Stop to shut it down.
 
-<p>
-  <img src="docs/assets/cabin-workspace.png" alt="Cabin Desktop workspace showing live VM preview, hardware isolation policy, and Screen Sharing credentials" />
-</p>
+<img src="docs/assets/cabin-workspace.png" alt="Example workspace with takeover, recent activity, inbox and next-boot sharing controls" />
 
-## Design & Boundaries
+## From installation to your first command
 
-- **Four-way hardware isolation by default**: Cabins boot headless with audio and clipboard disabled (`--no-graphics`, `--no-audio`, `--no-clipboard`). GUI clicks and audio playback inside a cabin never hijack host focus, cursor, or speakers.
-- **Agent execution, human supervision**: Agents drive cabins through the `cabin` CLI, standard stdio MCP (`cabin mcp`), or `SKILL.md`. The `Cabin.app` desktop console is for live monitoring, audit review, native Tart windows or explicit macOS Screen Sharing (`vnc://`), and collecting artifacts from `~/.cabin/artifacts/<name>/` (mounted in-guest at `/Volumes/My Shared Files/inbox`).
-- **APFS CoW snapshots & host quota guard**: Create and restore snapshots in seconds before risky changes (`cabin snapshot` / `cabin rollback`). Host active-VM quotas default to `1` on 16 GB Macs and `2` on 32 GB+ Macs, but `--switch` only works at a quota of one with a single managed guest and verified process and disk lock. Multiple or external VMs require a separate decision.
-- **Proxy checks**: Start directly with no proxy or a reachable proxy, including loopback. Two failed retries prompt for confirmation. If a previously reachable endpoint changes or becomes unreachable, new exec/dispatch operations pause without stopping the VM. Guest internet access is checked separately.
+1. Drag `Cabin.app` to Applications and launch it there. Follow the environment checks and prepare a dedicated key. Use an existing Homebrew installation to install Tart or follow the [Tart instructions](https://tart.run/) and check again. Review the estimated image size and free space. Installation and download require confirmation and can be cancelled; dependencies and cached files may remain.
+2. Choose a test image without personal data. Create and start a cabin, then click **接管**. If prompted for a launch mode, choose the windowed option and start with takeover. This requires **neither Screen Sharing nor microphone or clipboard access**.
+3. If login is not yet authorized, enable Remote Login for the target account in the guest under System Settings → General → Sharing. Get the full public key from Overview → 查看登录公钥. You can transfer it as plain text through the inbox. Check the file in `/Volumes/My Shared Files/inbox` against the original. **Append only the public key** to the guest account’s `~/.ssh/authorized_keys`. Never transfer private keys or overwrite existing access.
+4. In Overview, click **验证登录** (Verify login), then run `sw_vers` in Terminal. Verification runs `id -un` over a fresh SSH connection. It does not grant access or test internet connectivity. See [installation notes](docs/INSTALL.txt).
 
-## Desktop Console
+## Upgrading and installing the CLI
 
-| Built-in SSH Terminal (`cd` state, timing, exit code) | Agent, MCP & Skill Integration (live stdio handshake) |
-| --- | --- |
-| <img src="docs/assets/cabin-terminal.png" alt="Built-in multiplexed SSH terminal inside Cabin Desktop" /> | <img src="docs/assets/cabin-agent-mcp.png" alt="Agent, MCP handshake probe, and client auto-configuration view" /> |
+- From 0.2.0, wait for tasks to finish, quit the old manager and replace the app. Keep `~/.cabin`, images and existing cabins. Running instances keep their original runtime.
+- In **Agent 与 MCP**, install or sync the CLI. Only `~/.local/bin/cabin` is managed. Cabin refuses symlinks, alternate installations and unverified files. It does not edit your shell configuration. If needed, run `export PATH="$HOME/.local/bin:$PATH"`.
+- Check Version compares local signed builds. Sync keeps one prior CLI at `~/.local/bin/.cabin-previous`. Reverting the CLI does not roll back the app or guests. **Reconnect Cabin MCP in each client after tasks finish**, then check again. A successful new handshake does not update existing connections. Only processes started directly from that absolute path are detected.
+- Host Environment → Check for Updates checks stable GitHub releases and can open the release page. It does not install updates automatically.
 
-- **Workspace tabs**: Overview, Activity Log (unified `MCP / CLI / Desktop / Supervisor` event stream), Snapshots, Guest Health (`cabin check`), and Terminal.
-- **Agent & MCP**: Tests live stdio MCP handshakes (`2025-03-26`), writes config atomically for Claude Code, Cursor, Claude Desktop, and Codex without clobbering existing entries, and distributes `SKILL.md`.
-- **Host Environment**: Displays `cabin doctor` diagnostics, memory/disk quotas, and proxy guard status.
+## Using the CLI
 
-## Requirements & Build
+`cabin doctor` works even without Tart. `inventory_available: false` means guest state is unknown, not that all guests stopped. `cabin setup` prepares directories, a dedicated key and missing guides. It does not install dependencies, download images or authorize login. New cabins prefer `--ssh-key`, then `default_ssh_key`, then Cabin’s dedicated key, not personal defaults.
 
-[Download the Apple Silicon disk image](https://github.com/QAQmmttyyy/cabin/releases/latest). Drag `Cabin.app` to Applications. In packages with a signed helper, use **Agent & MCP** to install, sync or roll back `~/.local/bin/cabin`. No administrator privileges, shell edits or network downloads are required. Add `~/.local/bin` to your shell's `PATH` if needed.
-
-The check compares local signed builds, not online releases. It preserves one prior CLI at `~/.local/bin/.cabin-previous` and refuses symlinks, alternate installations and unverified binaries. Rollback affects only the CLI. Only direct `cabin mcp` processes started via this absolute path are checked. Reconnect clients after active tasks finish; a successful new handshake does not refresh existing connections. `cabin setup` preserves existing guides; back up custom guides before explicitly running `cabin skill install`.
-
-For older packages without the helper (including 0.2.0), run the following with the disk image mounted:
+This example assumes a trusted test image with SSH access. Specify the actual base name and login account for your guest. Skip creation for existing cabins. Run one step at a time and check the result.
 
 ```bash
-mkdir -p "$HOME/.local/bin"
-install -m 755 /Volumes/Cabin/cabin "$HOME/.local/bin/cabin"
-export PATH="$HOME/.local/bin:$PATH"
-cabin --version
-```
-
-Install Tart separately and prepare an SSH-enabled macOS base image. Cabin.app 0.2.1 includes the [window runtime](runtime/tart/README.md), not a VM. With a standard Tart window, minimize instead of closing to keep work running. Upgrade both binaries and reconnect MCP clients.
-
-Build prerequisites: Apple Silicon Mac (macOS 13+), [Tart](https://tart.run/) (`brew install cirruslabs/cli/tart`), Rust toolchain, and a local macOS base VM image in Tart. Node.js 20+ is required to build `Cabin.app`.
-
-```bash
-# Install the Rust CLI (`cabin`)
-cargo install --locked --path crates/cabin-cli
-
-# Optional: build the macOS desktop app (`Cabin.app`)
-cd desktop && npm ci && npm run tauri build -- --bundles app -- --locked
-```
-
-Compatible cabins automatically use the bundled window runtime. With `detachable:true`, closing the VM window leaves the guest running. `window_runtime` describes the next boot only. On legacy runners, minimize instead of closing and use explicit `--vnc` for headless guests.
-
-## License
-
-Cabin’s original code is [MIT licensed](LICENSE). Third-party code retains its own terms. The disk image does not include the full Tart management tool or a macOS image. Tart 2.43.0 and derivative portions of the bundled runtime remain under [FSL-1.1-ALv2](runtime/tart/LICENSE), not MIT. Non-commercial redistribution is permitted with a copy of or link to the terms and all copyright notices retained. The restriction concerns commercial competing uses as defined in that license. See the [runtime notes](runtime/tart/README.md).
-
-## Quick Start
-
-From 0.2.1 the desktop walkthrough can install Tart via an existing Homebrew and show estimated Cirrus Labs image size and available space. Installation and download require confirmation and can be cancelled; installed dependencies and cached data may remain. The download does not auto-prune, boot or grant access. Host Environment can check the official GitHub stable release and open a newer release page, not install updates automatically.
-
-Run `cabin doctor` even if Tart is missing. `inventory_available: false` means VM state is unknown, not that all guests stopped. `cabin setup` prepares local files only. It does not download a guest or grant login access. New cabins use an explicit `--ssh-key`, the configured `default_ssh_key`, or Cabin’s own key, in that order. Existing cabin records keep their selected keys.
-
-Use the overview to inspect the cabin’s actual public key. After boot, verify login in the overview or run `cabin login-check <name> --json`. It runs `id -un` over a fresh SSH connection to check the account, without granting access or testing internet connectivity.
-
-Enable Remote Login in the base image. For a Cabin-generated key, append only the contents of `~/.cabin/id_ed25519.pub` to `~/.ssh/authorized_keys` for the guest login account (default `admin`). Never transfer the private key. Ordinary status, list and MCP responses omit the screen sharing password. Use explicit reveal/copy in the desktop overview. Read-only live view and `cabin open <name> --vnc` require Screen Sharing to be enabled in the guest. Cabin does not enable Remote Management or grant permissions on your behalf. Leaving the workspace, replacing the instance or closing the window disconnects the live view without stopping the VM. Reconnect MCP clients after upgrading. `cabin skill install` also updates existing FlyAgent Cabin guides without touching `mcp.json`. Back up any customized guides first.
-
-**SSH host identity** uses trust on first use. A credential-free handshake records the host key in `~/.cabin/known_hosts/<name>` before strict verification. A change of IP, a stop, or a rollback does not reset trust. Deleting a cabin removes its record. On a mismatch, use a trusted guest console to compare `/etc/ssh/ssh_host_*_key.pub` with the saved fingerprint (`ssh-keygen -lf`). Only after independently verifying a deliberate rotation, replace the record with `cabin <key type> <public key data>` (mode `600`) and recheck. Do not simply delete it. Only explicit `exec -A` or `cabin_exec` with `forward_agent: true` forwards an agent. Dispatch no longer does. Records without a login key now use the configured or Cabin-specific key, not personal defaults.
-
-When there is no preview, the workspace emphasizes recent activity and the three most recently modified top-level inbox items. It skips hidden items and symbolic links, does not open files, and never infers task progress from activity. Use the activity log for details or request a screenshot explicitly.
-
-```bash
-# 1. Initialize ~/.cabin, Ed25519 SSH key, and install SKILL.md
-cabin setup
-
-# 2. Check Tart, host memory quota, disk space, and local base images
 cabin doctor
-
-# 3. Create an isolated cabin (APFS clone; scene blueprints: macos-gui-audio | macos-dev)
-cabin create my-app-dev --blueprint macos-gui-audio --cpu 2 --memory 4096
-
-# 4. Boot silently in the background (only use --switch with permission to stop the sole managed guest)
+cabin setup
+cabin create my-app-dev --base my-test-base --blueprint macos-gui-audio --cpu 2 --memory 4096
 cabin start my-app-dev
-
-# 5. Run commands or dispatch an in-cabin agent
-cabin exec my-app-dev -- uname -a
-cabin dispatch my-app-dev "Run the test suite and summarize failures" --workdir ~/project
-
-# 6. Snapshot before risky edits, roll back if needed
-cabin snapshot my-app-dev before-refactor
-cabin rollback my-app-dev before-refactor
-
-# 7. Capture once, or explicitly opt into Screen Sharing for a headless VM
-cabin screen my-app-dev
-cabin open my-app-dev --vnc
-
-# Alternative to step 4, from stopped: native window, audio & clipboard isolated
-# cabin start my-app-dev --native
-# cabin open my-app-dev    # open or focus; never starts VNC or restarts a running VM
-# Optional boot-only flags with --native: --share-audio (input AND output),
-# --share-clipboard (bidirectional, requires Guest Agent). Save work before stopping.
-
-# 8. Pull build artifacts to ~/.cabin/artifacts/<name>/
-cabin pull my-app-dev ~/project/dist/App.dmg
+cabin login-check my-app-dev --json
+cabin exec my-app-dev -- sw_vers
 ```
 
-## MCP Integration
+- Take over with `cabin open my-app-dev`. From stopped, `cabin start my-app-dev --native` displays a window immediately. `cabin open my-app-dev --vnc` explicitly opens macOS Screen Sharing instead.
+- If `pi` is installed and configured in the guest and the project exists, run `cabin dispatch my-app-dev "Run tests and summarize failures" --workdir /Users/admin/project`. The default agent command is `pi -p`.
+- Place files in `/Volumes/My Shared Files/inbox` in the guest, or run `cabin pull my-app-dev /Users/admin/project/dist/App.dmg`. Find them in `~/.cabin/artifacts/my-app-dev/` on the host. Substitute **absolute guest paths**; the host shell expands `~` before Cabin sees it.
 
-Check `exit_code` on `cabin_exec` and `cabin_dispatch`; only zero means success. `timeout_secs` bounds the wait for a command. A timeout returns `124` and does not guarantee that the guest process exited. Check its outcome before retrying. New activity entries for execution and dispatch omit command text, prompts and output. Reading older records hides legacy command and prompt bodies without rewriting historical files.
+### Snapshots and rollback interrupt work
 
-Cabin embeds a standard JSON-RPC 2.0 stdio MCP server (`cabin mcp`) with 17 tools, `cabin://` live resources, and 2 workflow prompts. Add it to any MCP-compatible client (or auto-configure it from `Cabin.app` → **Agent & MCP**):
+Save work and wait for tasks to finish. A snapshot briefly stops a running VM and attempts to restart it. **Processes do not resume.** If the proxy preflight fails, Cabin does not stop the guest for a snapshot. Replacing a tag verifies the new copy and saves the record before removing the old copy.
+
+```bash
+cabin snapshot my-app-dev before-refactor
+cabin status my-app-dev --json
+```
+
+**Roll back only if you intend to discard disk changes since the snapshot.** Export needed files first. Rollback preserves the snapshot and leaves the guest stopped. If recovery reports an original disk with `.before-` in its name, inspect the disks first. Do not delete it or recreate the cabin.
+
+```bash
+cabin rollback my-app-dev before-refactor
+# Only after successful rollback, when you need the guest again:
+cabin start my-app-dev
+cabin login-check my-app-dev --json
+```
+
+### Windows, sharing and previews
+
+- Check `cabin status my-app-dev --json`. Only `detachable: true` means closing the window, ⌘W or ⌘Q leaves this guest running. `window_runtime` describes the next boot. Minimize legacy windows; closing may stop the guest. Legacy headless guests cannot change modes while running. `running_mode: null` means stopped or unknown, not proof of isolation.
+- Desktop sharing settings apply on the next boot, not immediately. Save work before Restart and Apply. With `start --native`, `--share-audio` (speakers and microphone) and `--share-clipboard` (bidirectional, requires Guest Agent) apply to that boot only. Screen Sharing has its own clipboard controls.
+- Read-only live view and `--vnc` require Screen Sharing in the guest. Cabin does not enable Remote Management. Leaving the workspace, closing the manager window or changing instances disconnects live view without stopping the VM. Status omits passwords, but **`~/.cabin/registry.json` may contain plaintext credentials. Do not share it or reuse personal passwords.**
+- No screenshots are taken automatically. Without a preview, the workspace shows recent activity and up to three recent inbox items, not inferred task progress. Use the screenshot button, `cabin screen my-app-dev --json` or `cabin_screenshot` explicitly. The guest may ask for screen recording access. Read the returned `preview_path`, not a guessed cache path. Old clients cannot update the preview. After upgrading, request a fresh capture. `--out` accepts a regular file or an existing directory (`cabin_preview.png`); avoid configuration, images and managed directories.
+
+| Guest terminal: working directory, timing and exit codes | Agent setup: new handshake and stale process notice |
+| --- | --- |
+| <img src="docs/assets/cabin-terminal.png" alt="Terminal showing successful and failed commands" /> | <img src="docs/assets/cabin-agent-mcp.png" alt="MCP handshake and client configuration" /> |
+
+Screenshots use example data. Click to enlarge.
+
+### Capacity, networking and identity
+
+- The default limit is one active VM below 32 GB of host memory, two otherwise. All running VMs count. Use `--switch` only with permission to interrupt the sole managed guest at a quota of one, after verifying its process and disk lock.
+- With no proxy or a reachable endpoint, startup proceeds. Two failed retries prompt for confirmation. A changed or unreachable baseline pauses new commands and dispatches without stopping the VM. A reachable port does not prove internet access. Guest proxy settings are not sent until the tunnel is confirmed.
+- SSH uses trust on first use. A credential-free handshake records the host key in `~/.cabin/known_hosts/<name>` before strict verification. Changing IP, stopping and rolling back preserve trust; deleting the cabin removes the record. On mismatch, stop connecting. Use a trusted guest console and `ssh-keygen -lf` to compare `/etc/ssh/ssh_host_*_key.pub` fingerprints with the saved record. Do not delete it or bypass verification. Use `cabin exec my-app-dev -A -- git pull` or `forward_agent: true` only with explicit permission. Dispatch does not automatically forward SSH Agent.
+
+## Connecting an AI agent (MCP)
+
+Test the connection in Agent & MCP. Configure Claude Code, Cursor, Claude Desktop or Codex without replacing unrelated entries. For manual setup, copy the absolute path shown in the app or replace `demo` below. `cabin skill show` prints the bundled guide. Back up customized guides before running `cabin skill install`: it updates existing guides, including FlyAgent’s, without editing FlyAgent’s `mcp.json`.
 
 ```json
 {
   "mcpServers": {
-    "cabin": {
-      "command": "cabin",
-      "args": ["mcp"]
-    }
+    "cabin": { "command": "/Users/demo/.local/bin/cabin", "args": ["mcp"] }
   }
 }
 ```
 
+Set `user_requested: true` for `cabin_open` only when requested by the user. For `cabin_exec` and `cabin_dispatch`, check `exit_code`: only `0` means success. `cabin_exec` accepts `cwd` and `timeout_secs` to bound the wait. `cabin_dispatch` uses `workdir`. Exit `124` does not mean the remote process stopped; do not replay automatically. Activity entries omit commands, prompts and output. Reading older entries hides command and prompt text without rewriting historical files.
+
 <details>
-<summary>MCP Tools, Resources, Prompts &amp; CLI Subcommands</summary>
+<summary>17 MCP tools, resources, workflows and CLI reference</summary>
 
-### MCP Tools (17)
-
-| Category | Tools |
+| Category | MCP tools |
 | --- | --- |
-| Lifecycle | `cabin_doctor`, `cabin_list`, `cabin_create`, `cabin_start`, `cabin_open` (user request only), `cabin_stop`, `cabin_delete` |
-| Execution & Vision | `cabin_exec`, `cabin_dispatch`, `cabin_screenshot` (returns `image/jpeg` base64) |
-| Snapshots & Files | `cabin_snapshot`, `cabin_rollback`, `cabin_push`, `cabin_pull` |
-| Network, Health & Audit | `cabin_check`, `cabin_net_sync`, `cabin_events` |
+| Lifecycle | `cabin_doctor`, `cabin_list`, `cabin_create`, `cabin_start`, `cabin_open`, `cabin_stop`, `cabin_delete` |
+| Execution and vision | `cabin_exec`, `cabin_dispatch`, `cabin_screenshot` (JPEG) |
+| Snapshots and files | `cabin_snapshot`, `cabin_rollback`, `cabin_push`, `cabin_pull` |
+| Network, health and audit | `cabin_check`, `cabin_net_sync`, `cabin_events` |
 
-### MCP Resources & Prompts
-
-- **Resources**: `cabin://cabins`, `cabin://blueprints`, `cabin://events`, `cabin://cabin/{name}/status`, `cabin://cabin/{name}/health`
-- **Prompts**: `isolated-dev-workflow`, `gui-e2e-verify`
-
-### CLI Subcommands (`cabin [--json] <subcommand>`)
-
-- **Setup & Host**: `setup`, `skill <show|install>`, `doctor`, `blueprints`, `proxy-check`
-- **Cabins**: `list`, `status`, `create`, `start`, `stop`, `delete`
-- **Execution & Files**: `exec`, `dispatch`, `push`, `pull`, `screen`, `open`
-- **Safety & Network**: `snapshot`, `rollback`, `check`, `net-sync`, `mcp`
+- Base resources: `cabin://cabins`, `cabin://blueprints`, `cabin://events`. Each listed cabin adds a status resource. Templates: `cabin://cabin/{name}/status`, `cabin://cabin/{name}/health`.
+- Workflows: `isolated-dev-workflow`, `gui-e2e-verify`. Confirm downtime first and get separate permission before rolling back.
+- CLI: `setup`, `skill`, `doctor`, `blueprints`, `proxy-check`, `list`, `status`, `login-check`, `create`, `start`, `stop`, `delete`, `exec`, `dispatch`, `push`, `pull`, `screen`, `open`, `snapshot`, `rollback`, `check`, `net-sync`, `mcp`.
 
 </details>
 
-## Development & Verification
+## Building and testing
+
+End users do not need Rust or Node.js. Developers need Rust, Node.js and Tauri 2. Building the desktop app alone does not bundle signed release helpers. See [runtime build](runtime/tart/README.md) and [release packaging](docs/ACCEPTANCE.md).
 
 ```bash
-# Run Tier 1 gates (Clippy, Rust tests, Node UI tests, Storybook DOM geometry audit, CLI & MCP contract tests)
+cargo install --locked --path crates/cabin-cli
+(cd desktop && npm ci && npm run tauri build -- --bundles app -- --locked)
 ./scripts/verify.sh
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ACCEPTANCE-MATRIX.md](docs/ACCEPTANCE-MATRIX.md) for internal architecture and acceptance gates.
+Compatibility checks build the old CLI/MCP from `d9a3412`. For shallow clones without that commit, set `CABIN_LEGACY_BIN` to an older executable. See [architecture](docs/ARCHITECTURE.md) and [acceptance matrix](docs/ACCEPTANCE-MATRIX.md).
+
+## License
+
+Cabin’s original code is [MIT licensed](LICENSE). Tart 2.43.0 and derivative portions in the bundled runtime remain under [FSL-1.1-ALv2](runtime/tart/LICENSE), not MIT. Retain license terms and copyright notices when redistributing, and observe the restriction on commercial competing uses as defined in that license. See [runtime notes](runtime/tart/README.md).

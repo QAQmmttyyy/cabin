@@ -31,8 +31,8 @@ function ShellFrame(props: CabinWorkspaceProps) {
         nav={{ kind: "cabin", name: props.cabin.name }}
         busy={false}
         configuredClientsCount={1}
-        envOkCount={8}
-        envTotal={8}
+        envOkCount={9}
+        envTotal={9}
         activeCount={props.activeCount}
         maxActive={props.maxActive}
         hostMemoryGb={16}

@@ -1496,7 +1496,7 @@ pub fn record_activity(
         }
     }
 
-    /// 秒级 APFS 快照（若正在运行先短停确保文件系统一致性，再按原状态恢复）
+    /// APFS 快照（运行中先短停确保文件系统一致性，再尝试按原模式启动）
     pub fn snapshot(&self, name: &str, tag: &str, note: Option<String>) -> Result<SnapshotRecord> {
         validate_name(tag)?;
         let (writer, mut reg) = Registry::for_update(&self.paths)?;
@@ -1568,7 +1568,7 @@ pub fn record_activity(
         Ok(snap)
     }
 
-    /// 秒级回滚到指定快照（先克隆校验再切换，绝不裸删原舱）
+    /// 回滚到指定快照后保持停止（先克隆校验再切换，绝不裸删原舱）
     pub fn rollback(&self, name: &str, tag: &str) -> Result<CabinStatus> {
         let (_writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg.storage_record(name)?.clone();

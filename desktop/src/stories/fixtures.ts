@@ -149,7 +149,7 @@ export const MOCK_EVENTS: CabinEvent[] = [
     cabin: "chatfly-dev",
     ok: true,
     duration_ms: 48,
-    summary: "$ cargo test --workspace (exit=0)",
+    summary: "退出码 0",
   },
   {
     ts: 1765378205,
@@ -241,7 +241,7 @@ export const MOCK_MCP_CLIENTS: McpClientStatus[] = [
     configured: true,
     config_path: "/Users/demo/.claude.json",
     supports_auto_config: true,
-    detail: "通过 stdio MCP 接入全部计算舱工具、桌面视觉截屏与资源订阅",
+    detail: "通过 stdio MCP 接入全部计算舱工具、桌面视觉截屏与资源读取",
   },
   {
     id: "cursor",
@@ -338,8 +338,8 @@ export const MOCK_MCP_PROBE_OK: McpProbeResult = {
   binary_path: "/Users/demo/.local/bin/cabin",
   server_version: "0.2.1",
   protocol_version: "2025-03-26",
-  tool_count: 16,
-  resource_count: 4,
+  tool_count: 17,
+  resource_count: 4, // 三个基础资源 + 示例舱状态
   prompt_count: 2,
   latency_ms: 68,
   error: null,
