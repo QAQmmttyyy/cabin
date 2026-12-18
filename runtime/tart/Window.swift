@@ -2,6 +2,21 @@ import AppKit
 import Virtualization
 import NIOCore
 
+// Handle host shortcuts before the VM view or its local event monitors can
+// consume them. No global keyboard hooks; unrelated shortcuts stay in the VM.
+final class RuntimeApplication: NSApplication {
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, isActive, let window = keyWindow,
+           window.contentView is VZVirtualMachineView,
+           event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           event.keyCode == 13 || event.keyCode == 12 { // W / Q
+            window.performClose(nil)
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
 // The VM owns the process. The window is just a temporary client of the VM.
 @MainActor
 final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
@@ -44,32 +59,6 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate {
         w.makeFirstResponder(w.contentView)
         return w.isVisible && !w.isMiniaturized
     }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        let menu = NSMenu()
-        let appMenu = NSMenu()
-        let root = NSMenuItem()
-        menu.addItem(root)
-        root.submenu = appMenu
-        for key in ["w", "q"] {
-            let item = appMenu.addItem(withTitle: key == "w" ? "关闭窗口" : "返回后台，继续运行",
-                                       action: #selector(dismiss), keyEquivalent: key)
-            item.target = self
-        }
-        NSApp.mainMenu = menu
-        // An accessory app has no visible menu bar. Keep Cmd-W/Q local even
-        // when the VM view is first responder; never install a global monitor.
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-               let key = event.charactersIgnoringModifiers, ["w", "q"].contains(key) {
-                self?.dismiss()
-                return nil
-            }
-            return event
-        }
-    }
-
-    @objc private func dismiss() { window?.performClose(nil) }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender.styleMask.contains(.fullScreen) {

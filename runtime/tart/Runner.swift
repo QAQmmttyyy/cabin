@@ -47,7 +47,7 @@ struct Runner {
         signal(SIGHUP, SIG_IGN)
         signal(SIGINT, SIG_IGN)
         signal(SIGTERM, SIG_IGN)
-        let app = NSApplication.shared
+        let app = RuntimeApplication.shared
         app.setActivationPolicy(.accessory)
         let home = try Config().tartHomeDir
         let storage = try FileLock(lockURL: home)

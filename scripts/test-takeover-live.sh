@@ -27,6 +27,12 @@ for i in {1..30}; do
   "$work/check" "$pid" close
   kill -0 "$job"
 done
+for action in cmd-w cmd-q mini close full; do
+  "$cli" open "$name" --json | jq -e '.opened=="native"' >/dev/null
+  "$work/check" "$pid" "$action"
+  kill -0 "$job"
+  echo "✓ $action"
+done
 touch "$share/end"
 wait "$job"; job=''
 grep -Fxq completed "$work/result"
