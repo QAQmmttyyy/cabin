@@ -180,7 +180,8 @@ else:
             down = socket.socket()
             down.bind(('127.0.0.1', 0))
             extra_env['QA_PORT'] = str(down.getsockname()[1])
-            # 1. Unreachable -> blocked -> explicitly allowed -> snapshot keeps running
+            # 1. An explicit risky start authorizes only that boot. A snapshot
+            # must not stop the running VM if it cannot safely restart it.
             resps = send_batch(
                 cabin_bin,
                 tmp,
@@ -222,25 +223,9 @@ else:
                             },
                         }
                     ),
-                    json.dumps(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": 4,
-                            "method": "tools/call",
-                            "params": {
-                                "name": "cabin_snapshot",
-                                "arguments": {"name": "demo", "tag": "snap1"},
-                            },
-                        }
-                    ),
-                    json.dumps(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": 5,
-                            "method": "resources/read",
-                            "params": {"uri": "cabin://cabins"},
-                        }
-                    ),
+                    json.dumps({'jsonrpc':'2.0', 'id':40, 'method':'tools/call', 'params':{
+                        'name':'cabin_snapshot', 'arguments':{'name':'demo','tag':'snap1'}}}),
+                    json.dumps({'jsonrpc':'2.0', 'id':50, 'method':'resources/read', 'params':{'uri':'cabin://cabins'}}),
                 ],
                 extra_env=extra_env,
             )
@@ -248,6 +233,18 @@ else:
             assert "isError" not in by_id[1], by_id[1]
             assert by_id[2].get("isError") is True and "宿主机代理保护阻止启动" in by_id[2]["content"][0]["text"], by_id[2]
             assert "isError" not in by_id[3], by_id[3]
+            # snapshotPreflight: no baseline exists after the explicitly allowed start.
+            assert by_id[40].get('isError') and '未停止' in by_id[40]['content'][0]['text']
+            kept = json.loads(by_id[50]['contents'][0]['text'])[0]
+            assert kept['running'] and not kept['snapshots']
+            down.close()
+            extra_env['QA_PORT'] = str(listener.port)
+            resps.extend(send_batch(cabin_bin, tmp, [
+                json.dumps({'jsonrpc':'2.0','id':4,'method':'tools/call','params':{
+                    'name':'cabin_snapshot','arguments':{'name':'demo','tag':'snap1'}}}),
+                json.dumps({'jsonrpc':'2.0','id':5,'method':'resources/read','params':{'uri':'cabin://cabins'}}),
+            ], extra_env))
+            by_id = {r['id']:r['result'] for r in resps}
             assert "isError" not in by_id[4], by_id[4]
             cabins_after_snap = json.loads(by_id[5]["contents"][0]["text"])
             assert cabins_after_snap[0]["running"] is True, cabins_after_snap
@@ -273,8 +270,6 @@ else:
             with open(registry) as f:
                 assert json.load(f)['cabins']['demo']['vnc_password'] == sentinel
 
-            down.close()
-            extra_env['QA_PORT'] = str(listener.port)
             healthy = send_batch(cabin_bin, tmp, [json.dumps({
                 'jsonrpc':'2.0', 'id':i, 'method':'tools/call',
                 'params':{'name':tool, 'arguments':args},

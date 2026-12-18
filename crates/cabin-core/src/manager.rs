@@ -1484,7 +1484,7 @@ pub fn record_activity(
     fn verify_clone(&self, vm: &str, cpu: u32, memory_mb: u32) -> Result<()> {
         let info = self.tart.get(vm)?;
         if info.running || info.cpu != cpu || info.memory_mb != memory_mb || cpu == 0 || memory_mb == 0 {
-            return Err(CabinError::InvalidArgument("磁盘副本未通过校验，未删除原盘。".into()));
+            return Err(CabinError::Snapshot("磁盘副本未通过校验，未删除原盘。".into()));
         }
         Ok(())
     }
@@ -1507,6 +1507,15 @@ pub fn record_activity(
         let mut previous_mode = crate::tart_window::running(&rec.vm_name).map(|(_, m)| m);
         if source.running {
             self.verify_cabin_proxy_guard(name, "restart")?;
+            // An explicitly allowed offline boot has no active baseline. Check
+            // the next boot before stopping, not just when trying to resume.
+            let proxy = startup_proxy(|| self.inspect_proxy(), None);
+            let assessment = evaluate_pre_start(&proxy, false, StartProxyGuardOptions::default());
+            if assessment.blocked {
+                return Err(CabinError::Snapshot(format!(
+                    "{} 快照需要短暂停机再启动。未停止计算舱，也未创建快照。请在代理恢复后重试。", assessment.reason
+                )));
+            }
             // A snapshot should never steal focus, even if the original start used --native.
             if self.checked_runner(&rec)?.is_some() {
                 if let Some(mode) = &mut previous_mode { mode.native = false; }
@@ -1514,7 +1523,7 @@ pub fn record_activity(
             self.tart.stop(&rec.vm_name)?;
             thread::sleep(Duration::from_secs(1));
             if self.tart.get(&rec.vm_name)?.running {
-                return Err(CabinError::InvalidArgument("尚未确认计算舱停止，未创建快照。".into()));
+                return Err(CabinError::Snapshot("尚未确认计算舱停止，未创建快照。".into()));
             }
             stop_proxy_tunnel(&self.paths, name);
             close_control_master(&self.paths.ssh_control_socket(name));
@@ -1552,7 +1561,7 @@ pub fn record_activity(
             });
             if let Err(err) = resumed {
                 let outcome = if saved.is_ok() { "快照已保存" } else { "快照未保存" };
-                return Err(CabinError::InvalidArgument(format!("{outcome}，未确认计算舱已恢复。请检查运行状态：{err}")));
+                return Err(CabinError::Snapshot(format!("{outcome}，未确认计算舱已恢复。请检查运行状态：{err}")));
             }
         }
         saved?;
@@ -1600,7 +1609,7 @@ pub fn record_activity(
                 // Tart refuses to overwrite a destination. On an ambiguous result
                 // keep both disks rather than guessing which one to remove.
                 if self.tart.rename(&backup, &rec.vm_name).and_then(|()| self.tart.get(&rec.vm_name)).is_err() {
-                    return Err(CabinError::InvalidArgument(format!("回滚未完成，原盘保留在 {backup}。请勿重建同名舱，先核对磁盘。")));
+                    return Err(CabinError::Snapshot(format!("回滚未完成，原盘保留在 {backup}。请勿重建同名舱，先核对磁盘。")));
                 }
                 return Err(err);
             }

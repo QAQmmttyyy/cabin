@@ -19,6 +19,9 @@ pub enum CabinError {
     #[error("快照 '{1}' 在计算舱 '{0}' 中不存在")]
     SnapshotNotFound(String, String),
 
+    #[error("{0}")]
+    Snapshot(String),
+
     #[error("基础底座镜像 '{0}' 不存在（请先通过 `tart list` 检查可用底座或指定 --base）")]
     BaseImageNotFound(String),
 

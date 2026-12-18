@@ -938,7 +938,9 @@ cp "$CABIN_HOME/fixture.$ext" "$dest"
                 assert 'demo' not in json.loads((root/'registry.json').read_bytes())['cabins']
                 assert launch.stat().st_ino == prior_inode
             finally: launch.parent.chmod(0o700)
-            subprocess.run([legacy,'create','demo','--base','test-gold'],env=wired_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
+            # Only the historical CLI predates automatic prune protection.
+            legacy_create_env = {**wired_env, 'TART_NO_AUTO_PRUNE':'1'}
+            subprocess.run([legacy,'create','demo','--base','test-gold'],env=legacy_create_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
             assert png.exists() and jpg.exists(), '旧版生命周期没有清理新版受管文件，须验证拒绝复用'
             subprocess.run([legacy,'start','demo','--wait','5','--allow-proxy-risk'],env=wired_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
             assert launch.stat().st_ino == prior_inode
@@ -956,7 +958,7 @@ cp "$CABIN_HOME/fixture.$ext" "$dest"
         # A genuinely old deletion cannot create a tombstone. Start from a
         # fresh name, not the previous test's already isolated registration.
         if legacy:
-            subprocess.run([legacy,'create','prior','--base','test-gold'],env=wired_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
+            subprocess.run([legacy,'create','prior','--base','test-gold'],env=legacy_create_env,timeout=8,check=True,stdout=subprocess.DEVNULL)
             assert cli('start','prior','--wait','5','--allow-proxy-risk').returncode == 0
             for ext in ['png','jpg']:
                 (root/('allow-'+ext)).unlink()

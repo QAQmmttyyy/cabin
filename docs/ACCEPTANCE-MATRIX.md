@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`147` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`149` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -24,7 +24,7 @@
 | REQ-008 | 代理安全 | 桌面端点击启动命中代理保护时，先预检并弹出人话确认框一键「仍要启动」（不泄漏 CLI/MCP 参数） | `desktop/src/App.tsx` | `desktop/tests/ui.test.mjs::代理风险确认交互` | unit | covered |
 | REQ-009 | 代理安全 | 后端预检 `assess_start_proxy_risk` 只在代理持续不可达时拦截冷启动，代理恢复后无需授权 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::assess_start_proxy_risk` | integration | covered |
 | REQ-010 | 代理安全 | 运行期代理漂移/中断立即熔断 exec/dispatch，保留体检并支持基线刷新脱困 | `crates/cabin-core/src/proxy_guard.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::runtime_proxy_drift_blocks_exec_keeps_check_available_and_supports_recovery` | integration | covered |
-| REQ-011 | 代理安全 | 活跃本地代理下创建快照保持计算舱运行态不中断；回滚清理代理基线 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::snapshot_running_cabin_preserves_running_state_under_active_loopback_proxy` | integration | covered |
+| REQ-011 | 代理安全 | 活跃本地代理下创建快照短停后恢复计算舱运行；回滚清理代理基线 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::snapshot_running_cabin_preserves_running_state_under_active_loopback_proxy` | integration | covered |
 | REQ-012 | 手动接管 | 移除废弃内嵌直接接管，主操作语义统一为「接管桌面」（调用 macOS 原生屏幕共享） | `desktop/src/components/CabinWorkspace.tsx` | `desktop/tests/ui.test.mjs::产品收口与跨进程实时同步契约` | unit | covered |
 | REQ-013 | 手动接管 | 概览页暴露系统屏幕共享账号与掩码密码（支持显隐与显式复制，不静默污染宿主剪贴板） | `crates/cabin-core/src/manager.rs` | `desktop/tests/ui.test.mjs::Rust↔TypeScript Schema 契约` | unit | covered |
 | REQ-014 | 手动接管 | 「使用指南 → 手动接管」独立 Tab 清晰呈现凭据登录、共享类型选「标准」、原生快捷键操控 | `desktop/src/components/ClipboardGuideCard.tsx` | `desktop/tests/ui.test.mjs::共享类型选「标准」` | unit | covered |
@@ -161,3 +161,5 @@
 | REQ-145 | 窗口模式 | 签名应用在没有独立引擎的临时配置中直接提供接管，不再要求选择启动方式；取消风险确认不会启动计算舱 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/test_ui_smoke.sh::bundledDesktop` | live | covered |
 | REQ-146 | 生命周期 | 真实 Tart 隔离磁盘：同名不同舱、旧记录冲突、快照替换失败、空校验、注册表写入失败、回滚改名失败或假成功均保护原盘，重试与清理可核验 | `crates/cabin-core/src/manager.rs` | `scripts/test-snapshot-storage.sh::snapshotStorage` | live | covered |
 | REQ-147 | 生命周期 | 运行中快照替换失败仍恢复原舱并保留原快照；代理中断不短停、不覆盖基线 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::snapshotFailureRecovery` | integration | covered |
+| REQ-148 | 代理安全 | MCP 显式允许一次风险启动不等同于授权快照重启；无基线且仍不可达时不停止、不存档，恢复后可正常快照 | `crates/cabin-core/src/manager.rs` | `scripts/test_mcp_contract.py::snapshotPreflight` | integration | covered |
+| REQ-149 | 生命周期 | 签名版临时 macOS 客体写入、运行中快照、改写、回滚、开机核验旧内容，核对 SSH 身份和 MCP 联网并清理 | `crates/cabin-core/src/manager.rs` | `scripts/test-snapshot-live.sh::snapshotBoot` | live | covered |
