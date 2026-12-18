@@ -1,5 +1,5 @@
 use crate::config::{
-    builtin_blueprints, cabin_vm_name, detect_disk_free_gb, detect_host_memory_gb, find_blueprint,
+    blueprints_with_key, cabin_vm_name, detect_disk_free_gb, detect_host_memory_gb,
     now_unix, snapshot_vm_name, validate_name, BlueprintSpec, CabinPaths, CabinRecord,
     GlobalConfig, Registry, SnapshotRecord,
 };
@@ -125,6 +125,7 @@ pub struct DoctorReport {
     pub tart_bin: String,
     pub tart_version: String,
     pub max_active_cabins: usize,
+    pub inventory_available: bool,
     pub running_vms: Vec<String>,
     pub available_bases: Vec<String>,
     pub registered_cabins: usize,
@@ -145,9 +146,21 @@ impl CabinManager {
     }
 
     pub fn open_with_paths(paths: CabinPaths) -> Result<Self> {
+        Self::open_inner(paths, false)
+    }
+
+    pub fn open_for_inspection() -> Result<Self> {
+        Self::open_inner(CabinPaths::resolve()?, true)
+    }
+
+    fn open_inner(paths: CabinPaths, inspect: bool) -> Result<Self> {
         paths.ensure_dirs()?;
         let config = GlobalConfig::load(&paths)?;
-        let tart = TartDriver::resolve(config.tart_bin.as_deref())?;
+        let tart = if inspect {
+            TartDriver::discover(config.tart_bin.as_deref())
+        } else {
+            TartDriver::resolve(config.tart_bin.as_deref())?
+        };
         Ok(Self {
             paths,
             config,
@@ -166,11 +179,28 @@ impl CabinManager {
     }
 
     pub fn blueprints(&self) -> Vec<BlueprintSpec> {
-        builtin_blueprints()
+        blueprints_with_key(self.config.effective_ssh_key(&self.paths))
     }
 
     pub fn doctor(&self) -> Result<DoctorReport> {
-        let vms = self.tart.list()?;
+        self.inspect_host().map(|(report, _)| report)
+    }
+
+    pub fn desktop_report(&self) -> Result<(DoctorReport, Vec<CabinStatus>)> {
+        let (report, inventory) = self.inspect_host()?;
+        // Unknown VM state is not a stopped VM. Never expose lifecycle actions on it.
+        let cabins = match inventory {
+            Some(vms) => Registry::load(&self.paths)?.cabins.values()
+                .map(|rec| self.build_status(rec, Some(&vms), false)).collect(),
+            None => Vec::new(),
+        };
+        Ok((report, cabins))
+    }
+
+    fn inspect_host(&self) -> Result<(DoctorReport, Option<Vec<TartListItem>>)> {
+        let version = self.tart.version();
+        let inventory = version.as_ref().ok().and_then(|_| self.tart.list().ok());
+        let vms = inventory.as_deref().unwrap_or_default();
         let reg = Registry::load(&self.paths)?;
         let running_vms: Vec<String> = vms
             .iter()
@@ -186,7 +216,8 @@ impl CabinManager {
         let host_arch = std::env::consts::ARCH.to_string();
         let host_memory_gb = detect_host_memory_gb().unwrap_or(0);
         let disk_free_gb = detect_disk_free_gb(&self.paths.root).unwrap_or(0);
-        let tart_version = self.tart.version()?;
+        let tart_ok = version.is_ok();
+        let tart_version = version.unwrap_or_default();
         let tart_bin = self.tart.bin_path().to_string_lossy().to_string();
 
         let mut checks = Vec::new();
@@ -205,10 +236,14 @@ impl CabinManager {
 
         checks.push(EnvCheck {
             id: "tart".into(),
-            label: "Tart 虚拟化底座".into(),
-            status: "ok".into(),
-            detail: format!("v{tart_version} ({tart_bin})"),
-            hint: None,
+            label: "运行环境（Tart）".into(),
+            status: if tart_ok { "ok" } else { "error" }.into(),
+            detail: if tart_ok { format!("v{tart_version} ({tart_bin})") } else { "未找到可用的 Tart".into() },
+            hint: if tart_ok { None } else if self.config.tart_bin.is_some() {
+                Some(format!("请检查已配置的运行程序：{tart_bin}"))
+            } else {
+                Some("brew install cirruslabs/cli/tart".into())
+            },
         });
 
         let ssh_ok = command_ok("ssh", &["-V"]);
@@ -229,21 +264,22 @@ impl CabinManager {
             },
         });
 
-        let key_path = self.config.default_ssh_key.as_deref();
-        let key_exists = key_path.map(|p| Path::new(p).exists()).unwrap_or(false);
+        let key = self.config.effective_ssh_key(&self.paths);
+        let key_path = key.as_deref();
+        let key_exists = key_path.is_some_and(|p| Path::new(p).is_file());
         checks.push(EnvCheck {
             id: "ssh_key".into(),
-            label: "默认免密登录私钥".into(),
+            label: "新计算舱的本机连接密钥".into(),
             status: if key_exists { "ok" } else { "warn" }.into(),
             detail: match key_path {
                 Some(p) if key_exists => p.to_string(),
                 Some(p) => format!("配置的私钥不存在: {p}"),
-                None => "未配置默认私钥（创建舱时可手动指定 --ssh-key）".into(),
+                None => "尚未准备专用密钥".into(),
             },
-            hint: if key_exists {
-                None
+            hint: if key_exists { None } else if key_path.is_some() {
+                Some("请检查配置中的默认密钥路径，原有计算舱的设置不受影响。".into())
             } else {
-                Some("建议生成专用 ed25519 私钥并写入 ~/.cabin/config.json 的 default_ssh_key".into())
+                Some("运行 cabin setup 准备本机密钥，再将公钥授权给系统镜像中的登录账号。".into())
             },
         });
 
@@ -265,23 +301,19 @@ impl CabinManager {
 
         checks.push(EnvCheck {
             id: "base_images".into(),
-            label: "本地底座镜像".into(),
-            status: if available_bases.is_empty() {
-                "error"
+            label: "本地系统镜像".into(),
+            status: if !tart_ok { "warn" } else if available_bases.is_empty() { "error" } else { "ok" }.into(),
+            detail: if !tart_ok {
+                "待运行环境就绪后检查".into()
+            } else if inventory.is_none() {
+                "无法读取本地镜像和计算舱状态，请重新检测".into()
+            } else if available_bases.is_empty() {
+                "尚未准备 macOS 系统镜像".into()
             } else {
-                "ok"
-            }
-            .into(),
-            detail: if available_bases.is_empty() {
-                "尚未拉取任何 macOS 底座镜像".into()
-            } else {
-                format!("已就绪 {} 个可用底座", available_bases.len())
+                format!("已找到 {} 个本地镜像，登录权限需单独验证", available_bases.len())
             },
-            hint: if available_bases.is_empty() {
-                Some("执行 tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest 拉取官方底座".into())
-            } else {
-                None
-            },
+            hint: (inventory.is_some() && available_bases.is_empty())
+                .then(|| "tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest".into()),
         });
 
         checks.push(EnvCheck {
@@ -356,7 +388,7 @@ impl CabinManager {
             hint: proxy_hint,
         });
 
-        Ok(DoctorReport {
+        Ok((DoctorReport {
             cabin_home: self.paths.root.to_string_lossy().to_string(),
             host_arch,
             host_memory_gb,
@@ -364,11 +396,12 @@ impl CabinManager {
             tart_bin,
             tart_version,
             max_active_cabins: self.config.max_active_cabins,
+            inventory_available: inventory.is_some(),
             running_vms,
             available_bases,
             registered_cabins: reg.cabins.len(),
             checks,
-        })
+        }, inventory))
     }
 
     /// 一次性体检运行中计算舱内部的全部依赖环境（VNC/Git/Node/Rust/Pi/BlackHole）
@@ -580,6 +613,15 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         if absolute.symlink_metadata().is_ok_and(|m| !m.is_file() || m.nlink() > 1) { return Err(denied()); }
         let output = resolve(&absolute, 0)?;
         let mut managed = vec![self.paths.tart_vms()?, self.tart.bin_path().to_owned(), self.paths.root.join("runtime")];
+        managed.push(self.paths.root.join("id_ed25519"));
+        managed.push(self.paths.root.join("id_ed25519.pub"));
+        for entry in std::fs::read_dir(&self.paths.root)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if (name.starts_with("registry.json.") || name.starts_with("config.json.")) && name.ends_with(".tmp") {
+                managed.push(entry.path());
+            }
+        }
         for path in [self.paths.config_file(), self.paths.registry_file()] {
             managed.push(path.with_extension("json.tmp"));
             managed.push(path);
@@ -787,7 +829,7 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             return Err(CabinError::AlreadyExists(req.name));
         }
 
-        let bp = find_blueprint(&req.blueprint).unwrap_or(BlueprintSpec {
+        let bp = self.blueprints().into_iter().find(|b| b.id == req.blueprint).unwrap_or(BlueprintSpec {
             id: req.blueprint.clone(),
             description: "自定义配方".into(),
             default_cpu: 2,
@@ -807,16 +849,14 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         let cpu = req.cpu.unwrap_or(bp.default_cpu);
         let memory_mb = req.memory_mb.unwrap_or(bp.default_memory_mb);
 
+        let ssh_key = req.ssh_key.or_else(|| self.config.effective_ssh_key(&self.paths));
+        if ssh_key.as_ref().is_some_and(|key| !Path::new(key).is_file()) {
+            return Err(CabinError::InvalidArgument("指定的连接密钥不存在，请检查路径后再创建。".into()));
+        }
         self.clear_preview(&req.name)?; // Also discard orphaned caches left by older releases.
         self.tart.clone_vm(&base_image, &vm_name)?;
         self.tart.set_resources(&vm_name, cpu, memory_mb)?;
         std::fs::create_dir_all(self.paths.cabin_artifacts(&req.name))?;
-
-        let ssh_key = req
-            .ssh_key
-            .or_else(|| self.config.default_ssh_key.clone())
-            .or(bp.default_ssh_key)
-            .filter(|p| Path::new(p).exists());
 
         let rec = CabinRecord {
             name: req.name.clone(),

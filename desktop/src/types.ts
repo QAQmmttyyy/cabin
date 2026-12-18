@@ -140,6 +140,7 @@ export interface DoctorReport {
   tart_bin: string;
   tart_version: string;
   max_active_cabins: number;
+  inventory_available: boolean;
   running_vms: string[];
   available_bases: string[];
   registered_cabins: number;

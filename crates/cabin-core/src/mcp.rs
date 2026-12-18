@@ -469,6 +469,10 @@ fn handle_tool_call(manager: &CabinManager, params: &Value) -> std::result::Resu
         .and_then(|v| v.as_str())
         .ok_or_else(|| "缺少 tools/call 参数 name".to_string())?;
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    // MCP can initialize before Tart is installed. Only diagnostics may run without it.
+    if tool != "cabin_doctor" {
+        manager.tart.version().map_err(|e| e.to_string())?;
+    }
     let cabin_hint = args.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
     let started = Instant::now();
 

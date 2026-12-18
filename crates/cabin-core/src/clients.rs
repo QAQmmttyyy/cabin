@@ -1,4 +1,4 @@
-use crate::config::CabinPaths;
+use crate::config::{CabinPaths, GlobalConfig};
 use crate::error::{CabinError, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -534,23 +534,24 @@ pub fn bootstrap_host_env() -> Result<BootstrapReport> {
         }),
     }
 
-    // 2. 免密 SSH 私钥（优先复用本机已有，缺失时自动生成 ~/.cabin/id_ed25519）
+    // 2. Respect explicit paths. Only generate Cabin's own identity.
     let home = home_dir()?;
-    let existing_keys = [
-        home.join(".ssh/chatfly_e2e_ed25519"),
-        paths.root.join("id_ed25519"),
-        home.join(".ssh/id_ed25519"),
-    ];
-    if let Some(found) = existing_keys.iter().find(|p| p.exists()) {
+    let config = GlobalConfig::load(&paths)?;
+    if let Some(key) = config.effective_ssh_key(&paths) {
+        let ok = Path::new(&key).is_file();
         steps.push(BootstrapStep {
             id: "ssh_key".into(),
-            label: "免密 SSH 私钥".into(),
-            ok: true,
-            detail: format!("已就绪（{}）", found.display()),
+            label: "本机连接密钥".into(),
+            ok,
+            detail: if ok { format!("已就绪（{key}）") } else { format!("请检查已配置的私钥路径：{key}") },
         });
     } else {
         let key_path = paths.root.join("id_ed25519");
+        if key_path.is_symlink() || key_path.with_extension("pub").is_symlink() || key_path.with_extension("pub").exists() {
+            return Err(CabinError::InvalidArgument("检测到已有密钥文件，请检查后再初始化，未覆盖原文件。".into()));
+        }
         let gen = Command::new("ssh-keygen")
+            .stdin(std::process::Stdio::null())
             .args([
                 "-t",
                 "ed25519",

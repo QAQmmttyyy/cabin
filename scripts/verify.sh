@@ -1063,6 +1063,7 @@ print("    ✅ CLI 沙箱集成测试通过（blueprints/list/doctor/proxy-check
 PY
 
 echo "==> [8/9] MCP 全协议契约测试（协商 · Tools · Resources · Prompts · 错误码）"
+bash "$ROOT/scripts/test-first-run.sh" "$BIN"
 python3 "$ROOT/scripts/test_mcp_contract.py" "$BIN"
 
 echo "==> [9/9] RTM 需求可追溯矩阵与质量棘轮校验"

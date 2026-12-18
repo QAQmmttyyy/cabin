@@ -363,6 +363,7 @@ export const MOCK_DOCTOR_OK: DoctorReport = {
   tart_bin: "/Users/demo/.local/bin/tart",
   tart_version: "2.43.0",
   max_active_cabins: 1,
+  inventory_available: true,
   running_vms: ["cabin-chatfly-dev"],
   available_bases: [
     "chatfly-e2e-gold",

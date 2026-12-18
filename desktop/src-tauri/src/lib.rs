@@ -80,9 +80,8 @@ fn open_manager() -> Result<CabinManager, String> {
 #[tauri::command]
 async fn get_overview() -> Result<OverviewPayload, String> {
     run_blocking(|| {
-        let mgr = open_manager()?;
-        let doctor = mgr.doctor().map_err(|e| e.to_string())?;
-        let cabins = mgr.desktop_overview().map_err(|e| e.to_string())?;
+        let mgr = CabinManager::open_for_inspection().map_err(|e| e.to_string())?;
+        let (doctor, cabins) = mgr.desktop_report().map_err(|e| e.to_string())?;
         let blueprints = mgr.blueprints();
         let cabin_bin = resolve_cabin_bin();
         Ok(OverviewPayload {

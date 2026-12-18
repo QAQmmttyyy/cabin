@@ -276,7 +276,11 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
         });
     }
 
-    let mgr = CabinManager::open().map_err(|e| e.to_string())?;
+    let mgr = if matches!(cmd, "doctor" | "mcp") {
+        CabinManager::open_for_inspection()
+    } else {
+        CabinManager::open()
+    }.map_err(|e| e.to_string())?;
 
     match cmd {
         "doctor" => {
@@ -285,12 +289,13 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 print_json(&report)?;
             } else {
                 println!("Cabin Home  : {}", report.cabin_home);
-                println!("Tart        : {} ({})", report.tart_version, report.tart_bin);
+                let unknown = !report.inventory_available;
+                println!("Tart        : {} ({})", if report.tart_version.is_empty() { "未就绪" } else { &report.tart_version }, report.tart_bin);
                 println!("活跃配额上限: {} 台", report.max_active_cabins);
                 println!("已登记计算舱: {} 台", report.registered_cabins);
                 println!(
                     "当前运行中  : {}",
-                    if report.running_vms.is_empty() {
+                    if unknown { "未能确认".to_string() } else if report.running_vms.is_empty() {
                         "无".to_string()
                     } else {
                         report.running_vms.join(", ")
@@ -298,7 +303,7 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 );
                 println!(
                     "可用黄金底座: {}",
-                    if report.available_bases.is_empty() {
+                    if unknown { "未能确认".to_string() } else if report.available_bases.is_empty() {
                         "无".to_string()
                     } else {
                         report.available_bases.join(", ")

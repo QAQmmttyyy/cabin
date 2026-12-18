@@ -53,12 +53,16 @@ pub struct StartOptions {
 }
 
 impl TartDriver {
+    // Diagnostics must be able to report a missing or broken driver.
+    pub(crate) fn discover(override_bin: Option<&str>) -> Self {
+        Self::resolve(override_bin).unwrap_or_else(|_| Self { bin: override_bin.unwrap_or("tart").into() })
+    }
+
     pub fn resolve(override_bin: Option<&str>) -> Result<Self> {
         if let Some(p) = override_bin {
-            let pb = PathBuf::from(p);
-            if pb.exists() {
-                return Ok(Self { bin: pb });
-            }
+            let driver = Self { bin: PathBuf::from(p) };
+            driver.version()?;
+            return Ok(driver);
         }
         let mut candidates = vec![PathBuf::from("tart")];
         if let Ok(home) = std::env::var("HOME") {
@@ -188,7 +192,13 @@ impl TartDriver {
     }
 
     fn run_capture(&self, args: &[&str]) -> Result<String> {
-        let out = Command::new(&self.bin).args(args).output()?;
+        let out = Command::new(&self.bin).args(args).output().map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                CabinError::BinaryNotFound(self.bin.display().to_string())
+            } else {
+                e.into()
+            }
+        })?;
         if !out.status.success() {
             return Err(CabinError::CommandFailed {
                 cmd: format!("tart {}", args.join(" ")),

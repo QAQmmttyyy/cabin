@@ -143,14 +143,14 @@ pub(crate) fn ssh_identity_candidates(home: &Path) -> [PathBuf; 3] {
     [home.join(".ssh/chatfly_e2e_ed25519"), home.join(".cabin/id_ed25519"), home.join(".ssh/id_ed25519")]
 }
 
-pub fn resolve_default_ssh_key() -> Option<String> {
-    let candidates = ssh_identity_candidates(&PathBuf::from(std::env::var_os("HOME")?));
-    let selected = candidates.iter().find(|p| p.exists()).unwrap_or(&candidates[1]);
-    Some(selected.to_string_lossy().into_owned())
+pub fn builtin_blueprints() -> Vec<BlueprintSpec> {
+    let default_key = CabinPaths::resolve().ok().and_then(|paths| {
+        GlobalConfig::load(&paths).ok()?.effective_ssh_key(&paths)
+    });
+    blueprints_with_key(default_key)
 }
 
-pub fn builtin_blueprints() -> Vec<BlueprintSpec> {
-    let default_key = resolve_default_ssh_key();
+pub(crate) fn blueprints_with_key(default_key: Option<String>) -> Vec<BlueprintSpec> {
     vec![
         BlueprintSpec {
             id: "macos-gui-audio".to_string(),
@@ -201,20 +201,23 @@ impl Default for GlobalConfig {
     fn default() -> Self {
         let host_gb = detect_host_memory_gb().unwrap_or(16);
         let max_active = if host_gb >= 32 { 2 } else { 1 };
-        let default_ssh_key = std::env::var("HOME")
-            .ok()
-            .map(|h| ssh_identity_candidates(Path::new(&h))[0].clone())
-            .filter(|p| p.exists())
-            .map(|p| p.to_string_lossy().to_string());
         Self {
             max_active_cabins: max_active,
             tart_bin: None,
-            default_ssh_key,
+            default_ssh_key: None,
         }
     }
 }
 
 impl GlobalConfig {
+    // Never select another project's identity merely because it exists on this Mac.
+    pub fn effective_ssh_key(&self, paths: &CabinPaths) -> Option<String> {
+        self.default_ssh_key.clone().or_else(|| {
+            let key = paths.root.join("id_ed25519");
+            key.is_file().then(|| key.to_string_lossy().into_owned())
+        })
+    }
+
     pub fn load(paths: &CabinPaths) -> Result<Self> {
         let f = paths.config_file();
         if !f.try_exists()? && !f.is_symlink() {
@@ -322,9 +325,14 @@ impl Registry {
 
 pub fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path)?;
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
+    if let Err(e) = file.write_all(&bytes).and_then(|_| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
