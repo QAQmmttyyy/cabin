@@ -64,6 +64,12 @@ export interface NetworkState {
   summary: string;
 }
 
+export interface InboxItem {
+  name: string;
+  size: number | null;
+  modified: number;
+}
+
 export interface CabinEvent {
   preview_id?: string;
   ts: number;

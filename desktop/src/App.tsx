@@ -19,6 +19,7 @@ import type {
   BannerNotice,
   BootstrapReport,
   CabinEvent,
+  InboxItem,
   CabinStatus,
   LaunchMode,
   EmbeddedVncSession,
@@ -72,6 +73,9 @@ export function App() {
   const [networkStates, setNetworkStates] = useState<Record<string, NetworkState>>({});
   const [guestHealth, setGuestHealth] = useState<Record<string, GuestHealth>>({});
   const [events, setEvents] = useState<CabinEvent[]>([]);
+  const [eventsFailed, setEventsFailed] = useState(false);
+  const eventsSeq = useRef(0);
+  const [inbox, setInbox] = useState<{key: string; items: InboxItem[] | null}>();
   const [termLogs, setTermLogs] = useState<Record<string, TerminalEntry[]>>({});
   const [termCwds, setTermCwds] = useState<Record<string, string>>({});
   const [mcpClients, setMcpClients] = useState<McpClientStatus[]>([]);
@@ -127,15 +131,18 @@ export function App() {
     }
   }, []);
 
-  const loadEvents = useCallback(async (cabinName?: string) => {
+  const loadEvents = useCallback(async (cabinName: string) => {
+    if (cabinName !== activeCabinNameRef.current) return;
+    const seq = ++eventsSeq.current;
     try {
-      const list = await invoke<CabinEvent[]>("list_cabin_events", {
-        cabin: cabinName || null,
-        limit: 40,
-      });
+      const list = await invoke<CabinEvent[]>("list_cabin_events", { cabin: cabinName, limit: 40 });
+      if (seq !== eventsSeq.current) return;
       setEvents(list);
+      setEventsFailed(false);
     } catch {
-      // 忽略
+      if (seq !== eventsSeq.current) return;
+      setEvents([]);
+      setEventsFailed(true);
     }
   }, []);
 
@@ -291,9 +298,35 @@ export function App() {
       ? overview?.cabins.find((c) => c.name === nav.name) ?? null
       : null;
 
+  const workspaceKey = activeCabin ? `${activeCabin.name}/${activeCabin.instance_key}` : "";
   useEffect(() => {
     activeCabinNameRef.current = activeCabin?.name ?? "";
-  }, [activeCabin?.name]);
+    ++eventsSeq.current;
+    setEvents([]);
+    setEventsFailed(false);
+    if (activeCabin) void loadEvents(activeCabin.name);
+  }, [workspaceKey, loadEvents]);
+
+  useEffect(() => {
+    if (!activeCabin || tab !== "overview") return;
+    let disposed = false;
+    let fetching = false;
+    const refresh = async () => {
+      if (fetching || document.hidden) return;
+      fetching = true;
+      const items = await invoke<InboxItem[]>("recent_inbox", {name: activeCabin.name}).catch(() => null);
+      if (!disposed) setInbox({ key: workspaceKey, items });
+      fetching = false;
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [workspaceKey, tab]);
 
   // 跨进程实时同步核心：监听 Rust 后端推送的 MCP / CLI / Supervisor 状态变更 + 窗口聚焦兜底
   const syncFromExternal = useCallback(
@@ -877,7 +910,9 @@ export function App() {
             liveTile={liveTiles[activeCabin.name]}
             networkState={networkStates[activeCabin.name]}
             guestHealth={guestHealth[activeCabin.name]}
-            events={events}
+            events={events.filter(e => !e.cabin || e.cabin === activeCabin.name)}
+            eventsFailed={eventsFailed}
+            inbox={inbox?.key === workspaceKey ? inbox.items : undefined}
             termCwd={termCwds[activeCabin.name] || "~"}
             termEntries={termLogs[activeCabin.name] || []}
             onTabChange={setTab}

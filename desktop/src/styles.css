@@ -656,6 +656,52 @@ input[type="checkbox"] {
   flex-shrink: 0;
 }
 
+.hero-viewport.compact {
+  aspect-ratio: auto;
+  max-height: none;
+  overflow: visible;
+  justify-content: space-between;
+  padding: 16px 18px;
+  gap: 16px;
+  box-shadow: none;
+}
+
+.compact .viewport-hud {
+  position: static;
+  flex-shrink: 0;
+}
+
+.compact .viewport-standby {
+  padding: 0;
+  gap: 4px;
+  align-items: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: none;
+}
+
+.compact .standby-sub { color: #d4d4d8; }
+.compact summary { cursor: pointer; }
+.compact .hud-actions { background: #242426; box-shadow: none; }
+
+.workspace-digest {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.digest-item, .digest-empty {
+  padding: 9px 16px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.digest-item { display: flex; flex-direction: column; gap: 2px; }
+.digest-item + .digest-item { border-top: 1px solid var(--hairline); }
+.digest-item strong { color: var(--status-err); }
+.digest-item > :last-child, .digest-empty { color: var(--ink-secondary); font-size: 12px; }
+.workspace-digest .section-inline-head { flex-wrap: wrap; gap: 6px; }
+
 .hero-media-layer {
   position: absolute;
   inset: 0;

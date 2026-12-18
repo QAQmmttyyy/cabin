@@ -385,11 +385,22 @@ test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而�
   assert.match(sheet, /双向同步/);
   assert.equal((sheet.match(/type="checkbox"/g) ?? []).length, 2);
   assert.doesNotMatch(sheet, /type="checkbox"[^>]*checked/);
-  const render = (running_mode, extra = {}) => renderToStaticMarkup(React.createElement(CabinWorkspace, {
-    cabin: { ...cabin, running_mode, ...extra }, tab: 'overview', events: [], termEntries: [], busyKey: null,
+  const render = (running_mode, extra = {}, props = {}) => renderToStaticMarkup(React.createElement(CabinWorkspace, {
+    cabin: { ...cabin, running_mode, ...extra }, tab: 'overview', events: [], termEntries: [], busyKey: null, ...props,
   }));
+  // workspaceDigest: scoped activity metadata only, never echo command bodies.
+  const digest = render(null, {}, {events: [
+    {cabin:'other', caller:'cli', action:'stop', ok:true, ts:99},
+    {cabin:'demo', caller:'mcp', action:'cabin_exec', ok:false, ts:88, summary:'PRIVATE_BODY'},
+  ], inbox:[{name:'result.dmg',size:4096,modified:89}]});
+  assert.match(digest, /最近活动/);
+  assert.match(digest, /执行命令.*失败/);
+  assert.match(digest, /result.dmg.*4 KiB/);
+  assert.doesNotMatch(digest, /停止计算舱|PRIVATE_BODY/);
   const actual = render({ native: true, isolate_audio: false, isolate_clipboard: true });
-  assert.equal((actual.match(/>接管<\/button>/g) ?? []).length, 2);
+  assert.equal((actual.match(/>接管<\/button>/g) ?? []).length, 1);
+  const withImage = render({native:true}, {}, {thumbUrl:'qa.png'});
+  assert.equal((withImage.match(/>接管<\/button>/g) ?? []).length, 2);
   assert.doesNotMatch(actual, /原生窗口|Tart|Guest Agent/);
   const background = render({ native: false, isolate_audio: true, isolate_clipboard: true });
   assert.match(background, /屏幕共享<\/button>/);
@@ -405,7 +416,8 @@ test("LaunchSheet 默认原生且隔离，工作台展示本次实际参数而�
   assert.match(background, /输入账号与密码/);
   const saved = { native: false, isolate_audio: false, isolate_clipboard: true };
   const detached = render(saved, { detachable: true, window_runtime: true, desktop_mode: { ...saved, native: true } });
-  assert.equal((detached.match(/>接管<\/button>/g) ?? []).length, 2);
+  assert.equal((detached.match(/>接管<\/button>/g) ?? []).length, 1);
+  assert.equal((render(saved, {detachable:true}, {thumbUrl:'qa.png'}).match(/>接管<\/button>/g) ?? []).length, 2);
   assert.equal((detached.match(/role="switch"/g) ?? []).length, 2);
   assert.match(detached, /关闭窗口.*继续运行/);
   assert.doesNotMatch(detached, /重启并应用|最小化窗口|打开窗口|启动并接管/);

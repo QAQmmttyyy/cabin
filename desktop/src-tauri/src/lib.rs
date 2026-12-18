@@ -344,11 +344,56 @@ async fn close_embedded_vnc(name: String, pool: State<'_, VncProxyPool>) -> Resu
     Ok(())
 }
 
+#[derive(Serialize)]
+struct InboxItem {
+    name: String,
+    size: Option<u64>,
+    modified: i64,
+}
+
+fn inbox_dir(name: &str) -> Result<std::path::PathBuf, String> {
+    let mgr = open_manager()?;
+    let reg = cabin_core::Registry::load(&mgr.paths).map_err(|e| e.to_string())?;
+    if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) || !reg.cabins.contains_key(name) {
+        return Err("未找到该计算舱，请刷新后重试。".into());
+    }
+    Ok(mgr.paths.cabin_artifacts(name))
+}
+
+// Only inspect the inbox root. Never open guest files or follow guest links.
+fn inbox_items(dir: &Path) -> std::io::Result<Vec<InboxItem>> {
+    let mut items = Vec::new();
+    match dir.symlink_metadata() {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(items),
+        Ok(meta) if !meta.is_dir() => return Err(std::io::ErrorKind::InvalidInput.into()),
+        Err(err) => return Err(err),
+        _ => {}
+    }
+    for entry in dir.read_dir()? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') { continue; }
+        let meta = match entry.metadata() {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            other => other?,
+        };
+        if !meta.is_file() && !meta.is_dir() { continue; }
+        items.push(InboxItem { name, size: meta.is_file().then(|| meta.len()), modified: meta.mtime() });
+        items.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+        items.truncate(3);
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+async fn recent_inbox(name: String) -> Result<Vec<InboxItem>, String> {
+    run_blocking(move || inbox_items(&inbox_dir(&name)?).map_err(|e| e.to_string())).await
+}
+
 #[tauri::command]
 async fn open_artifacts_folder(name: String) -> Result<String, String> {
     run_blocking(move || {
-        let mgr = open_manager()?;
-        let dir = mgr.paths.cabin_artifacts(&name);
+        let dir = inbox_dir(&name)?;
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let out = Command::new("open")
             .arg(&dir)
@@ -980,6 +1025,7 @@ pub fn run() {
             read_screen_password,
             close_embedded_vnc,
             open_artifacts_folder,
+            recent_inbox,
             capture_cabin_thumb,
             read_cached_thumb,
             probe_guest_health,
@@ -1006,6 +1052,26 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn inbox_metadata_only() {
+        let root = std::env::temp_dir().join(format!("cabin-inbox-{}", std::process::id()));
+        let dir = root.join("inbox");
+        assert!(inbox_items(&dir).unwrap().is_empty());
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("link")).unwrap();
+        assert!(inbox_items(&dir.join("link")).is_err());
+        std::fs::write(dir.join(".hidden"), b"hidden").unwrap();
+        assert!(inbox_items(&dir).unwrap()[0].size.is_none());
+        for n in 1..=4 {
+            let file = File::create(dir.join(n.to_string())).unwrap();
+            file.set_len(n).unwrap();
+            file.set_modified(std::time::SystemTime::now() + Duration::from_secs(n * 10)).unwrap();
+        }
+        let items = inbox_items(&dir).unwrap();
+        assert_eq!(items.iter().map(|v| v.size).collect::<Vec<_>>(), [Some(4), Some(3), Some(2)]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn runtime_recovery_after_missing_sample() {

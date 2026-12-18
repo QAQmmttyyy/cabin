@@ -23,6 +23,7 @@ import { ClipboardGuideCard } from "./ClipboardGuideCard";
 import type {
   BannerNotice,
   CabinEvent,
+  InboxItem,
   CabinStatus,
   LaunchMode,
   EmbeddedVncSession,
@@ -66,6 +67,8 @@ export interface CabinWorkspaceProps {
   networkState?: NetworkState;
   guestHealth?: GuestHealth;
   events: CabinEvent[];
+  eventsFailed?: boolean;
+  inbox?: InboxItem[] | null;
   termCwd: string;
   termEntries: TerminalEntry[];
   pinHudForPreview?: boolean;
@@ -93,6 +96,19 @@ export interface CabinWorkspaceProps {
   onReadPassword: () => Promise<string | undefined>;
   onCopyPassword: () => void;
   onCopyText?: (text: string, label: string) => void;
+}
+
+const activityLabels: Record<string, string> = {
+  start: '启动计算舱', stop: '停止计算舱', create: '新建计算舱', delete: '删除计算舱',
+  exec: '执行命令', dispatch: '执行任务', screenshot: '截取画面', screen: '截取画面',
+  pull: '取回文件', push: '发送文件', open: '接管桌面', snapshot: '创建快照', rollback: '恢复快照',
+  net_sync: '重新连接网络', network_auto_heal: '自动修复网络', status: '查询状态',
+};
+
+function inboxSize(bytes: number | null) {
+  if (bytes === null) return '文件夹';
+  const unit = Math.min(4, Math.floor(Math.log2(Math.max(bytes, 1)) / 10));
+  return `${Number((bytes / 1024 ** unit).toFixed(1))} ${['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]}`;
 }
 
 function nextMode(cabin: CabinStatus): LaunchMode {
@@ -154,6 +170,8 @@ export function CabinWorkspace({
   networkState,
   guestHealth,
   events,
+  eventsFailed,
+  inbox,
   termCwd,
   termEntries,
   pinHudForPreview = false,
@@ -236,6 +254,8 @@ export function CabinWorkspace({
   const scenario = getScenarioDisplay(cabin.blueprint);
   const diskText = formatDiskUsage(cabin.disk_size_gb, cabin.disk_quota_gb);
   const sshUser = cabin.ssh_user || "admin";
+  const hasMedia = cabin.running && !!(liveTile || thumbUrl);
+  const recent = events.filter(ev => ev.cabin === cabin.name).slice(0, 3);
 
   const submitCommand = (raw: string) => {
     const cmd = raw.trim();
@@ -396,7 +416,7 @@ export function CabinWorkspace({
       {/* 独立滚动容器（WebKit 安全防裁切结构：内部 .main-body-inner 子项不收缩） */}
       <div className="main-body">
         <div className="main-body-inner">
-          <div className="hero-viewport">
+          <div className={`hero-viewport${hasMedia ? '' : ' compact'}`}>
             {cabin.running ? (
               liveTile ? (
                 <div className="hero-media-layer">
@@ -421,13 +441,13 @@ export function CabinWorkspace({
                 </div>
               ) : (
                 <div className="viewport-standby">
-                  <div className="standby-title">计算舱正在运行</div>
+                  <div className="standby-title">{cabin.ip || '计算舱正在运行'}</div>
                   <div className="standby-sub">
                     {cabin.detachable ? "随时点「接管」操作桌面。关闭窗口后，任务继续运行。"
                       : native ? "点「接管」即可操作桌面。离开时请最小化，关闭窗口会停止此舱。"
                       : cabin.window_runtime ? "本次可用「屏幕共享」。下次启动后可随时接管，无需重启。"
                       : "可用「屏幕共享」操作桌面。下次启动时选「打开窗口」即可接管。"}
-                    {cabin.preview_isolated && " 此舱不接收旧版截图，请升级 CLI 并重启旧 MCP，或点「截图一次」。"}
+                    {cabin.preview_isolated && <details><summary>旧截图不可用 · 如何升级 CLI？</summary>为避免显示其他实例的画面，仅显示新版截图。请同步更新桌面端和 CLI，再重启 MCP 连接。也可直接点「截图一次」。</details>}
                   </div>
                 </div>
               )
@@ -439,21 +459,6 @@ export function CabinWorkspace({
                     ? `当前宿主机活跃配额已满（${runningOtherName} 运行中）。切换前需确认停止旧舱。`
                     : cabin.window_runtime ? "启动后在后台运行，需要操作桌面时点「接管」。" : "启动时可以选择手动操作或后台运行。"}
                 </div>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{
-                    marginTop: 6,
-                    background: "rgba(255,255,255,0.12)",
-                    color: "#fff",
-                    borderColor: "rgba(255,255,255,0.18)",
-                  }}
-                  disabled={isBusy}
-                  onClick={start}
-                >
-                  <IconPlay size={12} />
-                  {activeCount >= maxActive ? "切换并启动" : "启动计算舱"}
-                </button>
               </div>
             )}
 
@@ -461,7 +466,7 @@ export function CabinWorkspace({
               <div
                 className={`viewport-hud ${liveTile || !thumbUrl || pinHudForPreview ? "pinned" : ""}`}
               >
-                <div className="hud-pill">
+                {hasMedia && <div className="hud-pill">
                   <span className="dot running" />
                   <span>{liveTile ? "实时画面" : thumbUrl ? "上次截图" : "运行中"}</span>
                   {cabin.ip && (
@@ -470,7 +475,7 @@ export function CabinWorkspace({
                       <span className="mono">{cabin.ip}</span>
                     </>
                   )}
-                </div>
+                </div>}
                 <div className="hud-actions">
                   <button
                     type="button"
@@ -492,7 +497,7 @@ export function CabinWorkspace({
                       {capturing ? "截图中…" : "截图一次"}
                     </button>
                   )}
-                  <button
+                  {hasMedia && <button
                     type="button"
                     className="hud-btn primary"
                     onClick={openDesktop}
@@ -501,7 +506,7 @@ export function CabinWorkspace({
                   >
                     <IconExternal size={12} />
                     {openLabel}
-                  </button>
+                  </button>}
                 </div>
               </div>
             )}
@@ -552,6 +557,32 @@ export function CabinWorkspace({
 
           {tab === "overview" && (
             <>
+              <div className="workspace-digest">
+                <section className="group-card">
+                  <div className="section-inline-head">
+                    <span className="section-title">最近活动</span>
+                    <button className="btn btn-sm" onClick={() => onTabChange('activity')}>查看日志</button>
+                  </div>
+                  {recent.length ? recent.map((ev, i) => (
+                    <div className="digest-item" key={i}>
+                      <span>{activityLabels[ev.action.replace(/^cabin_/, '')] ?? '其他操作'}{!ev.ok && <strong> · 调用失败</strong>}</span>
+                      <span>{callerLabel(ev.caller)} · {formatTime(ev.ts)}</span>
+                    </div>
+                  )) : <div className="digest-empty">{eventsFailed ? '暂时无法读取活动，请到日志页刷新。' : '暂无这台计算舱的活动记录。'}</div>}
+                </section>
+                <section className="group-card">
+                  <div className="section-inline-head">
+                    <span className="section-title">收件箱 · 最近修改</span>
+                    <button className="btn btn-sm" onClick={onOpenArtifacts}>在访达中查看</button>
+                  </div>
+                  {inbox?.length ? inbox.map((item, i) => (
+                    <div className="digest-item" key={i}>
+                      <bdi>{item.name}</bdi>
+                      <span>{inboxSize(item.size)} · {formatTime(item.modified)}</span>
+                    </div>
+                  )) : <div className="digest-empty">{inbox === null ? '暂时无法读取收件箱。' : inbox ? '暂无文件。舱内放入共享收件箱的内容会显示在这里。' : '正在读取收件箱…'}</div>}
+                </section>
+              </div>
               <section className="group-card sharing-settings" aria-label="下次启动设置">
                 <div className="group-row">
                   <span className="group-row-label">下次从这里启动
@@ -736,7 +767,7 @@ export function CabinWorkspace({
               </div>
               {events.length === 0 ? (
                 <div className="empty-inline">
-                  暂无活动记录——通过 MCP、CLI 或本窗口操作该计算舱后会自动记录在此。
+                  {eventsFailed ? '暂时无法读取活动记录，请刷新重试。' : '暂无活动记录——通过 MCP、CLI 或本窗口操作该计算舱后会自动记录在此。'}
                 </div>
               ) : (
                 events.map((ev, idx) => (

@@ -97,6 +97,11 @@ const baseArgs: CabinWorkspaceProps = {
   networkState: MOCK_NET_ONLINE,
   guestHealth: MOCK_GUEST_HEALTH,
   events: MOCK_EVENTS,
+  inbox: [
+    {name:'验收报告.pdf', size:1147632, modified:1750000000},
+    {name:'测试截图及录屏', size:null, modified:1749000000},
+    {name:'build-1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef-macos.dmg', size:5702016, modified:1748000000},
+  ],
   termCwd: "~/projects/chatfly",
   termEntries: MOCK_TERM_ENTRIES,
   onTabChange: noop,

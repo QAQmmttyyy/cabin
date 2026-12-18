@@ -58,11 +58,22 @@ expect '准备 macOS 系统镜像'
 has '尚未检测到已配置的 MCP 客户端'
 if has '新建计算舱' || has '已接 0 个客户端'; then exit 1; fi
 shot image
+# signedDigest: actual local metadata, never show raw commands, hidden files or links.
+mkdir -p "$t/.cabin/artifacts/demo"
+mkfile 4k "$t/.cabin/artifacts/demo/qa-result.dmg"
+touch "$t/.cabin/artifacts/demo/.ignored"
+ln -s qa-result.dmg "$t/.cabin/artifacts/demo/ignored-link"
+printf '%s\n' '{"ts":1750000000,"caller":"cli","cabin":"demo","ok":false,"action":"exec","summary":"PRIVATE_BODY","duration_ms":7}' >> "$t/.cabin/logs/events.jsonl"
 # A stopped fixture exercises the explicit Tauri credential path, not screen sharing.
 printf '%s\n' '{"version":1,"cabins":{"demo":{"name":"demo","vm_name":"cabin-demo","blueprint":"macos-dev","base_image":"test","cpu":2,"memory_mb":4096,"ssh_user":"admin","vnc_password":"qa-only","created_at":1}}}' > "$t/.cabin/registry.json"
 press '重新检测'
 expect '显示密码'
-if has 'qa-only'; then exit 1; fi
+expect 'qa-result.dmg'
+has '4 KiB'; has '调用失败'
+if has 'qa-only' || has 'ignored' || has 'PRIVATE_BODY'; then exit 1; fi
+jq -e '[..|objects|select(.role=="button" and (.name=="查看日志" or .name=="在访达中查看"))|.bounds]|sort_by(.x)|length==2 and .[0].y==.[1].y and .[0].x+.[0].width<.[1].x' "$t/ax" >/dev/null
+shot digest
+press '查看日志'; expect 'PRIVATE_BODY'; press '概览'; expect '显示密码'
 press '显示密码'; expect 'qa-only'; press '隐藏密码'; expect '显示密码'
 if has 'qa-only'; then exit 1; fi
 echo '    ✅ signedFirstRun：缺少运行环境 → 恢复与重检 → 初始化 → 待授权镜像，显式显示、隐藏测试凭据通过'

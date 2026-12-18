@@ -313,6 +313,8 @@ async function auditManualPreview(cdp) {
           }
           return snapshot;
         }
+        if (cmd === 'list_cabin_events') return [{cabin:args.cabin,caller:'cli',action:'exec',ok:true,ts:10,summary:'PRIVATE_BODY'}];
+        if (cmd === 'recent_inbox') return [{name:args.name+'-receipt.dmg',size:4096,modified:11}];
         if (cmd === 'read_screen_password') {
           if (args.instance !== guest.instance_key || args.name !== guest.name) throw Error('wrong credential target');
           return 'qa-only';
@@ -364,8 +366,13 @@ async function auditManualPreview(cdp) {
   }
   const captures = () => run(`calls.filter(c => c === 'capture_cabin_thumb').length`);
   assert.equal(await captures(), 0, '启动不得请求舱内录屏');
+  // compactWorkspace: metadata comes from local records, not screenshot or command text.
+  assert.ok(await run(`document.querySelector('.hero-viewport').offsetHeight < 160 &&
+    document.querySelector('.workspace-digest').innerText.includes('demo-receipt.dmg') &&
+    document.querySelector('.workspace-digest').innerText.includes('执行命令') && !document.body.innerText.includes('PRIVATE_BODY') &&
+    !document.querySelector('.hud-btn.primary') && !!document.querySelector('.topbar .btn-primary')`));
   for (const trigger of ["window.dispatchEvent(new Event('focus'))", "document.dispatchEvent(new Event('visibilitychange'))",
-      "syncCabin({payload:{latest_event:{caller:'cli',action:'exec'}}})", "document.querySelector('.hud-btn.primary').click()"] ) {
+      "syncCabin({payload:{latest_event:{caller:'cli',action:'exec'}}})", "document.querySelector('.topbar .btn-primary').click()"] ) {
     await run(trigger + '; void 0');
     await new Promise(r => setTimeout(r, 250));
   }
@@ -669,6 +676,10 @@ async function auditManualPreview(cdp) {
   assert.ok(await run(`!!document.querySelector('.viewport-standby') && !document.querySelector('.hero-thumb-img') && !document.querySelector('.toast.err')`));
   assert.equal(await captures(), 8, '重建同名舱不触发截图');
   const shares = await run(`calls.filter(x=>x==='open_cabin_desktop').length`);
+  const showPreview = () => step(`guest.preview_id = 'sample-'+calls.length; guest.preview_path='demo.png'; window.cached=picture('png',220); syncCabin({})`);
+  const clearPreview = () => step(`guest.preview_id=null; guest.preview_path=null; window.cached=null; syncCabin({})`);
+  assert.ok(await run(`!document.querySelector('.hud-btn.primary') && !!lifecycleButton('接管')`));
+  await showPreview();
   for (const [index, selector] of ['.topbar', '.viewport-hud'].entries()) {
     const button = `Array.from(document.querySelectorAll('${selector} button')).find(b => b.textContent.trim() === '接管')`;
     assert.ok(await run(`!!(${button}) && !/原生窗口|Tart/.test((${button}).title)`));
@@ -676,6 +687,7 @@ async function auditManualPreview(cdp) {
     assert.equal(await run(`calls.filter(x=>x==='focus_native_window').length`), index + 1);
   }
   assert.equal(await run(`calls.filter(x=>x==='open_cabin_desktop').length`), shares);
+  await clearPreview();
   // desktopModeControls: live and next launch must remain independent.
   await step(`window.toggleSetting = label => document.querySelector('[role=switch][aria-label="'+label+'"]').click(); toggleSetting('共享剪贴板')`);
   assert.ok(await run(`!guest.desktop_mode.isolate_clipboard && guest.running_mode.isolate_clipboard && !!lifecycleButton('重启并应用')`));
@@ -689,6 +701,7 @@ async function auditManualPreview(cdp) {
   await step(`window.failNext='save_desktop_mode'; toggleSetting('共享声音')`);
   assert.ok(await run(`!guest.desktop_mode.isolate_audio && document.querySelector('.toast.err') && calls.filter(c=>c==='start_cabin').length===1`));
   await step(`lifecycleButton('手动接管').click(); guest.preview_isolated = true; window.cached = picture('png',123); syncCabin({})`);
+  await step(`document.querySelector('.viewport-standby summary').click()`);
   assert.ok(await run(`document.querySelector('.viewport-standby')?.innerText.includes('升级 CLI') && !document.querySelector('.hero-thumb-img')`));
   assert.equal(await captures(), 8);
   await step(`guest.preview_id = 'older'; guest.preview_path = 'demo.png'; window.cached = picture('png',231); window.holdRead = true; syncCabin({})`);
@@ -709,6 +722,7 @@ async function auditManualPreview(cdp) {
   await step(`lifecycleButton('启动计算舱').click()`);
   assert.deepEqual(await run('guest.running_mode'), {native:false, isolate_audio:false, isolate_clipboard:true});
   assert.ok(await run(`!document.querySelector('.modal-backdrop') && document.querySelectorAll('[role=switch]').length===2 && document.body.innerText.includes('任务继续运行')`));
+  await showPreview();
   for (const selector of ['.topbar', '.viewport-hud']) {
     await step(`window.focusArgs=null; Array.from(document.querySelectorAll('${selector} button')).find(b=>b.textContent.trim()==='接管').click()`);
     assert.deepEqual(await run('focusArgs'), {name:'demo',instance:'vm-1',runningPid:71});

@@ -62,7 +62,9 @@ For on-demand takeover, install the [independent window runtime](runtime/tart/RE
 
 Run `cabin doctor` even if Tart is missing. `inventory_available: false` means VM state is unknown, not that all guests stopped. `cabin setup` prepares local files only. It does not download a guest or grant login access. New cabins use an explicit `--ssh-key`, the configured `default_ssh_key`, or Cabin’s own key, in that order. Existing cabin records keep their selected keys.
 
-Enable Remote Login in the base image. For a Cabin-generated key, append only the contents of `~/.cabin/id_ed25519.pub` to `~/.ssh/authorized_keys` for the guest login account (default `admin`). Never transfer the private key. Ordinary status, list and MCP responses omit the screen sharing password. Use explicit reveal/copy in the desktop overview. Reconnect MCP clients after upgrading.
+Enable Remote Login in the base image. For a Cabin-generated key, append only the contents of `~/.cabin/id_ed25519.pub` to `~/.ssh/authorized_keys` for the guest login account (default `admin`). Never transfer the private key. Ordinary status, list and MCP responses omit the screen sharing password. Use explicit reveal/copy in the desktop overview. Reconnect MCP clients after upgrading. `cabin skill install` also updates existing FlyAgent Cabin guides without touching `mcp.json`. Back up any customized guides first.
+
+When there is no preview, the workspace emphasizes recent activity and the three most recently modified top-level inbox items. It skips hidden items and symbolic links, does not open files, and never infers task progress from activity. Use the activity log for details or request a screenshot explicitly.
 
 ```bash
 # 1. Initialize ~/.cabin, Ed25519 SSH key, and install SKILL.md

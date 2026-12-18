@@ -202,7 +202,8 @@ SH
   sleep 10
   if "$cli" status "$target" --json | jq -e '.detachable == true or .running_mode.native == true' >/dev/null; then
     agent-desktop snapshot --window-id "$wid" --compact | jq -e '
-      ([..|objects|select(.role=="button" and .name=="接管")]|length)==2 and
+      ([..|objects|select(.role=="button" and .name=="接管")]|length)==1 and
+      any(..|strings;contains("最近活动")) and any(..|strings;contains("收件箱 · 最近修改")) and
       (any(..|strings;contains("原生窗口") or contains("Tart 原生"))|not)' >/dev/null
   fi
   if [[ -s "$tmp/attempts" ]]; then echo '❌ 空闲或启动时尝试了舱内截图'; exit 1; fi
@@ -234,6 +235,9 @@ SH
   shot=$(snapshot | jq -er 'first(..|objects|select(.role=="button" and .name=="截图一次") | .ref_id)')
   agent-desktop click "$shot" >/dev/null
   wait_image '32×32'
+  if "$cli" status "$target" --json | jq -e '.detachable == true or .running_mode.native == true' >/dev/null; then
+    jq -e '([..|objects|select(.role=="button" and .name=="接管")]|length)==2' "$tmp/image-view.json" >/dev/null
+  fi
   cmp "$tmp/fixture.jpg" "$jpg"
   touch -t 203712312359 "$jpg"
   published=$(CABIN_HOME="$home" PATH="$tmp:$PATH" "$cli" screen "$target" --json | jq -er .preview_path)

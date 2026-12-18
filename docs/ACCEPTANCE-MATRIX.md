@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`98` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`101` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -92,7 +92,7 @@
 | REQ-076 | 窗口模式 | 原生启动复用配额与代理保护、本次共享不污染下次后台启动，运行时拒绝伪热切换 | `crates/cabin-core/src/manager.rs` | `scripts/verify.sh::check_native_launch` | integration | covered |
 | REQ-077 | 窗口模式 | 桌面启动选项默认隔离，实时状态显示来自运行实例，不能将未知状态报为已隔离 | `desktop/src/components/CabinWorkspace.tsx` | `desktop/tests/ui.test.mjs::LaunchSheet` | ui | covered |
 | REQ-078 | 窗口模式 | 桌面设置持久化，不影响自动启动或打断当前任务；拒绝过期实例、未授权代理风险与错误进程 | `crates/cabin-core/src/manager.rs` | `crates/cabin-core/tests/proxy_guard_integration.rs::desktop_mode_is_persistent_and_never_restarts_on_save` | integration | covered |
-| REQ-079 | 窗口模式 | 两处接管和指南按真实状态展示；切换保存、重启取消、撤销与失败恢复 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::toggleSetting` | ui | covered |
+| REQ-079 | 窗口模式 | 无预览时单入口、有预览时两处接管和指南按真实状态展示；切换保存、重启取消、撤销与失败恢复 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::toggleSetting` | ui | covered |
 | REQ-080 | 窗口模式 | 黑色预览上确认框须有不透明底板，文字对比度 ≥4.5:1，标题、风险与操作在面板内可见，取消不放行 | `desktop/src/components/ConfirmSheet.tsx` | `scripts/audit_ui_layout.mjs::auditModalSurface` | ui | covered |
 | REQ-081 | 窗口模式 | 签名应用真实代理拦截，隔离注册表、只读虚拟机操作，检查风险、左右两侧底板实际像素与取消（`--proxy-only`） | `desktop/src/utils.ts` | `scripts/test_ui_smoke.sh::check_proxy_dialog` | ui | covered |
 | REQ-082 | 窗口模式 | 独立接管先验证 Unix 对端 UID、PID 和配置独占锁，拒绝无锁、错进程与未就绪响应 | `crates/cabin-core/src/tart_window.rs` | `crates/cabin-core/src/tart_window.rs::window_socket_requires_same_peer_and_vm_lock` | unit | covered |
@@ -112,3 +112,6 @@
 | REQ-096 | 初次使用 | 已授权运行舱实际执行 CLI/MCP 首条命令，状态无密码，运行实例不变 | `crates/cabin-core/src/mcp.rs` | `scripts/test-connection-live.sh::liveConnection` | live | covered |
 | REQ-097 | 生命周期 | MCP 未显式授权切换时，启动另一台计算舱不能中断占用配额的原实例 | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::defaultNoSwitch` | integration | covered |
 | REQ-098 | 初次使用 | Skill 更新已有 FlyAgent 指南但保留 MCP 配置，帮助和无效目录参数不触发全量安装 | `crates/cabin-core/src/clients.rs` | `scripts/test-first-run.sh::skillUpgrade` | integration | covered |
+| REQ-099 | 工作台 | 无画面时紧凑状态栏，最近活动不回显命令，预览就绪后保留画面内接管 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::compactWorkspace` | ui | covered |
+| REQ-100 | 工作台 | 收件箱只读根目录最近三项元数据，跳过隐藏文件和符号链接 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::inbox_metadata_only` | unit | covered |
+| REQ-101 | 工作台 | 签名实窗显示本舱活动和交付文件、体积、日志跳转，概览不显示命令内容 | `desktop/src/App.tsx` | `scripts/test-first-run-ui.sh::signedDigest` | live | covered |
