@@ -86,7 +86,7 @@ cabin pull my-app-dev ~/project/dist/App.dmg
 
 ## MCP Integration
 
-Cabin embeds a standard JSON-RPC 2.0 stdio MCP server (`cabin mcp`) with 16 tools, `cabin://` live resources, and 2 workflow prompts. Add it to any MCP-compatible client (or auto-configure it from `Cabin.app` → **Agent & MCP**):
+Cabin embeds a standard JSON-RPC 2.0 stdio MCP server (`cabin mcp`) with 17 tools, `cabin://` live resources, and 2 workflow prompts. Add it to any MCP-compatible client (or auto-configure it from `Cabin.app` → **Agent & MCP**):
 
 ```json
 {

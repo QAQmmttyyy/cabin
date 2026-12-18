@@ -152,7 +152,7 @@ impl TartDriver {
             .stderr(Stdio::from(log_err))
             .spawn()?;
 
-        Ok(child.id())
+        Ok(crate::detach_child(child))
     }
 
     pub fn ip(&self, vm_name: &str) -> Result<Option<String>> {

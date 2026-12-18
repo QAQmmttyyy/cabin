@@ -31,3 +31,27 @@ pub use proxy_guard::{
     ProxyInterruption, ProxyRiskLevel, StartProxyGuardOptions,
 };
 pub use ssh::ExecOutput;
+
+// A long-lived desktop or MCP server must reap its own VM and SSH children.
+// If the parent exits first, launchd adopts them; never join on shutdown.
+fn detach_child(mut child: std::process::Child) -> u32 {
+    let pid = child.id();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    pid
+}
+
+#[cfg(test)]
+#[test]
+fn detached_child_is_reaped() -> std::io::Result<()> {
+    use std::process::Command;
+    let pid = detach_child(Command::new("/usr/bin/true").spawn()?);
+    for _ in 0..50 {
+        if !Command::new("/bin/ps").args(["-p", &pid.to_string()]).output()?.status.success() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Err(std::io::Error::other("exited child remains in the process table"))
+}

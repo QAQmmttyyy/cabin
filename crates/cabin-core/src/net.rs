@@ -114,11 +114,24 @@ pub fn parse_proxy_url(raw: &str) -> Option<HostProxy> {
     })
 }
 
+fn is_proxy_tunnel(command: &str) -> bool {
+    let mut args = command.split_whitespace();
+    let Some(bin) = args.next() else { return false };
+    (bin == "ssh" || bin.ends_with("/ssh")) && args.next() == Some("-N")
+        && command.contains(" -o ExitOnForwardFailure=yes ") && command.contains(" -R 127.0.0.1:")
+}
+
 pub fn stop_proxy_tunnel(paths: &CabinPaths, cabin_name: &str) {
     let pid_file = paths.logs_dir().join(format!("{cabin_name}-proxy.pid"));
     if let Ok(raw) = fs::read_to_string(&pid_file) {
-        if let Ok(pid) = raw.trim().parse::<u32>() {
-            let _ = Command::new("kill").arg(pid.to_string()).output();
+        // A recycled PID must not turn a stale tunnel file into a signal to another app.
+        if let Ok(pid @ 2..=i32::MAX) = raw.trim().parse::<i32>() {
+            let pid = pid.to_string();
+            if Command::new("/bin/ps").args(["-ww", "-p", &pid, "-o", "command="])
+                .output().is_ok_and(|out| is_proxy_tunnel(&String::from_utf8_lossy(&out.stdout)))
+            {
+                let _ = Command::new("kill").arg(pid).output();
+            }
         }
     }
     let _ = fs::remove_file(pid_file);
@@ -190,7 +203,7 @@ pub fn sync_guest_network(
         .stderr(Stdio::null())
         .spawn()?;
     let pid_file = paths.logs_dir().join(format!("{cabin_name}-proxy.pid"));
-    let _ = fs::write(&pid_file, child.id().to_string());
+    let _ = fs::write(&pid_file, crate::detach_child(child).to_string());
 
     // 等待反向隧道在 guest 端监听就绪（最多 4 秒）
     let mut tunnel_ready = false;
@@ -359,6 +372,16 @@ fn check_guest_outer_net(target: &SshTarget, proxy_port: Option<u16>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_pid_must_not_stop_an_unrelated_process() {
+        let tunnel = "ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:7890:127.0.0.1:7890 admin@guest";
+        assert!(is_proxy_tunnel(tunnel));
+        assert!(is_proxy_tunnel(&format!("/usr/bin/{tunnel}")));
+        assert!(!is_proxy_tunnel(&format!("/bin/sh -c {tunnel}")));
+        assert!(!is_proxy_tunnel("ssh -N -L 127.0.0.1:7890:localhost:80 admin@guest"));
+        assert!(!is_proxy_tunnel(""));
+    }
 
     #[test]
     fn parses_scutil_proxy_output() {

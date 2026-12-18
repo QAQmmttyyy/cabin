@@ -45,7 +45,7 @@ function McpFrame(props: AgentMcpViewProps) {
             setProbe(MOCK_MCP_PROBE_OK);
             setBanner({
               kind: "ok",
-              text: "MCP 通信正常（2025-03-26 · 16 工具 · 68ms）",
+              text: "MCP 通信正常（2025-03-26 · 17 工具 · 68ms）",
             });
           }}
           onToggleClient={(target) => {
@@ -108,7 +108,7 @@ export const 默认态_MCP与Skill与Prompt一键复制: Story = {};
 export const 握手已通过_生产态: Story = {
   args: {
     probe: MOCK_MCP_PROBE_OK,
-    banner: { kind: "ok", text: "MCP 通信正常（2025-03-26 · 16 工具 · 68ms）" },
+    banner: { kind: "ok", text: "MCP 通信正常（2025-03-26 · 17 工具 · 68ms）" },
   },
 };
 

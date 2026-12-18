@@ -57,7 +57,7 @@ cabin list           # 查看现有计算舱与运行状态
 
 ## MCP Server 接入（本机 stdio）
 
-Cabin 提供本机 stdio MCP Server（无需联网下载），支持协议协商（`2025-06-18` / `2025-03-26` / `2024-11-05`）、16 项工具（含 JPEG 视觉截屏）、Resources 与 Prompts：
+Cabin 提供本机 stdio MCP Server（无需联网下载），支持协议协商（`2025-06-18` / `2025-03-26` / `2024-11-05`）、17 项工具（含按需接管和 JPEG 视觉截屏）、Resources 与 Prompts：
 
 ```json
 {

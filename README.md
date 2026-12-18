@@ -96,7 +96,7 @@ cabin pull my-app-dev ~/project/dist/App.dmg
 
 ## 接入 AI Agent（MCP）
 
-`cabin mcp` 内置标准 JSON-RPC 2.0 stdio MCP Server（16 个工具、`cabin://` 实时资源与 2 个工作流模板）。可在 `Cabin.app` 的 **Agent 与 MCP** 页一键写入，或手动加入客户端配置：
+`cabin mcp` 内置标准 JSON-RPC 2.0 stdio MCP Server（17 个工具、`cabin://` 实时资源与 2 个工作流模板）。可在 `Cabin.app` 的 **Agent 与 MCP** 页一键写入，或手动加入客户端配置：
 
 ```json
 {

@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`85` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`87` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -30,7 +30,7 @@
 | REQ-014 | 手动接管 | 「使用指南 → 手动接管」独立 Tab 清晰呈现凭据登录、共享类型选「标准」、原生快捷键操控 | `desktop/src/components/ClipboardGuideCard.tsx` | `desktop/tests/ui.test.mjs::共享类型选「标准」` | unit | covered |
 | REQ-015 | 剪贴板隔离 | Cabin「后台剪贴板隔离」与 macOS 屏幕共享窗口开关明确拆清独立不联动 | `desktop/src/components/ClipboardGuideCard.tsx` | `desktop/tests/ui.test.mjs::两处开关相互独立（不同步）` | unit | covered |
 | REQ-016 | 剪贴板隔离 | 「使用指南 → 剪贴板」在隔离态与共享态下真实渲染严格自洽（零文案错位） | `desktop/src/components/ClipboardGuideCard.tsx` | `desktop/tests/ui.test.mjs::ClipboardGuideCard 真实渲染一致性` | unit | covered |
-| REQ-017 | MCP 与同步 | MCP 全协议契约完整（多版本协商、16 Tools、3 Resources、2 Prompts、标准错误码） | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::tools/list` | integration | covered |
+| REQ-017 | MCP 与同步 | MCP 全协议契约完整（多版本协商、17 Tools、3 Resources、2 Prompts、标准错误码） | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::tools/list` | integration | covered |
 | REQ-018 | MCP 与同步 | 跨进程文件指纹监听（registry + events）在 MCP/CLI 操作后实时推送 `cabin:state-changed` 刷新窗口 | `desktop/src-tauri/src/lib.rs` | `desktop/src-tauri/src/lib.rs::read_last_event_extracts_latest_mcp_record` | unit | covered |
 | REQ-019 | MCP 与同步 | 外部 AI 客户端（Codex / Claude / Cursor 等）MCP 配置写入幂等且保留用户原有配置 | `crates/cabin-core/src/clients.rs` | `crates/cabin-core/src/clients.rs::json_mcp_upsert_preserves_other_servers` | unit | covered |
 | REQ-020 | 网络与通信 | 宿主机 scutil / 环境变量多形态代理精准解析 | `crates/cabin-core/src/net.rs` | `crates/cabin-core/src/net.rs::parses_scutil_proxy_output` | unit | covered |
@@ -99,3 +99,5 @@
 | REQ-083 | 窗口模式 | 新引擎静默启动、两个接管入口不重启不走屏幕共享；旧进程不误报，停止前确认及取消 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::detachableWindow` | ui | covered |
 | REQ-084 | 窗口模式 | 签名引擎验证真实配置、30 轮隐藏视图挂载和释放，不启动客体；堆叠及挂起磁盘不得误用 | `runtime/tart/Runner.swift` | `scripts/test-runtime.sh::30 hidden native view cycles` | integration | covered |
 | REQ-085 | 窗口模式 | 仅用户请求可通过 MCP 接管，默认启动不打开窗口 | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::user_requested` | integration | covered |
+| REQ-086 | 窗口模式 | 真机 30 次红钮关窗、⌘W/⌘Q、最小化恢复与全屏关窗，SSH 任务、PID、IP、隔离不变（需独立测试舱及前台许可） | `runtime/tart/Window.swift` | `scripts/test-takeover-live.sh::cmd-w cmd-q mini close full` | live | covered |
+| REQ-087 | 窗口模式 | 桌面或 MCP 长期运行时回收已退出的虚拟机与代理子进程，不阻塞父进程退出 | `crates/cabin-core/src/lib.rs` | `crates/cabin-core/src/lib.rs::detached_child_is_reaped` | unit | covered |
