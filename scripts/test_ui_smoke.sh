@@ -47,7 +47,9 @@ DRIVER
     [[ -L "$tmp/runtime/current" ]] || exit 1
     mkdir -p "$tmp/store/vms/cabin-$name"
     jq -n '{version:1,os:"darwin",arch:"arm64",diskFormat:"raw"}' > "$tmp/store/vms/cabin-$name/config.json"
-    printf '%s\n' '#!/bin/sh' 'echo "$PPID" > "$CABIN_HOME/pid"' 'case "$1" in list|get|--version) unset TART_HOME; exec "$REAL_TART" "$@";; *) touch "$CABIN_HOME/blocked"; exit 1;; esac' > "$tmp/tart"
+    # The desktop now counts external VMs too. Keep the live project VM outside
+    # this synthetic empty-quota scenario just like the read-only driver above.
+    printf '%s\n' '#!/bin/sh' 'echo "$PPID" > "$CABIN_HOME/pid"' 'unset TART_HOME' 'case "$1" in list) "$REAL_TART" "$@" | jq "map(select(.Running == false))";; get|--version) exec "$REAL_TART" "$@";; *) touch "$CABIN_HOME/blocked"; exit 1;; esac' > "$tmp/tart"
     chmod 700 "$tmp/tart"
     open -gn "$APP" --env "CABIN_HOME=$tmp" --env "PATH=$tmp:$PATH" --env "REAL_TART=$(command -v tart)" --env "TART_HOME=$tmp/store"
   else
