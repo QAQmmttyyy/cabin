@@ -71,7 +71,16 @@ export function App() {
   const overviewRetry = useRef<number | undefined>(undefined);
   const manualPublications = useRef(new Map<string, number>());
   const pendingPreviews = useRef(new Map<string, CabinEvent | null>());
-  const [liveTiles, setLiveTiles] = useState<Record<string, EmbeddedVncSession>>({});
+  const [live, setLive] = useState<{owner: string; request: number; session: EmbeddedVncSession}>();
+  const liveSeq = useRef(0);
+  const liveRequest = useRef<number | undefined>(undefined);
+  const closeLive = useCallback(async () => {
+    const request = liveRequest.current;
+    if (request === undefined) return;
+    liveRequest.current = undefined;
+    setLive(undefined);
+    await invoke("close_embedded_vnc", { request }).catch(() => {});
+  }, []);
 
   // 网络、体检、审计流、交互式终端（含 cwd 目录记忆）、MCP & Skill & 初装自举
   const [networkStates, setNetworkStates] = useState<Record<string, NetworkState>>({});
@@ -238,22 +247,6 @@ export function App() {
           return image !== undefined && (image === null || image.id === c.preview_id) ? [[c.name, image]] : [];
         })));
         for (const cabin of previews) void readPreview(cabin, seq);
-        // 若某计算舱被外部（如 MCP/CLI）停止或删除，自动回收其残留的只读实时流会话
-        const runningSet = new Set(
-          data.cabins.filter((c) => c.running).map((c) => c.name)
-        );
-        setLiveTiles((prev) => {
-          let changed = false;
-          const next = { ...prev };
-          for (const key of Object.keys(next)) {
-            if (!runningSet.has(key)) {
-              delete next[key];
-              changed = true;
-              void invoke("close_embedded_vnc", { name: key }).catch(() => {});
-            }
-          }
-          return changed ? next : prev;
-        });
         setNav((prev) => {
           if (prev.kind !== "cabin") return prev;
           if (prev.name && data.cabins.some((c) => c.name === prev.name)) {
@@ -308,6 +301,9 @@ export function App() {
       : null;
 
   const workspaceKey = activeCabin ? `${activeCabin.name}/${activeCabin.instance_key}` : "";
+  const liveOwner = activeCabin?.running ? JSON.stringify([workspaceKey, activeCabin.running_pid, activeCabin.ip, activeCabin.ssh_user]) : '';
+  const liveTile = live?.owner === liveOwner ? live.session : undefined;
+  useEffect(() => () => { void closeLive(); }, [liveOwner, closeLive]);
   useEffect(() => {
     activeCabinNameRef.current = activeCabin?.name ?? "";
     ++eventsSeq.current;
@@ -379,6 +375,7 @@ export function App() {
     let disposed = false;
 
     const scheduleSync = (payload?: StateChangePayload) => {
+      if (payload?.reason === 'window-hidden') { void closeLive(); return; }
       const event = payload?.latest_event;
       const lifecycle = payload?.reason === 'registry' || payload?.reason === 'runtime' ||
         (event?.ok && /^(cabin_)?(start|stop|create|delete|rollback)$/.test(event.action));
@@ -447,9 +444,8 @@ export function App() {
 
     const onWindowFocus = () => scheduleSync();
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        scheduleSync();
-      }
+      if (document.visibilityState === "visible") scheduleSync();
+      else void closeLive();
     };
     window.addEventListener("focus", onWindowFocus);
     document.addEventListener("visibilitychange", onVisibility);
@@ -463,7 +459,7 @@ export function App() {
       window.removeEventListener("focus", onWindowFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [syncFromExternal, loadEvents]);
+  }, [syncFromExternal, loadEvents, closeLive]);
 
   // 切换 Tab 时按需加载体检/审计流
   useEffect(() => {
@@ -595,24 +591,24 @@ export function App() {
     }
   }
 
-  async function handleToggleLiveTile(name: string) {
-    if (liveTiles[name]) {
-      setLiveTiles((prev) => {
-        const next = { ...prev };
-        delete next[name];
-        return next;
-      });
-      await invoke("close_embedded_vnc", { name }).catch(() => {});
-      return;
-    }
-    setBusyKey(`tile-${name}`);
+  async function handleToggleLiveTile(cabin: CabinStatus) {
+    if (liveTile) return closeLive();
+    if (!cabin.ip || busyKey || liveRequest.current !== undefined) return;
+    const request = ++liveSeq.current;
+    liveRequest.current = request;
+    setBusyKey(`tile-${cabin.name}`);
     try {
-      const session = await invoke<EmbeddedVncSession>("open_embedded_vnc", { name });
-      setLiveTiles((prev) => ({ ...prev, [name]: session }));
+      const session = await invoke<EmbeddedVncSession>("open_embedded_vnc", {
+        name: cabin.name, instance: cabin.instance_key, runningPid: cabin.running_pid, address: cabin.ip, request,
+      });
+      if (liveRequest.current === request) setLive({ owner: liveOwner, request, session });
+      else await invoke("close_embedded_vnc", { request }).catch(() => {});
     } catch (e) {
+      if (liveRequest.current !== request) return;
+      void closeLive();
       notify("err", `开启实时画面失败：${String(e)}`);
     } finally {
-      setBusyKey(null);
+      setBusyKey(key => key === `tile-${cabin.name}` ? null : key);
     }
   }
 
@@ -1045,7 +1041,13 @@ export function App() {
             runningOtherName={switchable?.name}
             thumbUrl={activeCabin.preview_unreadable ? undefined : thumbs[activeCabin.name]?.url}
             capturing={capturing[activeCabin.name] === true}
-            liveTile={liveTiles[activeCabin.name]}
+            liveTile={liveTile}
+            onLiveDisconnect={() => {
+              if (live && liveRequest.current === live.request) {
+                void closeLive();
+                notify("err", "实时画面已断开，请检查屏幕共享后重试。");
+              }
+            }}
             networkState={networkStates[activeCabin.name]}
             guestHealth={guestHealth[activeCabin.name]}
             events={events.filter(e => !e.cabin || e.cabin === activeCabin.name)}
@@ -1082,15 +1084,13 @@ export function App() {
               detail: activeCabin.detachable ? "只是暂时离开？关闭接管窗口即可，任务会继续运行。" : undefined,
               confirmLabel: "确认停止", danger: true,
               onConfirm: () => void runAction(`stop-${activeCabin.name}`, async () => {
-                if (liveTiles[activeCabin.name]) {
-                  await handleToggleLiveTile(activeCabin.name);
-                }
+                await closeLive();
                 await invoke("stop_cabin", { name: activeCabin.name, instance: activeCabin.instance_key, runningPid: activeCabin.running_pid });
                 notify("ok", `计算舱 "${activeCabin.name}" 已停止`);
                 if (tab === "activity") void loadEvents(activeCabin.name);
               }),
             })}
-            onToggleLiveTile={() => void handleToggleLiveTile(activeCabin.name)}
+            onToggleLiveTile={() => void handleToggleLiveTile(activeCabin)}
             onCaptureThumb={() => void captureThumb(activeCabin.name)}
             onOpenSystemScreenSharing={() =>
               void handleOpenSystemScreenSharing(activeCabin)

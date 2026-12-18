@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`130` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`134` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -144,3 +144,7 @@
 | REQ-128 | MCP | 签名桌面拒绝部分握手，测连子进程独占管道时限时回收、同窗可重试 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::boundedProbe` | live | covered |
 | REQ-129 | 桌面隐私 | 读取期间失焦再返回，迟到的密码不得显示或写入剪贴板 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::lateCredential` | DOM | covered |
 | REQ-130 | 桌面隐私 | 签名实窗显示测试密码，30 秒后自动隐藏，无需手动操作 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/test-first-run-ui.sh::signedCredentialExpiry` | live | covered |
+| REQ-131 | 桌面隐私 | 请求画面不代开远程管理、不发送提权命令，不可达时不启动客户端 | `crates/cabin-core/src/manager.rs` | `scripts/test-live-view.sh::noImplicitGrant` | live | covered |
+| REQ-132 | 桌面隐私 | 本地画面桥接限定一次连接，拒绝无凭证连接，退出时回收已建立的客体连接 | `desktop/src-tauri/src/vnc_proxy.rs` | `desktop/src-tauri/src/vnc_proxy.rs::close_active_stream` | integration | covered |
+| REQ-133 | 桌面隐私 | 隐藏后拒绝迟到的实时会话，不再加载旧画面 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::lateView` | DOM | covered |
+| REQ-134 | 桌面隐私 | 签名应用实测合成 RFB 画面，同名重建、退出画面、导航和关窗断开 | `desktop/src-tauri/src/lib.rs` | `scripts/test-live-view.sh::signedLiveView` | live | covered |

@@ -314,6 +314,8 @@ async function auditManualPreview(cdp) {
           }
           return snapshot;
         }
+        if (cmd === 'open_embedded_vnc') return new Promise(resolve => {window.viewArgs=args; window.finishView=resolve});
+        if (cmd === 'close_embedded_vnc') { window.closedView=args.request; return; }
         if (cmd === 'list_cabin_events') return [{cabin:args.cabin,caller:'cli',action:'exec',ok:true,ts:10,summary:'PRIVATE_BODY'}];
         if (cmd === 'recent_inbox') return [{name:args.name+'-receipt.dmg',size:4096,modified:11}];
         if (cmd === 'read_screen_password') {
@@ -417,6 +419,12 @@ async function auditManualPreview(cdp) {
     await step(`window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); releasePassword(); window.deferPassword=false`);
     assert.ok(await run(`window.copied==='qa-only' && !document.body.textContent.includes('late-secret')`), '失焦后不得显示或复制迟到的密码');
   }
+  // lateView: a hidden window cannot accept a delayed live session, even on return.
+  await step(`guest.ip='192.0.2.1'; window.dispatchEvent(new Event('focus'))`);
+  await step(`document.querySelector('.hud-btn').click()`);
+  assert.ok(await run(`viewArgs.address===guest.ip && viewArgs.instance===guest.instance_key && viewArgs.name===guest.name`));
+  await step(`syncCabin({payload:{reason:'window-hidden'}}); finishView({ws_url:'invalid',username:'test',password:'late-secret'})`);
+  assert.ok(await run(`closedView===viewArgs.request && !document.querySelector('.live-desktop-wrap') && !!shotButton() && !document.body.textContent.includes('late-secret')`));
   // cliDelivery: same version, different signed builds. Cancellation must stay read-only.
   await step(`window.cliState = {desktop:'0.2.1',installed:{version:'0.2.1',hash:'original'},bundled:{version:'0.2.1',hash:'packaged'},previous:null,entry:'/Users/demo/.local/bin/cabin',blocked:false,usable:true,stale:0};
     window.deliveryButton = title => [...document.querySelectorAll('button')].find(b=>!b.disabled && b.textContent.trim()===title);

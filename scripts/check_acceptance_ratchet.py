@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MATRIX_PATH = ROOT / "docs" / "ACCEPTANCE-MATRIX.md"
 
 # 硬编码棘轮底线（即使有人试图改低 Markdown 里的基线数字也会被拦住）
-HARD_FLOOR_COVERED = 130
+HARD_FLOOR_COVERED = 134
 
 
 def strip_ticks(text: str) -> str:

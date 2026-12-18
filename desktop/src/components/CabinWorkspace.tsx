@@ -80,6 +80,7 @@ export interface CabinWorkspaceProps {
   onFocusNative: () => void;
   onStop: () => void;
   onToggleLiveTile: () => void;
+  onLiveDisconnect?: () => void;
   capturing?: boolean;
   onCaptureThumb: () => void;
   onOpenSystemScreenSharing: () => void;
@@ -221,6 +222,7 @@ export function CabinWorkspace({
   onFocusNative,
   onStop,
   onToggleLiveTile,
+  onLiveDisconnect,
   capturing,
   onCaptureThumb,
   onOpenSystemScreenSharing,
@@ -467,6 +469,7 @@ export function CabinWorkspace({
                 <div className="hero-media-layer">
                   <LiveDesktop
                     session={liveTile}
+                    onStatusChange={status => { if (status === 'disconnected') onLiveDisconnect?.(); }}
                     className="hero-live"
                     onDoubleClick={openDesktop}
                   />
@@ -527,9 +530,11 @@ export function CabinWorkspace({
                     type="button"
                     className={`hud-btn ${liveTile ? "active" : ""}`}
                     onClick={onToggleLiveTile}
+                    disabled={!liveTile && (isBusy || !cabin.ip)}
+                    title={liveTile ? "断开画面，计算舱继续运行" : "只读查看，需舱内已开启屏幕共享。离开工作台会断开画面。"}
                   >
                     <IconEye size={12} />
-                    {liveTile ? "退出实时画面" : "实时画面"}
+                    {liveTile ? "退出实时画面" : busyKey === `tile-${cabin.name}` ? "正在连接…" : "实时画面"}
                   </button>
                   {!liveTile && (
                     <button

@@ -88,11 +88,10 @@ export function LiveDesktop({
       });
     };
 
-    const handleSecFail = (ev: Event) => {
-      const reason = (ev as CustomEvent<{ reason?: string }>).detail?.reason || "认证失败";
+    const handleSecFail = () => {
       setStatus("disconnected");
-      setDetail(`桌面认证失败：${reason}`);
-      onStatusChange?.("disconnected", reason);
+      setDetail("屏幕共享认证失败");
+      onStatusChange?.("disconnected");
     };
 
     const handleDesktopName = () => {
