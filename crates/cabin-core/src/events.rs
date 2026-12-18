@@ -70,7 +70,12 @@ fn private_file(path: &std::path::Path, append: bool) -> std::io::Result<fs::Fil
 fn lock_for(paths: &CabinPaths, timeout: std::time::Duration) -> std::io::Result<fs::File> {
     fs::create_dir_all(paths.logs_dir())?;
     if !paths.logs_dir().symlink_metadata()?.is_dir() { return Err(std::io::ErrorKind::PermissionDenied.into()); }
-    let lock = private_file(&paths.logs_dir().join("events.lock"), true)?;
+    // The advisory lock can be relocated independently of the journals. Never
+    // read, write or chmod the lock target, only lock its stable descriptor.
+    use std::os::unix::fs::OpenOptionsExt;
+    let lock = OpenOptions::new().create(true).append(true).mode(0o600)
+        .custom_flags(libc::O_NONBLOCK).open(paths.logs_dir().join("events.lock"))?;
+    if !lock.metadata()?.is_file() { return Err(std::io::ErrorKind::PermissionDenied.into()); }
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match lock.try_lock() {
