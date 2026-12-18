@@ -29,7 +29,9 @@ cleanup() {
   [[ ! -e $vm && ! -L $vm ]] || return 1
   rm -rf "$p"
 }
-trap cleanup EXIT
+# macOS Bash 3.2 can report $?=0 on a nounset expansion in an EXIT trap.
+# Only the explicit success path below may return zero. Never retry a failed cleanup.
+trap 'rc=$?; trap - EXIT; cleanup; exit "$((rc == 0 ? 1 : rc))"' EXIT
 echo "临时验收舱：$name · 隔离目录：$p"
 "$cli" setup --json | jq -e '.ok' >/dev/null
 [[ -s $CABIN_HOME/id_ed25519 && ! -e $CABIN_HOME/known_hosts/$name ]]
@@ -93,6 +95,6 @@ if [[ $window == true ]]; then
   bash scripts/test-connection-live.sh "$cli" "$name" --verify-host
   echo '✅ deniedTunnel：拒绝转发未触发代理设置，恢复后同一实例重新联网。'
 fi
-cleanup
 trap - EXIT
+cleanup
 echo '✅ signedColdStart：新建、冷启动、首次命令、独立登录、主机身份、MCP、联网和清理通过。'
