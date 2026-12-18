@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`137` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`139` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -151,3 +151,5 @@
 | REQ-135 | 版本交付 | Apple Silicon 标准盘只读挂载，核签名、版本、命令行副本一致、许可和空目录首装；正式模式另验 Apple 票据 | `scripts/package-macos.sh` | `scripts/test-release-dmg.sh::signedDiskImage` | live | covered |
 | REQ-136 | 版本交付 | 可选引擎独立封装、解压后验证开发者身份、权限、版本、来源声明和本机路径；默认另验装订与 Gatekeeper | `scripts/package-runtime.sh` | `scripts/check-runtime-bundle.sh::checkedRuntime` | live | covered |
 | REQ-137 | 版本交付 | 默认拒绝自签和未装订候选；临时目录实测切换、回退、目录链接和破坏签名不污染原选择 | `scripts/install-runtime.sh` | `scripts/test-runtime-delivery.sh::runtimeRollback` | integration | covered |
+| REQ-138 | 代理安全 | 冷启动时首次登录后 SSH 探测暂时中断，在原等待预算内再次核验，恢复正常不得重建隧道 | `crates/cabin-core/src/manager.rs` | `scripts/test_mcp_contract.py::coldPortRecovery` | integration | covered |
+| REQ-139 | 初次使用 | 隔离 HOME、新建真实测试舱、首次执行与 MCP；可选签名引擎下模拟首个端口检查中断并验证恢复 | `crates/cabin-core/src/manager.rs` | `scripts/test-cold-start.sh::signedColdStart` | live | covered |

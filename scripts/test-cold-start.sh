@@ -1,0 +1,62 @@
+#!/bin/bash
+# Only use an authorized, disposable test image. No switch, permission changes or screenshots.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+cli=${1:?absolute CLI path}; base=${2:?local test image}; key=${3:?authorized SSH key path}
+[[ ${4:-} == --allow-cold-boot && $# -le 5 && $cli = /* && -x $cli && $key = /* && -f $key ]]
+[[ $base =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ && $base != cabin-* && -z ${CABIN_ALLOW_PROXY_RISK:-} ]]
+export TART_HOME=${TART_HOME:-$HOME/.tart} TART_NO_AUTO_PRUNE=1
+[[ $TART_HOME = /* ]]
+tart list --format json | jq -e --arg base "$base" 'all(.[];.Running==false) and any(.[];.Name==$base and .Source=="local")' >/dev/null
+p=$(mktemp -d /tmp/cx.XXXXXX)
+export HOME=$p CABIN_HOME=$p/.cabin
+name=cold-$(openssl rand -hex 4)
+vm=$TART_HOME/vms/cabin-$name
+[[ ! -e $vm && ! -L $vm ]]
+node=''; pid=''
+cleanup() {
+  if [[ -n $node ]]; then
+    [[ ! -L $vm && $(stat -f '%d:%i' "$vm") == "$node" ]] || return 1
+    jq -e --arg n "$name" --arg b "$base" '.cabins|length==1 and .[$n].vm_name==("cabin-"+$n) and .[$n].base_image==$b and .[$n].snapshots==[]' "$CABIN_HOME/registry.json" >/dev/null
+    if [[ -n $pid ]]; then
+      "$cli" status "$name" --json | jq -e --argjson pid "$pid" '.running_pid==$pid' >/dev/null
+      "$cli" stop "$name" --json | jq -e '.running==false' >/dev/null
+    fi
+    tart list --format json | jq -e --arg n "$name" 'any(.[];.Name==("cabin-"+$n) and .Running==false)' >/dev/null
+    "$cli" delete "$name" --json | jq -e --arg n "$name" '.deleted==$n' >/dev/null
+  fi
+  [[ ! -e $vm && ! -L $vm ]] || return 1
+  rm -rf "$p"
+}
+trap cleanup EXIT
+echo "临时验收舱：$name · 隔离目录：$p"
+"$cli" setup --json | jq -e '.ok' >/dev/null
+[[ -s $CABIN_HOME/id_ed25519 && ! -e $CABIN_HOME/known_hosts/$name ]]
+window=false
+if [[ $# == 5 ]]; then
+  # Only a locally built and signed candidate. Fail the first read-only probe, not the VM.
+  bash scripts/check-runtime-bundle.sh "$5" --candidate
+  bash scripts/install-runtime.sh "$5" --local-build
+  window=true
+  mkdir "$p/bin"
+  printf '%s\n' '#!/bin/bash' 'case "${!#}" in *"nc -z -w 1 127.0.0.1"*) if mkdir "$HOME/interrupted" 2>/dev/null; then exit 255; fi;; esac' 'exec /usr/bin/ssh "$@"' >"$p/bin/ssh"
+  chmod 700 "$p/bin/ssh"
+  export PATH="$p/bin:$PATH"
+fi
+"$cli" proxy-check --json | jq -e '.blocked==false' >/dev/null
+"$cli" create "$name" --base "$base" --ssh-key "$key" --blueprint macos-gui-audio --cpu 2 --memory 4096 --json >"$p/created"
+node=$(stat -f '%d:%i' "$vm")
+jq -e --argjson w "$window" '.running==false and .window_runtime==$w and (has("vnc_password")|not)' "$p/created" >/dev/null
+start=$SECONDS
+"$cli" start "$name" --wait 75 --json >"$p/started"
+pid=$(jq -er '.running_pid|select(.>0)' "$p/started")
+jq -e --argjson w "$window" '.running and .detachable==$w and (.running_mode|.native==false and .isolate_audio and .isolate_clipboard)' "$p/started" >/dev/null
+if [[ $window == true ]]; then [[ -d $p/interrupted && -s $CABIN_HOME/logs/$name-proxy.pid ]]; fi
+"$cli" login-check "$name" --json | jq -e '.verified and .user=="admin"' >/dev/null
+"$cli" exec "$name" -- /usr/bin/sw_vers -productVersion | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$'
+echo "首次执行耗时 $((SECONDS-start)) 秒，独立窗口：${window}"
+bash scripts/test-connection-live.sh "$cli" "$name" --verify-host
+cleanup
+trap - EXIT
+echo '✅ signedColdStart：新建、冷启动、首次命令、独立登录、主机身份、MCP、联网和清理通过。'
