@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`125` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`128` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -139,3 +139,6 @@
 | REQ-123 | 执行与审计 | CLI 与 MCP 记执行结果，不落命令、派发提示或输出，活动日志权限 0600 | `crates/cabin-core/src/manager.rs` | `scripts/test-ssh-trust.sh::executionPrivacy` | integration | covered |
 | REQ-124 | 执行与审计 | 读取旧版命令和派发记录时去除正文，包括截断记录，保留可判定的退出码 | `crates/cabin-core/src/events.rs` | `crates/cabin-core/src/events.rs::legacyExecutionPrivacy` | unit | covered |
 | REQ-125 | 执行与审计 | 签名工作台活动详情展示旧命令的退出码，不泄露命令正文 | `desktop/src-tauri/src/lib.rs` | `scripts/test-first-run-ui.sh::signedExecutionPrivacy` | live | covered |
+| REQ-126 | 执行与审计 | 轮转旧段不改写正文，权限收紧；拒绝从链接与管道读取，当前段仍可用 | `crates/cabin-core/src/events.rs` | `scripts/test-ssh-trust.sh::privateRotation` | integration | covered |
+| REQ-127 | MCP | 真实握手完整验证，拒绝重复回包、非零退出与超大输出，关闭管道后进程不退出仍限时回收 | `crates/cabin-core/src/clients.rs` | `crates/cabin-cli/tests/mcp_probe.rs::bounded_handshake` | integration | covered |
+| REQ-128 | MCP | 签名桌面拒绝部分握手，测连子进程独占管道时限时回收、同窗可重试 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::boundedProbe` | live | covered |

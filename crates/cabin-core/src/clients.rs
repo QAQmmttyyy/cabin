@@ -3,10 +3,12 @@ use crate::error::{CabinError, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const EMBEDDED_SKILL_MD: &str = include_str!("../../../skills/cabin/SKILL.md");
 
@@ -309,57 +311,41 @@ pub fn test_mcp_stdio() -> McpProbeResult {
 pub fn test_mcp_stdio_at(bin: String) -> McpProbeResult {
     let t0 = Instant::now();
 
-    let mut child = match Command::new(&bin)
+    let mut result = McpProbeResult {
+        ok: false, binary_path: bin, server_version: String::new(), protocol_version: String::new(),
+        tool_count: 0, resource_count: 0, prompt_count: 0, latency_ms: 0, error: None,
+    };
+    let child = Command::new(&result.binary_path)
         .arg("mcp")
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return McpProbeResult {
-                ok: false,
-                binary_path: bin,
-                server_version: String::new(),
-                protocol_version: String::new(),
-                tool_count: 0,
-                resource_count: 0,
-                prompt_count: 0,
-                latency_ms: t0.elapsed().as_millis() as u64,
-                error: Some(format!("无法启动 MCP 进程: {e}")),
-            };
-        }
-    };
+        .spawn();
+    match child {
+        Err(e) => result.error = Some(format!("无法启动 MCP 进程: {e}")),
+        Ok(mut child) => match probe_exchange(&mut child, t0 + Duration::from_secs(5), &mut result) {
+            Ok(true) => result.ok = true,
+            Ok(false) => result.error = Some(INCOMPLETE.into()),
+            Err(message) => {
+                // The leader is still unreaped, even when only a wrapper's worker
+                // holds stdout. Never signal a running client's process group.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+                let _ = child.wait();
+                result.error = Some(message.into());
+            }
+        },
+    }
+    result.latency_ms = t0.elapsed().as_millis() as u64;
+    result
+}
 
-    let Some(mut stdin) = child.stdin.take() else {
-        let _ = child.kill();
-        return McpProbeResult {
-            ok: false,
-            binary_path: bin,
-            server_version: String::new(),
-            protocol_version: String::new(),
-            tool_count: 0,
-            resource_count: 0,
-            prompt_count: 0,
-            latency_ms: t0.elapsed().as_millis() as u64,
-            error: Some("无法打开 stdin 管道".into()),
-        };
-    };
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        return McpProbeResult {
-            ok: false,
-            binary_path: bin,
-            server_version: String::new(),
-            protocol_version: String::new(),
-            tool_count: 0,
-            resource_count: 0,
-            prompt_count: 0,
-            latency_ms: t0.elapsed().as_millis() as u64,
-            error: Some("无法打开 stdout 管道".into()),
-        };
-    };
+const INCOMPLETE: &str = "MCP 握手响应不完整，请检查命令行版本后重试。";
+const PROBE_TIMEOUT: &str = "MCP 连接测试超时，请检查命令行入口后重试。";
+
+fn probe_exchange(child: &mut std::process::Child, deadline: Instant, result: &mut McpProbeResult) -> std::result::Result<bool, &'static str> {
+    let mut stdin = child.stdin.take().ok_or(INCOMPLETE)?;
+    let mut stdout = child.stdout.take().ok_or(INCOMPLETE)?;
 
     let reqs = [
         concat!(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"cabin-probe","version":""#,
@@ -370,74 +356,58 @@ pub fn test_mcp_stdio_at(bin: String) -> McpProbeResult {
         r#"{"jsonrpc":"2.0","id":4,"method":"prompts/list"}"#,
     ];
 
-    for r in reqs {
-        if writeln!(stdin, "{r}").is_err() {
-            break;
+    writeln!(stdin, "{}", reqs[0]).map_err(|_| INCOMPLETE)?;
+    let mut pending = Some(stdin);
+    let mut fd = libc::pollfd { fd: stdout.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let mut buf = [0; 16384];
+    let mut total = 0;
+    let mut line = Vec::new();
+    let mut seen = [false; 4];
+    loop {
+        if Instant::now() >= deadline { return Err(PROBE_TIMEOUT); }
+        // Only this thread reads stdout. Do not wait for EOF or a newline indefinitely.
+        let ready = unsafe { libc::poll(&mut fd, 1, 50) };
+        if ready == 0 || (ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted) { continue; }
+        if ready < 0 { return Err(INCOMPLETE); }
+        let n = stdout.read(&mut buf).map_err(|_| INCOMPLETE)?;
+        if n == 0 { break; }
+        total += n;
+        if total > 1024 * 1024 { return Err("MCP 响应过大，已停止本次测试。请检查命令行入口。"); }
+        for part in buf[..n].split_inclusive(|&b| b == b'\n') {
+            line.extend_from_slice(part);
+            if !part.ends_with(b"\n") { continue; }
+            let v: Value = serde_json::from_slice(&line).map_err(|_| INCOMPLETE)?;
+            line.clear();
+            let id = v["id"].as_u64().filter(|id| (1..=4).contains(id)).ok_or(INCOMPLETE)? as usize;
+            if v["jsonrpc"] != "2.0" || v.get("error").is_some() || seen[id-1] || (id != 1 && pending.is_some()) { return Err(INCOMPLETE); }
+            seen[id-1] = true;
+            let reply = &v["result"];
+            if id == 1 {
+                if reply["serverInfo"]["name"] != "cabin" || reply["protocolVersion"] != "2025-03-26" { return Err(INCOMPLETE); }
+                result.server_version = reply["serverInfo"]["version"].as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b)))
+                    .ok_or(INCOMPLETE)?.to_owned();
+                result.protocol_version = "2025-03-26".into();
+                let mut stdin = pending.take().ok_or(INCOMPLETE)?;
+                for req in &reqs[1..] { writeln!(stdin, "{req}").map_err(|_| INCOMPLETE)?; }
+            } else {
+                let (key, count) = match id {
+                    2 => ("tools", &mut result.tool_count),
+                    3 => ("resources", &mut result.resource_count),
+                    _ => ("prompts", &mut result.prompt_count),
+                };
+                *count = reply[key].as_array().filter(|items| !items.is_empty() && items.iter().all(|item| {
+                    item["name"].as_str().is_some_and(|s| !s.is_empty())
+                })).ok_or(INCOMPLETE)?.len();
+            }
         }
     }
-    let _ = stdin.flush();
-    drop(stdin);
-
-    let reader = BufReader::new(stdout);
-    let mut server_version = String::new();
-    let mut protocol_version = String::new();
-    let mut tool_count = 0usize;
-    let mut resource_count = 0usize;
-    let mut prompt_count = 0usize;
-
-    for line in reader.lines().map_while(std::result::Result::ok) {
-        let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
-        match id {
-            1 => {
-                server_version = v["result"]["serverInfo"]["version"].as_str().unwrap_or_default().to_owned();
-                protocol_version = v["result"]["protocolVersion"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string();
-            }
-            2 => {
-                tool_count = v["result"]["tools"]
-                    .as_array()
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-            }
-            3 => {
-                resource_count = v["result"]["resources"]
-                    .as_array()
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-            }
-            4 => {
-                prompt_count = v["result"]["prompts"]
-                    .as_array()
-                    .map(|a| a.len())
-                    .unwrap_or(0);
-            }
-            _ => {}
-        }
+    if !line.is_empty() || !seen.into_iter().all(|s| s) { return Err(INCOMPLETE); }
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait().map_err(|_| INCOMPLETE)? { return Ok(status.success()); }
+        std::thread::sleep(Duration::from_millis(10));
     }
-
-    let _ = child.wait();
-    let latency_ms = t0.elapsed().as_millis() as u64;
-    let ok = !protocol_version.is_empty() && tool_count > 0;
-    McpProbeResult {
-        ok,
-        binary_path: bin,
-        server_version,
-        protocol_version,
-        tool_count,
-        resource_count,
-        prompt_count,
-        latency_ms,
-        error: if ok {
-            None
-        } else {
-            Some("MCP 握手响应不完整，请确认 cabin CLI 已更新到最新版本".into())
-        },
-    }
+    Err(PROBE_TIMEOUT)
 }
 
 pub fn embedded_skill_markdown() -> &'static str {
