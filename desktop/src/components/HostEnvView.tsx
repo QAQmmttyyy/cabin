@@ -84,7 +84,7 @@ export function HostEnvView({
               <div className="section-inline-head">
                 <span className="section-title">本机环境一键初始化结果</span>
                 <span className={`status-tag ${bootstrapReport.ok ? "ok" : "warn"}`}>
-                  {bootstrapReport.ok ? "全部就绪" : "部分步骤需关注"}
+                  {bootstrapReport.ok ? "本机准备完成" : "部分步骤需关注"}
                 </span>
               </div>
               {bootstrapReport.steps.map((s) => (
@@ -99,6 +99,9 @@ export function HostEnvView({
             </div>
           )}
 
+          {!doctor && <div className="group-card"><div className="group-row" role="status">
+            {loading ? "正在检查本机环境…" : "暂时无法读取环境检查结果，请重新检测。"}
+          </div></div>}
           {doctor && (
             <>
               <div className="group-card">
@@ -110,7 +113,7 @@ export function HostEnvView({
                 </div>
                 <div className="group-row">
                   <span className="group-row-label">虚拟化引擎</span>
-                  <span className="group-row-value mono">Tart {doctor.tart_version}</span>
+                  <span className="group-row-value mono">{doctor.tart_version ? `Tart ${doctor.tart_version}` : "未找到可用的 Tart"}</span>
                 </div>
                 <div className="group-row">
                   <span className="group-row-label">本地系统镜像</span>
@@ -124,7 +127,7 @@ export function HostEnvView({
                         ))}
                       </span>
                     ) : (
-                      <span style={{ color: "var(--ink-tertiary)" }}>暂无本地系统镜像</span>
+                      <span>{doctor.inventory_available ? "暂无本地系统镜像" : "暂时无法确认"}</span>
                     )}
                   </span>
                 </div>

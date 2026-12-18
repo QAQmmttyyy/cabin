@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { OnboardingView, type OnboardingViewProps } from "../components/OnboardingView";
 import { Sidebar } from "../components/Sidebar";
 import { MOCK_DOCTOR_DEGRADED, MOCK_DOCTOR_OK } from "./fixtures";
+import { firstRunStep } from "../utils";
 
 function OnboardingFrame(props: OnboardingViewProps) {
   const okCount = props.doctor?.checks.filter((c) => c.status === "ok").length ?? 0;
@@ -10,6 +11,8 @@ function OnboardingFrame(props: OnboardingViewProps) {
     <div className="app-shell">
       <Sidebar
         cabins={[]}
+        canCreate={firstRunStep(props.doctor) === "ready"}
+        inventoryAvailable={props.doctor?.inventory_available}
         nav={{ kind: "cabin", name: "" }}
         busy={false}
         configuredClientsCount={props.configuredClientsCount}
@@ -41,6 +44,8 @@ const meta: Meta<typeof OnboardingFrame> = {
     onOpenCreate: () => {},
     onOpenMcp: () => {},
     onOpenEnv: () => {},
+    onCopy: () => {},
+    onRefresh: () => {},
   },
 };
 
@@ -48,6 +53,17 @@ export default meta;
 type Story = StoryObj<typeof OnboardingFrame>;
 
 export const 首次安装_环境待初始化: Story = {};
+
+export const 缺少运行环境_仅已安装指南: Story = {
+  args: {
+    skillInstalledCount: 1,
+    doctor: {
+      ...MOCK_DOCTOR_DEGRADED,
+      inventory_available: false, registered_cabins: 0, tart_version: "", running_vms: [],
+      checks: [{ id: "tart", label: "运行环境", status: "error", detail: "未找到可用的 Tart", hint: "brew install cirruslabs/cli/tart" }],
+    },
+  },
+};
 
 export const 环境与Agent已就绪_等待创建首舱: Story = {
   args: {

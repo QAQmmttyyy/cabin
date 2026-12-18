@@ -2043,7 +2043,7 @@ input[type="checkbox"] {
 
 .step-status {
   font-size: 11.5px;
-  color: var(--ink-tertiary);
+  color: var(--ink-secondary);
 }
 
 .step-desc {
@@ -2051,9 +2051,29 @@ input[type="checkbox"] {
   font-size: 12.5px;
   color: var(--ink-secondary);
   padding-left: 32px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.step-command {
+  margin-left: 32px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.step-command code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .step-actions {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;

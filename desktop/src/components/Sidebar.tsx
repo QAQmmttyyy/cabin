@@ -15,6 +15,8 @@ export interface SidebarProps {
   configuredClientsCount: number;
   envOkCount: number;
   envTotal: number;
+  canCreate?: boolean;
+  inventoryAvailable?: boolean;
   activeCount: number;
   maxActive: number;
   hostMemoryGb?: number | null;
@@ -31,6 +33,8 @@ export function Sidebar({
   configuredClientsCount,
   envOkCount,
   envTotal,
+  canCreate = true,
+  inventoryAvailable = true,
   activeCount,
   maxActive,
   hostMemoryGb,
@@ -60,7 +64,7 @@ export function Sidebar({
           </button>
           <button
             className="icon-btn"
-            title="新建计算舱"
+            title={canCreate ? "新建计算舱" : "准备计算舱环境"}
             onClick={onOpenCreate}
           >
             <IconPlus size={15} />
@@ -71,11 +75,13 @@ export function Sidebar({
       <div className="sidebar-scroll">
         <div className="sidebar-section-label">
           <span>计算舱</span>
-          <span>{cabins.length}</span>
+          <span>{inventoryAvailable ? cabins.length : "—"}</span>
         </div>
 
         {cabins.length === 0 && (
-          <div className="sidebar-empty">暂无计算舱，点击右上角 + 创建</div>
+          <button className="sidebar-empty btn btn-ghost" onClick={() => onSelectNav({ kind: "cabin", name: "" })}>
+            {inventoryAvailable ? "开始使用 Cabin" : "查看准备步骤"}
+          </button>
         )}
 
         {cabins.map((c) => {
@@ -91,7 +97,7 @@ export function Sidebar({
                 <div className="sidebar-item-name">{c.name}</div>
                 <div className="sidebar-item-sub">
                   {c.cpu}C · {Math.round(c.memory_mb / 1024)}G
-                  {c.running && c.ip ? ` · ${c.ip}` : " · 已停止"}
+                  {c.running ? ` · ${c.ip || "运行中"}` : " · 已停止"}
                 </div>
               </div>
             </button>
@@ -122,7 +128,7 @@ export function Sidebar({
             宿主机环境
           </span>
           <span className={`nav-count ${envOkCount < envTotal ? "warn" : ""}`}>
-            {envOkCount}/{envTotal}
+            {envTotal ? `${envOkCount}/${envTotal}` : "待检查"}
           </span>
         </button>
 
@@ -130,7 +136,7 @@ export function Sidebar({
           <div className="quota-row">
             <span>运行配额</span>
             <span>
-              {activeCount} / {maxActive}
+              {inventoryAvailable ? activeCount : "—"} / {maxActive}
             </span>
           </div>
           <div className="quota-track">

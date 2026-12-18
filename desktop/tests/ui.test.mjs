@@ -136,6 +136,23 @@ test("产品收口与跨进程实时同步契约: 已移除内嵌接管、按需
   assert.doesNotMatch(wsTsx, /onOpenTakeover/);
 });
 
+test("firstRunStep: 先检查运行环境，再区分镜像未检查、空列表、连接密钥和可创建状态", () => {
+  const report = { checks: [{ id: 'tart', status: 'error' }, { id: 'ssh_key', status: 'warn' }], inventory_available: false, available_bases: [] };
+  assert.equal(mod.firstRunStep(undefined), 'unknown');
+  assert.equal(mod.firstRunStep(report), 'engine');
+  report.checks[0].status = 'ok';
+  assert.equal(mod.firstRunStep(report), 'inventory');
+  report.inventory_available = true;
+  assert.equal(mod.firstRunStep(report), 'key');
+  report.checks[1].status = 'ok';
+  assert.equal(mod.firstRunStep(report), 'image');
+  report.available_bases.push('test-gold');
+  report.checks.push({ id: 'host_proxy', status: 'warn' });
+  assert.equal(mod.firstRunStep(report), 'ready');
+  report.checks.push({ id: 'disk_space', status: 'error' });
+  assert.equal(mod.firstRunStep(report), 'blocked');
+});
+
 test("代理风险确认交互: 面向桌面端的人话弹窗且绝不泄漏 CLI/MCP 参数术语", () => {
   assert.equal(
     mod.isProxyStartupBlockedError("宿主机代理保护阻止启动：检测到活跃本地代理"),

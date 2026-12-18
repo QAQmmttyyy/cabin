@@ -35,6 +35,7 @@ import type {
 import {
   buildProxyStartConfirm,
   callerLabel,
+  firstRunStep,
   isProxyStartupBlockedError,
 } from "./utils";
 
@@ -764,11 +765,12 @@ export function App() {
     try {
       const report = await invoke<BootstrapReport>("bootstrap_host_env");
       setBootstrapReport(report);
+      if (!report.ok) setNav({ kind: "env" });
       await Promise.all([loadOverview(true), loadMcpAndSkills()]);
       notify(
         report.ok ? "ok" : "err",
         report.ok
-          ? "本机环境初始化完成（目录、免密密钥与通用 Skill 均已就绪）"
+          ? "已准备本机目录、连接密钥和使用指南。系统镜像与登录权限需单独确认。"
           : "部分初始化步骤需要关注，请查看下方详情"
       );
     } catch (e) {
@@ -797,7 +799,7 @@ export function App() {
   }
 
   const copyText = (text: string, label: string) => {
-    void navigator.clipboard.writeText(text).then(() => notify("ok", label));
+    void navigator.clipboard.writeText(text).then(() => notify("ok", label), () => notify("err", "复制失败，请手动复制。"));
   };
 
   const activeCount = overview?.cabins.filter((c) => c.running).length ?? 0;
@@ -808,6 +810,11 @@ export function App() {
   const configuredClientsCount = mcpClients.filter((c) => c.configured).length;
   const skillInstalledCount = skillTargets.filter((s) => s.installed).length;
   const cabinBin = overview?.cabin_bin || "cabin";
+  const canCreate = firstRunStep(overview?.doctor) === "ready";
+  const openCreate = () => {
+    if (canCreate) setShowCreate(true);
+    else setNav({ kind: overview?.cabins.length ? "env" : "cabin", name: "" });
+  };
 
   return (
     <div className="app-shell">
@@ -830,10 +837,20 @@ export function App() {
           void loadOverview();
           void loadMcpAndSkills();
         }}
-        onOpenCreate={() => setShowCreate(true)}
+        canCreate={canCreate}
+        inventoryAvailable={overview?.doctor.inventory_available ?? false}
+        onOpenCreate={openCreate}
       />
 
       <main className="main">
+        {(nav.kind === "env" || (nav.kind === "cabin" && !activeCabin)) && banner && (
+          <div className="toast-wrap" role="status">
+            <div className={`toast ${banner.kind}`}>
+              <span className="toast-text">{banner.text}</span>
+              <button className="btn btn-sm" onClick={() => setBanner(null)}>关闭</button>
+            </div>
+          </div>
+        )}
         {nav.kind === "cabin" && activeCabin && (
           <CabinWorkspace
             cabin={activeCabin}
@@ -982,7 +999,9 @@ export function App() {
             skillInstalledCount={skillInstalledCount}
             bootstrapping={busyKey === "bootstrap"}
             onBootstrap={() => void handleBootstrapHost()}
-            onOpenCreate={() => setShowCreate(true)}
+            onOpenCreate={openCreate}
+            onRefresh={() => void loadOverview()}
+            onCopy={(text) => copyText(text, "已复制命令，请在终端运行。")}
             onOpenMcp={() => setNav({ kind: "mcp" })}
             onOpenEnv={() => setNav({ kind: "env" })}
           />
@@ -1020,7 +1039,7 @@ export function App() {
       </main>
 
       <CreateCabinModal
-        open={showCreate}
+        open={showCreate && canCreate}
         blueprints={overview?.blueprints ?? []}
         availableBases={overview?.doctor.available_bases ?? []}
         existingNames={overview?.cabins.map((c) => c.name) ?? []}

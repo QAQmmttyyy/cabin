@@ -1,5 +1,6 @@
-import { IconCheckCircle, IconPlug, IconPlus, IconServer } from "../Icons";
+import { IconCheckCircle, IconCopy, IconPlug, IconPlus, IconRefresh } from "../Icons";
 import type { DoctorReport } from "../types";
+import { firstRunStep } from "../utils";
 
 export interface OnboardingViewProps {
   doctor?: DoctorReport;
@@ -10,106 +11,76 @@ export interface OnboardingViewProps {
   onOpenCreate: () => void;
   onOpenMcp: () => void;
   onOpenEnv: () => void;
+  onRefresh: () => void;
+  onCopy: (text: string) => void;
 }
 
 export function OnboardingView({
-  doctor,
-  configuredClientsCount,
-  skillInstalledCount,
-  bootstrapping = false,
-  onBootstrap,
-  onOpenCreate,
-  onOpenMcp,
-  onOpenEnv,
+  doctor, configuredClientsCount, skillInstalledCount, bootstrapping,
+  onBootstrap, onOpenCreate, onOpenMcp, onOpenEnv, onRefresh, onCopy,
 }: OnboardingViewProps) {
-  const envOk = doctor ? doctor.checks.every((c) => c.status === "ok") : false;
-  const hasBase = (doctor?.available_bases.length ?? 0) > 0;
-  const agentReady = configuredClientsCount > 0 || skillInstalledCount > 0;
+  const step = firstRunStep(doctor);
+  const ready = step === "ready";
+  const unavailable = doctor && !doctor.inventory_available && doctor.registered_cabins > 0;
+  const hint = doctor?.checks.find(c => c.id === (step === "engine" ? "tart" : "base_images"))?.hint;
+  const command = step === "engine" && hint?.startsWith("brew install ") || step === "image" && hint?.startsWith("tart pull ") ? hint : null;
+  const [title, detail] = {
+    unknown: ["暂时无法检查环境", "请重新检测，或打开环境检查查看原因。"],
+    engine: ["未找到可用的 Tart", command ? "在终端运行下方命令，再点「重新检测」。没有 Homebrew？可从 tart.run 手动安装。" : hint || "请检查运行环境后重新检测。"],
+    inventory: ["暂时无法读取计算舱列表", "运行环境已安装，但未能确认计算舱和系统镜像的状态。请重新检测。"],
+    blocked: ["需要检查本机环境", doctor?.checks.find(c => c.id !== "base_images" && c.status === "error")?.detail],
+    key: ["准备连接密钥", doctor?.checks.find(c => c.id === "ssh_key")?.detail],
+    image: ["准备 macOS 系统镜像", "可在终端运行下方命令下载基础镜像。下载完成后，请为镜像内的登录账号授权本机公钥，再重新检测。"],
+    ready: ["可以创建计算舱", "已找到系统镜像和本机密钥。首次启动时会实际验证登录连接。"],
+  }[step];
 
   return (
     <div className="main-body">
       <div className="main-body-inner onboarding-wrap">
         <div className="onboarding-hero">
-          <div className="onboarding-kicker">快速开始</div>
-          <h1 className="onboarding-title">欢迎使用 Cabin 隔离计算舱</h1>
-          <p className="onboarding-sub">
-            为每个项目提供独立隔离的 macOS 环境——键鼠、屏幕、音频、剪贴板均与宿主机隔离。
-            按以下三步准备就绪，即可交给 AI Agent 自主研发或随时人工接管验收。
-          </p>
+          <div className="onboarding-kicker">Cabin</div>
+          <h1 className="onboarding-title">{unavailable ? "暂时无法确认计算舱状态" : "为 AI 准备一台独立工作的 Mac"}</h1>
+          <p className="onboarding-sub">{unavailable
+            ? `已登记 ${doctor.registered_cabins} 台计算舱。请先恢复环境检查，无需重新创建。`
+            : "让 AI 在独立的 macOS 环境中开发和测试，不占用你的键盘、鼠标和桌面。"}</p>
         </div>
-
         <div className="onboarding-steps">
           <div className="onboarding-card">
             <div className="onboarding-step-head">
-              <span className={`step-badge ${envOk ? "done" : ""}`}>
-                {envOk ? <IconCheckCircle size={13} /> : "1"}
-              </span>
-              <span className="step-title">宿主机环境与系统镜像</span>
-              <span className="step-status">
-                {envOk ? "已就绪" : hasBase ? "有待完善项" : "待拉取系统镜像"}
-              </span>
+              <span className={`step-badge ${ready ? "done" : ""}`}>{ready ? <IconCheckCircle size={13} /> : "1"}</span>
+              <span className="step-title">{title}</span>
             </div>
-            <p className="step-desc">
-              自动准备本地目录、免密密钥与通用 Agent Skill；并确认 Tart 虚拟化底座与 macOS 系统镜像就绪。
-            </p>
+            <p className="step-desc">{detail}</p>
+            {command && <div className="step-command">
+              <code>{command}</code>
+              <button className="btn btn-sm" onClick={() => onCopy(command)}><IconCopy size={12} />复制命令</button>
+            </div>}
             <div className="step-actions">
-              <button
-                type="button"
-                className="btn btn-sm"
-                disabled={bootstrapping}
-                onClick={onBootstrap}
-              >
-                {bootstrapping ? "初始化中…" : "一键初始化本机环境"}
-              </button>
-              <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenEnv}>
-                <IconServer size={13} />
-                查看环境检查
-              </button>
+              {step === "key" && <button className="btn btn-sm btn-primary" disabled={bootstrapping} onClick={onBootstrap}>
+                {bootstrapping ? "正在准备…" : "初始化本机环境"}
+              </button>}
+              {!ready && <button className="btn btn-sm" onClick={onRefresh} disabled={bootstrapping}><IconRefresh size={12} />重新检测</button>}
+              <button className="btn btn-sm btn-ghost" onClick={onOpenEnv}>查看环境检查</button>
             </div>
           </div>
-
+          {!unavailable && <div className="onboarding-card">
+            <div className="onboarding-step-head">
+              <span className="step-badge">2</span>
+              <span className="step-title">创建第一台计算舱</span>
+            </div>
+            <p className="step-desc">{ready ? "为项目取个名字，选择使用场景。声音和剪贴板默认与这台 Mac 隔离。" : "完成上面的准备后，就可以为项目创建独立环境。"}</p>
+            {ready && <div className="step-actions">
+              <button className="btn btn-sm btn-primary" onClick={onOpenCreate}><IconPlus size={13} />新建计算舱</button>
+            </div>}
+          </div>}
           <div className="onboarding-card">
             <div className="onboarding-step-head">
-              <span className={`step-badge ${agentReady ? "done" : ""}`}>
-                {agentReady ? <IconCheckCircle size={13} /> : "2"}
-              </span>
-              <span className="step-title">接入你的 AI Agent（MCP + Skill）</span>
-              <span className="step-status">
-                {agentReady
-                  ? `已接 ${configuredClientsCount} 个客户端 · ${skillInstalledCount} 处 Skill`
-                  : "推荐先接入"}
-              </span>
+              <span className={`step-badge ${configuredClientsCount ? "done" : ""}`}>{configuredClientsCount ? <IconCheckCircle size={13} /> : <IconPlug size={13} />}</span>
+              <span className="step-title">接入 AI 助手</span>
+              <span className="step-status">{configuredClientsCount ? `已配置 ${configuredClientsCount} 个客户端` : "可选"}</span>
             </div>
-            <p className="step-desc">
-              支持一键写入 Claude Code / Cursor / Codex 配置，或一键复制引导 Prompt 让任意 Agent 自己完成 MCP 与 Skill 接入。
-            </p>
-            <div className="step-actions">
-              <button type="button" className="btn btn-sm" onClick={onOpenMcp}>
-                <IconPlug size={13} />
-                前往接入 Agent 与 Skill
-              </button>
-            </div>
-          </div>
-
-          <div className="onboarding-card">
-            <div className="onboarding-step-head">
-              <span className="step-badge">3</span>
-              <span className="step-title">创建第一台隔离计算舱</span>
-              <span className="step-status">可手动或交给 Agent</span>
-            </div>
-            <p className="step-desc">
-              基于 APFS 写时复制秒级克隆，默认 2 核 4 GB、1440×900 屏幕与宿主机外网代理自动桥接。
-            </p>
-            <div className="step-actions">
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                onClick={onOpenCreate}
-              >
-                <IconPlus size={13} />
-                立即新建计算舱
-              </button>
-            </div>
+            <p className="step-desc">{!configuredClientsCount && skillInstalledCount > 0 ? "已安装使用指南（Skill），尚未检测到已配置的 MCP 客户端。" : "通过 MCP 让 AI 直接使用计算舱，或复制接入说明交给助手。"}</p>
+            <div className="step-actions"><button className="btn btn-sm" onClick={onOpenMcp}>配置 AI 助手</button></div>
           </div>
         </div>
       </div>

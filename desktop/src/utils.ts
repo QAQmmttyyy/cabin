@@ -1,4 +1,15 @@
-import type { StartProxyRiskAssessment } from "./types";
+import type { DoctorReport, StartProxyRiskAssessment } from "./types";
+
+export function firstRunStep(report?: DoctorReport) {
+  if (!report?.checks.length) return "unknown";
+  const check = (id: string) => report.checks.find(c => c.id === id);
+  if (check("arch")?.status === "error") return "blocked";
+  if (check("tart")?.status !== "ok") return "engine";
+  if (!report.inventory_available) return "inventory";
+  if (report.checks.some(c => c.status === "error" && c.id !== "base_images")) return "blocked";
+  if (check("ssh_key")?.status !== "ok") return "key";
+  return report.available_bases.length ? "ready" : "image";
+}
 
 /** 校验计算舱名称是否符合核心层规范 */
 export function validateCabinName(raw: string, existingNames: string[]): string | null {

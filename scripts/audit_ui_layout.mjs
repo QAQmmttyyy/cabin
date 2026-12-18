@@ -305,7 +305,7 @@ async function auditManualPreview(cdp) {
         if (cmd === 'plugin:event|listen') window.syncCabin = args.handler;
         if (cmd === 'get_overview') {
           if (window.overviewFailures > 0) { window.overviewFailures--; throw Error('transient overview'); }
-          const snapshot = {doctor: { checks: [], available_bases: ['test-gold'] }, cabins: structuredClone(guests)};
+          const snapshot = {doctor: { checks: [{id:'tart',status:'ok'}, {id:'ssh_key',status:'ok'}], inventory_available: true, available_bases: ['test-gold'] }, cabins: structuredClone(guests)};
           if (window.slowOverview) await new Promise(r => setTimeout(r, 550));
           if (window.holdOverview) {
             window.holdOverview = false;
