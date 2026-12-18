@@ -318,6 +318,7 @@ async function auditManualPreview(cdp) {
         if (cmd === 'recent_inbox') return [{name:args.name+'-receipt.dmg',size:4096,modified:11}];
         if (cmd === 'read_screen_password') {
           if (args.instance !== guest.instance_key || args.name !== guest.name) throw Error('wrong credential target');
+          if (window.deferPassword) return new Promise(resolve => {window.releasePassword = () => resolve('late-secret')});
           return 'qa-only';
         }
         if (cmd === 'plan_preparation') return {kind:args.kind, id:71, download:25510000000, expanded:50000000000, free:126};
@@ -409,6 +410,13 @@ async function auditManualPreview(cdp) {
   await step(`Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => window.copied = text}});
     document.querySelector('.cred-value-wrap .btn').click()`);
   assert.ok(await run(`window.copied==='qa-only' && !document.body.textContent.includes('qa-only') && calls.filter(c=>c==='read_screen_password').length===2`));
+  // lateCredential: losing focus while IPC is outstanding must cancel reveal AND copy.
+  for (const selector of ['[aria-label="显示密码"]', '.cred-value-wrap .btn']) {
+    await step(`window.deferPassword=true; window.releasePassword=null; document.querySelector('${selector}').click()`);
+    assert.ok(await run(`typeof releasePassword==='function'`));
+    await step(`window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); releasePassword(); window.deferPassword=false`);
+    assert.ok(await run(`window.copied==='qa-only' && !document.body.textContent.includes('late-secret')`), '失焦后不得显示或复制迟到的密码');
+  }
   // cliDelivery: same version, different signed builds. Cancellation must stay read-only.
   await step(`window.cliState = {desktop:'0.2.1',installed:{version:'0.2.1',hash:'original'},bundled:{version:'0.2.1',hash:'packaged'},previous:null,entry:'/Users/demo/.local/bin/cabin',blocked:false,usable:true,stale:0};
     window.deliveryButton = title => [...document.querySelectorAll('button')].find(b=>!b.disabled && b.textContent.trim()===title);

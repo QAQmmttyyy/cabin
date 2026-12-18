@@ -548,8 +548,17 @@ export function App() {
   const passwordRequest = useRef(0);
   useEffect(() => {
     setBanner(prev => prev?.actionLabel === "复制密码" ? null : prev);
-    return () => { ++passwordRequest.current; };
-  }, [activeCabin?.name, activeCabin?.instance_key, activeCabin?.running_pid, tab]);
+    // A slow read must not reveal or copy a password after the user leaves,
+    // even if the window regains focus before IPC replies.
+    const invalidate = () => { ++passwordRequest.current; };
+    window.addEventListener("blur", invalidate);
+    document.addEventListener("visibilitychange", invalidate);
+    return () => {
+      invalidate();
+      window.removeEventListener("blur", invalidate);
+      document.removeEventListener("visibilitychange", invalidate);
+    };
+  }, [workspaceKey, activeCabin?.running, activeCabin?.running_pid, activeCabin?.ip, activeCabin?.ssh_user, tab]);
 
   async function readPassword(cabin: CabinStatus, copy = false) {
     if (activeCabinNameRef.current !== cabin.name) return;

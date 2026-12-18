@@ -149,6 +149,15 @@ if has 'HISTORICAL_SECRET'; then exit 1; fi
 press '概览'; expect '显示密码'
 press '显示密码'; expect 'qa-only'; press '隐藏密码'; expect '显示密码'
 if has 'qa-only'; then exit 1; fi
+# signedCredentialExpiry: verify the real WebView timer, not a simulated clock.
+if [[ ${6:-} == --check-expiry ]]; then
+  press '显示密码'; expect 'qa-only'; shown=$SECONDS
+  sleep 24; snap; has 'qa-only'
+  expect '显示密码' 12
+  (( SECONDS - shown >= 28 && SECONDS - shown < 39 ))
+  if has 'qa-only'; then exit 1; fi
+  echo "    ✅ signedCredentialExpiry：实窗 $((SECONDS-shown)) 秒后自动隐藏测试密码"
+fi
 echo '    ✅ signedFirstRun：缺少运行环境 → 恢复与重检 → 初始化 → 待授权镜像，显式显示、隐藏测试凭据通过'
 
 # signedSwitch: real process identity and disk lock, no VM. All driver writes stay inside $t.

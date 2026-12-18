@@ -248,15 +248,17 @@ export function CabinWorkspace({
   const showVncPassword = password !== undefined;
   useEffect(() => {
     setPassword(undefined);
-  }, [cabin.name, cabin.instance_key, cabin.running_pid, cabin.running, tab]);
+  }, [cabin.name, cabin.instance_key, cabin.running_pid, cabin.running, cabin.ip, cabin.ssh_user, tab]);
   useEffect(() => {
     if (!showVncPassword) return;
     const hide = () => setPassword(undefined);
     const timer = window.setTimeout(hide, 30000);
     window.addEventListener("blur", hide);
+    document.addEventListener("visibilitychange", hide);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("blur", hide);
+      document.removeEventListener("visibilitychange", hide);
     };
   }, [showVncPassword]);
   const [launchFor, setLaunchFor] = useState<string | null>(null);
@@ -722,7 +724,11 @@ export function CabinWorkspace({
                       <button
                         type="button"
                         className="cred-icon-btn"
-                        onClick={async () => setPassword(showVncPassword ? undefined : await onReadPassword())}
+                        onClick={async () => {
+                          if (showVncPassword) return setPassword(undefined);
+                          const value = await onReadPassword();
+                          if (value !== undefined) setPassword(value);
+                        }}
                         title={showVncPassword ? "隐藏密码" : "显示密码"}
                         aria-label={showVncPassword ? "隐藏密码" : "显示密码"}
                       >

@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`128` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`130` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -142,3 +142,5 @@
 | REQ-126 | 执行与审计 | 轮转旧段不改写正文，权限收紧；拒绝从链接与管道读取，当前段仍可用 | `crates/cabin-core/src/events.rs` | `scripts/test-ssh-trust.sh::privateRotation` | integration | covered |
 | REQ-127 | MCP | 真实握手完整验证，拒绝重复回包、非零退出与超大输出，关闭管道后进程不退出仍限时回收 | `crates/cabin-core/src/clients.rs` | `crates/cabin-cli/tests/mcp_probe.rs::bounded_handshake` | integration | covered |
 | REQ-128 | MCP | 签名桌面拒绝部分握手，测连子进程独占管道时限时回收、同窗可重试 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::boundedProbe` | live | covered |
+| REQ-129 | 桌面隐私 | 读取期间失焦再返回，迟到的密码不得显示或写入剪贴板 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::lateCredential` | DOM | covered |
+| REQ-130 | 桌面隐私 | 签名实窗显示测试密码，30 秒后自动隐藏，无需手动操作 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/test-first-run-ui.sh::signedCredentialExpiry` | live | covered |
