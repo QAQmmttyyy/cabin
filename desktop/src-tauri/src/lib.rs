@@ -378,7 +378,7 @@ fn inbox_items(dir: &Path) -> std::io::Result<Vec<InboxItem>> {
             other => other?,
         };
         if !meta.is_file() && !meta.is_dir() { continue; }
-        items.push(InboxItem { name, size: meta.is_file().then(|| meta.len()), modified: meta.mtime() });
+        items.push(InboxItem { name, size: meta.is_file().then_some(meta.len()), modified: meta.mtime() });
         items.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
         items.truncate(3);
     }
