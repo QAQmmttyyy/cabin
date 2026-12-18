@@ -227,9 +227,10 @@ SH
   jq -e 'first(..|objects|select(.role=="button" and .name=="重新检查")|.bounds) as $btn | first(..|objects|select(.role=="statictext" and ((.name//"")|contains("核对主机密钥")))|.bounds) as $hint | $hint.width>0 and $hint.x+$hint.width<=$btn.x and $btn.width>=48 and $btn.height>=20' "$tmp/blocked-identity" >/dev/null
   swiftc -parse-as-library "$root/scripts/check_proxy_dialog.swift" -o "$tmp/capture-identity"
   "$tmp/capture-identity" "${wid#w-}" "$pid" "$OUT_DIR/host-identity.png" --window-only
-  retry=$(jq -er 'first(..|objects|select(.role=="button" and .name=="重新检查")|.ref_id)' "$tmp/blocked-identity")
+  # Compiling and capturing can outlive an AX reference; resolve again before clicking.
+  retry=$(snapshot | jq -er 'first(..|objects|select(.role=="button" and .name=="重新检查")|.ref_id)')
   rm "$tmp/other-peer"
-  agent-desktop click "$retry" >/dev/null
+  agent-desktop click "$retry" > "$tmp/recheck" || { jq -r '.error.code' "$tmp/recheck" >&2; exit 1; }
   sleep 1
   agent-desktop snapshot --window-id "$wid" --compact | jq -e 'any(..|strings;contains("外网正常")) and (any(..|strings;contains("已阻止新的 SSH 连接"))|not)' >/dev/null
   [[ $(shasum -a256 "$pin") == "$before_pin" && ! -s "$tmp/attempts" && ! -e "$home/logs/$target-proxy.pid" ]]
