@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import { IconCopy, IconRefresh, IconSparkles } from "../Icons";
 import type { BootstrapReport, DoctorReport, EnvCheck } from "../types";
 import { formatBaseImageLabel } from "../utils";
@@ -29,6 +30,10 @@ export interface HostEnvViewProps {
   onRefresh: () => void;
   onBootstrap: () => void;
   onCopyHint?: (text: string) => void;
+  release?: { version: string; newer: boolean };
+  checking?: boolean;
+  onCheckUpdate: () => void;
+  onOpenRelease: (tag: string) => void;
 }
 
 export function HostEnvView({
@@ -39,7 +44,7 @@ export function HostEnvView({
   bootstrapping = false,
   onRefresh,
   onBootstrap,
-  onCopyHint,
+  onCopyHint, release, checking, onCheckUpdate, onOpenRelease,
 }: HostEnvViewProps) {
   const okCount = doctor ? doctor.checks.filter((c) => c.status === "ok").length : 0;
   const totalCount = doctor?.checks.length ?? 0;
@@ -105,6 +110,18 @@ export function HostEnvView({
           {doctor && (
             <>
               <div className="group-card">
+                <div className="group-row">
+                  <span className="group-row-label" role="status">
+                    Cabin {version}
+                    <span className="group-row-hint" style={{color: "var(--ink-secondary)"}}>
+                      {checking ? "正在查询 GitHub…" : release ? `公开版 ${release.version} · ${release.newer ? "有新版本可用" : release.version === version ? "已是最新版本" : "本机版本较新，无需回退"}` : "仅在点击时查询 GitHub，不会自动安装。"}
+                    </span>
+                  </span>
+                  <span className="group-row-value">
+                    <button className="btn btn-sm" disabled={checking} onClick={onCheckUpdate}>检查更新</button>
+                    {release?.newer && <button className="btn btn-sm btn-primary" onClick={() => onOpenRelease(release.version)}>查看发布页</button>}
+                  </span>
+                </div>
                 <div className="group-row">
                   <span className="group-row-label">硬件架构与内存</span>
                   <span className="group-row-value mono">

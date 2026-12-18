@@ -47,6 +47,13 @@ expect '待运行环境就绪后检查'
 has '未找到可用的 Tart'
 jq -e '[..|objects|select(.role=="button" and (.name=="重新检测" or .name=="一键初始化环境"))|.bounds]|sort_by(.x)|length==2 and .[0].y==.[1].y and .[0].x+.[0].width<.[1].x' "$t/ax" >/dev/null
 shot checks
+# liveUpdate: optional real public endpoint. Do not open a browser or download the disk image.
+if [[ ${3:-} == --check-update ]]; then
+  url=$(/usr/bin/curl -q -fsSI --max-time 10 -o /dev/null -w '%{redirect_url}' https://github.com/QAQmmttyyy/cabin/releases/latest)
+  [[ $url == https://github.com/QAQmmttyyy/cabin/releases/tag/v* ]]
+  press '检查更新'; expect "公开版 ${url##*/v}"
+  shot update
+fi
 ln -s "$(command -v tart)" "$t/.local/bin/tart"
 press '重新检测'
 expect 'tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest'

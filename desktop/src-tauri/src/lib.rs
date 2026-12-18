@@ -1,4 +1,5 @@
 mod cli_delivery;
+mod release;
 mod vnc_proxy;
 
 use base64::Engine;
@@ -529,6 +530,16 @@ async fn configure_mcp_client(client_id: String, enable: bool) -> Result<McpClie
 }
 
 #[tauri::command]
+async fn check_update() -> Result<release::Release, String> {
+    run_blocking(release::latest).await
+}
+
+#[tauri::command]
+async fn open_release(version: String) -> Result<(), String> {
+    run_blocking(move || release::open(&version)).await
+}
+
+#[tauri::command]
 async fn inspect_cli() -> Result<cli_delivery::Delivery, String> {
     run_blocking(cli_delivery::inspect).await
 }
@@ -1030,6 +1041,8 @@ pub fn run() {
             get_cabin_network,
             heal_cabin_network,
             list_cabin_events,
+            check_update,
+            open_release,
             inspect_cli,
             apply_cli,
             detect_mcp_clients,

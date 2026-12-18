@@ -46,6 +46,8 @@ const meta: Meta<typeof EnvFrame> = {
   component: EnvFrame,
   args: {
     doctor: MOCK_DOCTOR_OK,
+    onCheckUpdate: () => {}, onOpenRelease: () => {},
+    release: {version: "0.3.0", newer: true},
     bootstrapReport: null,
     loading: false,
     busy: false,

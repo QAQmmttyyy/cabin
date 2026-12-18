@@ -84,6 +84,8 @@ export function App() {
   const [mcpProbe, setMcpProbe] = useState<McpProbeResult | null>(null);
   const [delivery, setDelivery] = useState<CliDelivery>();
   const cliSeq = useRef(0);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [release, setRelease] = useState<{version: string; newer: boolean}>();
   const [bootstrapReport, setBootstrapReport] = useState<BootstrapReport | null>(
     null
   );
@@ -830,6 +832,19 @@ export function App() {
     }
   }
 
+  async function checkUpdate() {
+    setCheckingUpdate(true);
+    setRelease(undefined);
+    setBanner(null);
+    try {
+      setRelease(await invoke("check_update"));
+    } catch (e) {
+      notify("err", String(e));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
   function changeCli(rollback: boolean) {
     if (!delivery || busyKey || delivery.blocked) return;
     const { installed, previous, bundled } = delivery;
@@ -1125,6 +1140,10 @@ export function App() {
         {nav.kind === "env" && (
           <HostEnvView
             doctor={overview?.doctor}
+            release={release}
+            checking={checkingUpdate}
+            onCheckUpdate={() => void checkUpdate()}
+            onOpenRelease={version => void invoke("open_release", { version }).catch(e => notify("err", String(e)))}
             bootstrapReport={bootstrapReport}
             loading={loading}
             busy={busyKey !== null}
