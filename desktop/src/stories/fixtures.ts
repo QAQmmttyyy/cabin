@@ -336,6 +336,7 @@ export const MOCK_BOOTSTRAP_REPORT: BootstrapReport = {
 export const MOCK_MCP_PROBE_OK: McpProbeResult = {
   ok: true,
   binary_path: "/Users/demo/.local/bin/cabin",
+  server_version: "0.2.1",
   protocol_version: "2025-03-26",
   tool_count: 16,
   resource_count: 4,
@@ -347,6 +348,7 @@ export const MOCK_MCP_PROBE_OK: McpProbeResult = {
 export const MOCK_MCP_PROBE_ERR: McpProbeResult = {
   ok: false,
   binary_path: "/Users/demo/.local/bin/cabin",
+  server_version: "",
   protocol_version: "",
   tool_count: 0,
   resource_count: 0,

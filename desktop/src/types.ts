@@ -116,11 +116,13 @@ export interface CliDelivery {
   blocked: boolean;
   stale: number | null;
   entry: string;
+  usable: boolean;
 }
 
 export interface McpProbeResult {
   ok: boolean;
   binary_path: string;
+  server_version: string;
   protocol_version: string;
   tool_count: number;
   resource_count: number;

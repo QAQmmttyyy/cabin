@@ -79,7 +79,7 @@ export function AgentMcpView({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={!!busyKey || !delivery || missing}
+            disabled={!!busyKey || !delivery?.usable}
             onClick={onTestMcp}
           >
             <IconPlay size={12} />
@@ -107,7 +107,7 @@ export function AgentMcpView({
       <div className="main-body">
         <div className="main-body-inner">
           {/* 1. 本地 MCP Server 实测状态 */}
-          <div className="group-card">
+          <div className="group-card cli-delivery">
             <div className="group-row">
               <span className="group-row-label" aria-live="polite">
                 {delivery ? `桌面 ${delivery.desktop} · 命令行 ${installed?.version ?? (missing ? "未安装" : "待核实")}` : "命令行版本待检查"}
@@ -131,7 +131,7 @@ export function AgentMcpView({
             <div className="group-row">
               <span className="group-row-label">
                 本地 MCP 进程入口
-                <span className="group-row-hint">
+                <span className="group-row-hint" role="status" data-stale={!!delivery?.stale}>
                   {delivery?.stale ? `${delivery.stale} 个 MCP 进程仍在使用其他构建。请在任务结束后重连，再检查版本。`
                     : installed && delivery?.stale === null ? "无法核对常驻进程。更新后请在客户端重新连接。"
                     : "测试只验证新连接，不代表已打开的客户端已更新。"}
@@ -146,7 +146,7 @@ export function AgentMcpView({
                   probe.ok ? (
                     <span className="status-tag ok">
                       <span className="dot running" />
-                      {probe.protocol_version} · {probe.tool_count} 工具 · {probe.resource_count}{" "}
+                      {probe.server_version && `Cabin ${probe.server_version} · `}{probe.protocol_version} · {probe.tool_count} 工具 · {probe.resource_count}{" "}
                       资源 · {probe.prompt_count} 工作流 · {probe.latency_ms}ms
                     </span>
                   ) : (
@@ -156,8 +156,8 @@ export function AgentMcpView({
                     </span>
                   )
                 ) : (
-                  <span style={{ color: "var(--ink-tertiary)" }}>
-                    点击右上角「测试 MCP 通信」执行真实 stdio 握手
+                  <span style={{ color: "var(--ink-secondary)" }}>
+                    {delivery?.usable ? "点击右上角「测试 MCP 通信」验证新连接" : "命令行就绪后可测试连接"}
                   </span>
                 )}
               </span>
@@ -191,7 +191,7 @@ export function AgentMcpView({
                   <button
                     type="button"
                     className={`btn btn-sm ${c.configured ? "" : "btn-primary"}`}
-                    disabled={!!busyKey || (!c.configured && (!delivery || missing))}
+                    disabled={!!busyKey || (!c.configured && !delivery?.usable)}
                     onClick={() => onToggleClient(c)}
                   >
                     {busyKey === `mcp-cfg-${c.id}`
@@ -239,6 +239,7 @@ export function AgentMcpView({
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
+                  disabled={!delivery?.usable}
                   onClick={() =>
                     configTab === "prompt"
                       ? onCopyText(agentSetupPrompt, "已复制 Agent 自动接入 Prompt，直接粘贴发给你的 Agent 即可")
@@ -272,6 +273,7 @@ export function AgentMcpView({
                   <button
                     type="button"
                     className="btn btn-sm"
+                    disabled={!delivery?.usable}
                     onClick={() =>
                       onCopyText(
                         skillSetupPrompt,
@@ -317,7 +319,7 @@ export function AgentMcpView({
                         </span>
                       ) : s.installed ? (
                         <span className="status-tag warn" style={{ fontSize: 11.5 }}>
-                          有新版可更新
+                          内容不同，更新将覆盖
                         </span>
                       ) : (
                         <span className="client-cat">未安装</span>

@@ -904,6 +904,9 @@ input[type="checkbox"] {
   border-bottom: 1px solid var(--hairline);
 }
 
+.cli-delivery .group-row-hint { color: var(--ink-secondary); }
+.cli-delivery [data-stale="true"] { color: var(--status-warn); font-weight: 500; }
+
 .sharing-toggle {
   border: 0;
   border-radius: 14px;

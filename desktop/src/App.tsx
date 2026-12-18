@@ -474,6 +474,7 @@ export function App() {
 
   const checkCli = useCallback(async () => {
     const seq = ++cliSeq.current;
+    setDelivery(undefined);
     setMcpProbe(null);
     try {
       const status = await invoke<CliDelivery>("inspect_cli");
@@ -844,7 +845,7 @@ export function App() {
         });
         if (seq === cliSeq.current) setDelivery(result);
         else await checkCli();
-        notify("ok", rollback ? "已回退命令行。请在任务结束后重新连接 MCP。" : "命令行已同步。不会自动重启正在使用的 MCP。 ");
+        notify("ok", rollback ? "已回退命令行。请在任务结束后重新连接 MCP。" : "命令行已同步。不会自动重启正在使用的 MCP。");
         await loadOverview(true);
       } catch (e) {
         notify("err", String(e));
@@ -864,10 +865,14 @@ export function App() {
   }
 
   async function handleTestMcp() {
+    if (!delivery?.usable) return;
     const seq = ++cliSeq.current;
     setBusyKey("mcp-test");
+    setMcpProbe(null);
     try {
-      const res = await invoke<McpProbeResult>("test_mcp_server");
+      const res = await invoke<McpProbeResult>("test_mcp_server", {
+        entry: delivery.entry, expected: delivery.installed?.hash ?? null,
+      });
       if (seq !== cliSeq.current) return;
       setMcpProbe(res);
       notify(
@@ -877,7 +882,9 @@ export function App() {
           : res.error || "MCP 验证失败"
       );
     } catch (e) {
+      if (seq !== cliSeq.current) return;
       notify("err", String(e));
+      await checkCli();
     } finally {
       setBusyKey(null);
     }
@@ -920,6 +927,7 @@ export function App() {
         }}
         onRefresh={() => {
           void loadOverview();
+          if (nav.kind === "mcp") void checkCli();
           void loadMcpAndSkills();
         }}
         canCreate={canCreate}

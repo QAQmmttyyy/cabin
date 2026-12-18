@@ -400,7 +400,7 @@ async function auditManualPreview(cdp) {
     document.querySelector('.cred-value-wrap .btn').click()`);
   assert.ok(await run(`window.copied==='qa-only' && !document.body.textContent.includes('qa-only') && calls.filter(c=>c==='read_screen_password').length===2`));
   // cliDelivery: same version, different signed builds. Cancellation must stay read-only.
-  await step(`window.cliState = {desktop:'0.2.1',installed:{version:'0.2.1',hash:'original'},bundled:{version:'0.2.1',hash:'packaged'},previous:null,entry:'/Users/demo/.local/bin/cabin',blocked:false,stale:0};
+  await step(`window.cliState = {desktop:'0.2.1',installed:{version:'0.2.1',hash:'original'},bundled:{version:'0.2.1',hash:'packaged'},previous:null,entry:'/Users/demo/.local/bin/cabin',blocked:false,usable:true,stale:0};
     window.deliveryButton = title => [...document.querySelectorAll('button')].find(b=>!b.disabled && b.textContent.trim()===title);
     document.querySelector('.nav-row').click()`);
   for (const width of [880, 1180]) {
@@ -414,7 +414,7 @@ async function auditManualPreview(cdp) {
   await step(`deliveryButton('同步命令行').click()`);
   await step(`deliveryButton('确认同步').click()`);
   assert.deepEqual(await run(`cliArgs`), {expected:'original',target:'packaged',backup:null,rollback:false});
-  assert.ok(await run(`document.body.innerText.includes('1 个 MCP 进程仍在使用其他构建')`));
+  assert.ok(await run(`document.body.innerText.includes('1 个 MCP 进程仍在使用其他构建') && getComputedStyle(document.querySelector('[data-stale=true]')).color==='rgb(180, 83, 9)'`));
   for (const width of [1180, 880]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height:700, deviceScaleFactor:2, mobile:false});
     await step(`deliveryButton('回退命令行').click()`);

@@ -50,6 +50,7 @@ pub struct McpClientStatus {
 pub struct McpProbeResult {
     pub ok: bool,
     pub binary_path: String,
+    pub server_version: String,
     pub protocol_version: String,
     pub tool_count: usize,
     pub resource_count: usize,
@@ -302,7 +303,10 @@ fn upsert_codex_toml(path: &Path, bin: &str, enable: bool) -> Result<()> {
 
 /// 真实拉起 `cabin mcp` 子进程完成端到端 JSON-RPC 2.0 握手验证（initialize + tools + resources + prompts）
 pub fn test_mcp_stdio() -> McpProbeResult {
-    let bin = resolve_cabin_bin();
+    test_mcp_stdio_at(resolve_cabin_bin())
+}
+
+pub fn test_mcp_stdio_at(bin: String) -> McpProbeResult {
     let t0 = Instant::now();
 
     let mut child = match Command::new(&bin)
@@ -317,6 +321,7 @@ pub fn test_mcp_stdio() -> McpProbeResult {
             return McpProbeResult {
                 ok: false,
                 binary_path: bin,
+                server_version: String::new(),
                 protocol_version: String::new(),
                 tool_count: 0,
                 resource_count: 0,
@@ -332,6 +337,7 @@ pub fn test_mcp_stdio() -> McpProbeResult {
         return McpProbeResult {
             ok: false,
             binary_path: bin,
+            server_version: String::new(),
             protocol_version: String::new(),
             tool_count: 0,
             resource_count: 0,
@@ -345,6 +351,7 @@ pub fn test_mcp_stdio() -> McpProbeResult {
         return McpProbeResult {
             ok: false,
             binary_path: bin,
+            server_version: String::new(),
             protocol_version: String::new(),
             tool_count: 0,
             resource_count: 0,
@@ -372,6 +379,7 @@ pub fn test_mcp_stdio() -> McpProbeResult {
     drop(stdin);
 
     let reader = BufReader::new(stdout);
+    let mut server_version = String::new();
     let mut protocol_version = String::new();
     let mut tool_count = 0usize;
     let mut resource_count = 0usize;
@@ -384,6 +392,7 @@ pub fn test_mcp_stdio() -> McpProbeResult {
         let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
         match id {
             1 => {
+                server_version = v["result"]["serverInfo"]["version"].as_str().unwrap_or_default().to_owned();
                 protocol_version = v["result"]["protocolVersion"]
                     .as_str()
                     .unwrap_or("")
@@ -417,6 +426,7 @@ pub fn test_mcp_stdio() -> McpProbeResult {
     McpProbeResult {
         ok,
         binary_path: bin,
+        server_version,
         protocol_version,
         tool_count,
         resource_count,

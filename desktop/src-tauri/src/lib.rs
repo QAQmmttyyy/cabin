@@ -6,7 +6,7 @@ use cabin_core::{
     bootstrap_host_env as core_bootstrap_host_env, configure_mcp_client as core_configure_mcp_client,
     detect_mcp_clients as core_detect_mcp_clients,
     detect_skill_targets as core_detect_skill_targets, embedded_skill_markdown,
-    install_cabin_skill as core_install_cabin_skill, resolve_cabin_bin, test_mcp_stdio,
+    install_cabin_skill as core_install_cabin_skill, resolve_cabin_bin,
     BlueprintSpec, BootstrapReport, CabinEvent, CabinManager, CabinStatus, CreateCabinRequest,
     DoctorReport, GuestHealth, McpClientStatus, McpProbeResult, NetworkState, PreStartAssessment,
     SkillTargetStatus, SnapshotRecord, StartProxyGuardOptions,
@@ -539,8 +539,8 @@ async fn apply_cli(rollback: bool, expected: Option<String>, target: String, bac
 }
 
 #[tauri::command]
-async fn test_mcp_server() -> Result<McpProbeResult, String> {
-    run_blocking(|| Ok(test_mcp_stdio())).await
+async fn test_mcp_server(entry: String, expected: Option<String>) -> Result<McpProbeResult, String> {
+    run_blocking(move || cli_delivery::probe(entry, expected)).await
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -44,9 +44,11 @@ press '安装命令行'
 expect '命令行已同步'
 helper=$t/Cabin.app/Contents/Helpers/cabin
 cmp "$helper" "$bin"; test ! -e "$backup"
-press '测试 MCP 通信'; expect '17 工具'
+press '测试 MCP 通信'; expect '17 工具'; expect "Cabin $(plutil -extract CFBundleShortVersionString raw "$t/Cabin.app/Contents/Info.plist") ·"
 # A manually installed non-Cabin executable must not be run just to display its version.
 rm "$bin"; printf '#!/bin/sh\ntouch "%s"\n' "$t/untrusted-ran" > "$bin"; chmod 755 "$bin"
+# staleProbe: an executable replaced after the check must not inherit the previous trust.
+press '测试 MCP 通信'; expect '重新检查版本'; test ! -e "$t/untrusted-ran"
 press '检查版本'; expect '不会覆盖'; test ! -e "$t/untrusted-ran"
 rm "$bin"; ln -s "$old" "$bin"; press '检查版本'; expect '不会覆盖'; test -L "$bin"
 rm "$bin"; install -m755 "$old" "$bin"
@@ -56,7 +58,7 @@ press '检查版本'; press '同步命令行'; press '取消'; cmp "$bin" "$old"
 press '同步命令行'; press '确认同步'; expect '1 个 MCP 进程仍在使用其他构建'
 cmp "$helper" "$bin"; cmp "$backup" "$old"; kill -0 "$server"
 expect '回退命令行'
-jq '[..|objects|select(.role=="button" and (.name=="检查版本" or .name=="回退命令行"))|.bounds]' "$t/ax" > "$out/buttons.json"
+jq -e '[..|objects|select(.role=="statictext" and ((.name//"")|contains("1 个 MCP 进程仍在使用其他构建")))|.bounds]|length==1 and .[0].width>100 and .[0].height>10' "$t/ax" >/dev/null
 jq -e '[..|objects|select(.role=="button" and (.name=="检查版本" or .name=="回退命令行"))|.bounds]|sort_by(.x)|length==2 and .[0].x+.[0].width<.[1].x' "$t/ax" >/dev/null
 swiftc -parse-as-library "$root/scripts/check_proxy_dialog.swift" -o "$t/capture"
 "$t/capture" "${wid#w-}" "$pid" "$out/delivery.png" --window-only

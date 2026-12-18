@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`108` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`109` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -122,3 +122,4 @@
 | REQ-106 | 安装与升级 | 初始化只补缺失指南，保留已有通用和 Pi 定制内容 | `crates/cabin-core/src/clients.rs` | `scripts/test-first-run.sh::preserveGuides` | CLI | covered |
 | REQ-107 | 安装与升级 | 同版不同构建可同步，宽窄窗口确认、取消不写入、回退风险提示与常驻进程提醒 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::cliDelivery` | DOM | covered |
 | REQ-108 | 安装与升级 | 签名应用首装、真实握手、旧版同步及回退、常驻进程不中断、拒绝未知文件及过期操作 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::signedDelivery` | live | covered |
+| REQ-109 | 安装与升级 | 新 MCP 握手反馈真实服务版本；入口在检查后被替换不沿用旧信任或旧握手 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::staleProbe` | live | covered |

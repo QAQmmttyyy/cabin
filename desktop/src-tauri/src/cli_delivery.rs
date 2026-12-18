@@ -25,6 +25,7 @@ pub struct Delivery {
     blocked: bool,
     stale: Option<usize>,
     entry: String,
+    usable: bool,
 }
 
 fn signed_build(path: &Path) -> io::Result<Option<Build>> {
@@ -157,6 +158,7 @@ impl Paths {
             previous: None,
             blocked: true,
             stale: None,
+            usable: entry != "cabin" && (Path::new(&entry) != self.cli || !self.bundled.exists()),
             entry,
         };
         if !self.safe_dir() {
@@ -168,6 +170,7 @@ impl Paths {
         status.stale = installed
             .as_ref()
             .and_then(|b| stale_servers(&self.cli, &b.hash));
+        status.usable |= installed.is_some();
         status.installed = installed;
         let Ok(previous) = signed_build(&self.previous) else {
             return status;
@@ -180,6 +183,20 @@ impl Paths {
 
 pub fn inspect() -> Result<Delivery, String> {
     Ok(Paths::resolve()?.inspect())
+}
+
+pub fn probe(
+    entry: String,
+    expected: Option<String>,
+) -> Result<cabin_core::McpProbeResult, String> {
+    let status = inspect()?;
+    if !status.usable
+        || status.entry != entry
+        || status.installed.as_ref().map(|b| &b.hash) != expected.as_ref()
+    {
+        return Err(CHANGED.into());
+    }
+    Ok(cabin_core::clients::test_mcp_stdio_at(status.entry))
 }
 
 fn rename(from: &Path, to: &Path, flag: u32) -> io::Result<()> {
