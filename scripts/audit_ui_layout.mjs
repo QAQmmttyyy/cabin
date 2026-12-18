@@ -306,6 +306,7 @@ async function auditManualPreview(cdp) {
         if (cmd === 'get_overview') {
           if (window.overviewFailures > 0) { window.overviewFailures--; throw Error('transient overview'); }
           const snapshot = {doctor: { checks: [{id:'tart',status:'ok'}, {id:'ssh_key',status:'ok'}], inventory_available: true, available_bases: ['test-gold'] }, cabins: structuredClone(guests)};
+          if (window.prep) snapshot.doctor = window.prep;
           if (window.slowOverview) await new Promise(r => setTimeout(r, 550));
           if (window.holdOverview) {
             window.holdOverview = false;
@@ -319,6 +320,9 @@ async function auditManualPreview(cdp) {
           if (args.instance !== guest.instance_key || args.name !== guest.name) throw Error('wrong credential target');
           return 'qa-only';
         }
+        if (cmd === 'plan_preparation') return {kind:args.kind, id:71, download:25510000000, expanded:50000000000, free:126};
+        if (cmd === 'verify_login') return new Promise(resolve => {window.loginArgs=args; window.finishLogin=resolve});
+        if (cmd === 'login_public_key') return 'ssh-rsa ' + 'a'.repeat(800);
         if (cmd === 'inspect_cli') return structuredClone(window.cliState);
         if (cmd === 'apply_cli') {
           window.cliArgs = args;
@@ -775,7 +779,31 @@ async function auditManualPreview(cdp) {
   assert.ok(await run(`!document.querySelector('.modal .btn-primary').disabled && !document.querySelector('.modal .field-error')`));
   await step(`document.querySelector('.modal .btn-primary').click()`);
   assert.equal(await run(`calls.filter(c => c === 'create_cabin').length`), 1);
-  console.log('    ✅ 生产工作台：自动截图零次，导航防重入，成功与失败可重试，同名舱不复用旧图');
+  // loginOwnership: a late account check must never endorse another boot of the same VM.
+  assert.ok(await run(`!calls.includes('verify_login') && !calls.includes('login_public_key')`));
+  await step(`lifecycleButton('查看登录公钥').click()`);
+  assert.ok(await run(`document.querySelector('.login-guide code').textContent.length === 808 && document.querySelector('.login-guide').scrollWidth <= document.querySelector('.login-guide').clientWidth+1`));
+  await step(`lifecycleButton('验证登录').click()`);
+  assert.deepEqual(await run('loginArgs'), {name:'demo',instance:'vm-1',runningPid:71});
+  await step(`guest.running_pid=72; syncCabin({})`);
+  await step(`finishLogin('stale-user')`);
+  assert.ok(await run(`!document.body.innerText.includes('stale-user') && !!lifecycleButton('验证登录')`));
+  await step(`lifecycleButton('验证登录').click()`);
+  await step(`finishLogin('current-user')`);
+  assert.ok(await run(`document.querySelector('.login-access').innerText.includes('current-user')`));
+  // preparationDialogs: both actions require a readable confirmation, never run on cancel.
+  for (const image of [false,true]) {
+    await step(`window.guests=[]; window.prep={registered_cabins:0, running_vms:[], inventory_available:true, available_bases:[], checks:[{id:'tart',status:'${image?'ok':'error'}',hint:'brew install cirruslabs/cli/tart'},{id:'ssh_key',status:'ok'},{id:'base_images',status:'warn',hint:'tart pull ghcr.io/cirruslabs/macos-sequoia-base:latest'}]}; syncCabin({})`);
+    for (const width of [880,1180]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', {width, height:700, deviceScaleFactor:2, mobile:false});
+      await step(`lifecycleButton('${image?'查看下载大小':'使用 Homebrew 安装'}').click()`);
+      assert.ok(await run(`document.activeElement.textContent==='取消' && document.querySelector('[role=alertdialog]').innerText.includes('${image?'23.8 GiB':'不会下载系统镜像'}')`));
+      assert.deepEqual(await run(`(${auditModalSurface})()`), []);
+      await step(`lifecycleButton('取消').click()`);
+      assert.ok(await run(`!calls.includes('run_preparation')`));
+    }
+  }
+  console.log('    ✅ 生产工作台：自动截图零次，导航防重入，成功与失败可重试，同名舱不复用旧图；登录归属、安装与下载确认通过');
 }
 
 async function main() {

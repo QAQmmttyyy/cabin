@@ -92,7 +92,10 @@ case "$1" in
     if [[ -f $HOME/fail ]]; then exit 1; fi
     if [[ -f $HOME/empty ]]; then exit 0; fi
     if [[ -f $HOME/success ]]; then touch "$HOME/done"; exit 0; fi
-    printf '37%%\n'; exec /bin/sleep 45;;
+    # The parent accepts SIGINT; a worker ignores it and must not survive cancellation.
+    trap 'exit 1' INT
+    (trap '' INT; exec /bin/sleep 45) & echo $! > "$HOME/worker"
+    printf '37%%\n'; wait;;
   list)
     if [[ -f $HOME/done ]]; then printf '[{"Name":"%s","Source":"OCI","State":"stopped"}]\n' "$image"; exit 0; fi;;
   --version) ;;
@@ -104,6 +107,7 @@ DRIVER
   run_pull() { press '查看下载大小'; expect '确认下载' 30; press '确认下载'; }
   run_pull; expect '37%'; shot downloading; press '取消准备'; expect '已取消准备'
   if kill -0 "$(head -1 "$t/pulls")" 2>/dev/null; then exit 1; fi
+  if kill -0 "$(<"$t/worker")" 2>/dev/null; then echo '❌ cancelledWorker：下载子进程仍在运行'; exit 1; fi
   touch "$t/fail"; run_pull; expect '下载未完成'; rm "$t/fail"
   if has 'PRIVATE_TEST_DETAIL' || has '新建计算舱'; then exit 1; fi
   touch "$t/empty"; run_pull; expect '尚未检测到目标镜像'; rm "$t/empty"

@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`109` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`120` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -123,3 +123,14 @@
 | REQ-107 | 安装与升级 | 同版不同构建可同步，宽窄窗口确认、取消不写入、回退风险提示与常驻进程提醒 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::cliDelivery` | DOM | covered |
 | REQ-108 | 安装与升级 | 签名应用首装、真实握手、旧版同步及回退、常驻进程不中断、拒绝未知文件及过期操作 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::signedDelivery` | live | covered |
 | REQ-109 | 安装与升级 | 新 MCP 握手反馈真实服务版本；入口在检查后被替换不沿用旧信任或旧握手 | `desktop/src-tauri/src/cli_delivery.rs` | `scripts/test-cli-delivery.sh::staleProbe` | live | covered |
+| REQ-110 | 安装与升级 | 仅官方仓库稳定版标签可用于比较，不打开旧版或外部 URL | `desktop/src-tauri/src/release.rs` | `desktop/src-tauri/src/release.rs::official_stable_only` | unit | covered |
+| REQ-111 | 安装与升级 | 签名桌面点击检查更新，对照 GitHub 正式版，不触发自动安装 | `desktop/src/components/HostEnvView.tsx` | `scripts/test-first-run-ui.sh::liveUpdate` | live | covered |
+| REQ-112 | 初次使用 | 真实 GHCR 清单和目标卷空间，确认前不下载磁盘层 | `desktop/src-tauri/src/preparation.rs` | `scripts/test-first-run-ui.sh::realImagePlan` | live | covered |
+| REQ-113 | 初次使用 | 展开容量向上取整并预留 10 GiB，磁盘阈值两侧 | `desktop/src-tauri/src/preparation.rs` | `desktop/src-tauri/src/preparation.rs::image_headroom` | unit | covered |
+| REQ-114 | 初次使用 | 安装和下载均先确认，宽窄窗口可读，取消不执行 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::preparationDialogs` | DOM | covered |
+| REQ-115 | 初次使用 | 签名 UI 与受控驱动进度、取消回收整个进程组、错误脱敏、空成功拒绝、重试 | `desktop/src-tauri/src/preparation.rs` | `scripts/test-first-run-ui.sh::signedPreparation` | live | covered |
+| REQ-116 | 生命周期 | 显式切换也不批停、多停、停止外部虚拟机或身份不明的进程 | `crates/cabin-core/src/manager.rs` | `scripts/test_mcp_contract.py::scopedSwitch` | integration | covered |
+| REQ-117 | 生命周期 | 签名应用绑定唯一受管实例与进程锁，拒绝过期确认、停止失败与未释放配额 | `desktop/src/App.tsx` | `scripts/test-first-run-ui.sh::signedSwitch` | live | covered |
+| REQ-118 | 初次使用 | 显式派生实际登录公钥，不回显被替换的公钥文件或私钥 | `crates/cabin-core/src/manager.rs` | `scripts/test-first-run-ui.sh::signedLoginKey` | live | covered |
+| REQ-119 | 初次使用 | 独立 SSH 连接执行 id -un 并核对真实账号；不改变授权和运行实例 | `crates/cabin-core/src/ssh.rs` | `scripts/test-connection-live.sh::freshLogin` | live | covered |
+| REQ-120 | 初次使用 | 不接受错账号和已更换实例的迟到验证结果 | `desktop/src/components/CabinWorkspace.tsx` | `scripts/audit_ui_layout.mjs::loginOwnership` | DOM | covered |

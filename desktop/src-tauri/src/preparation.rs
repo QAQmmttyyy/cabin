@@ -194,7 +194,11 @@ pub fn plan(kind: Kind) -> Result<Plan, String> {
 }
 
 pub fn cancel(id: u32) -> Result<(), String> {
-    let state = STATE.lock().map_err(|_| CHANGED)?;
+    let mut state = STATE.lock().map_err(|_| CHANGED)?;
+    // Cancellation can race the blocking worker before it claims the plan.
+    if state.pending.as_ref().is_some_and(|plan| plan.id == id) {
+        state.pending = None;
+    }
     if let Some((active, cancel)) = &state.running {
         if *active == id {
             cancel.store(true, Ordering::Release);
@@ -305,18 +309,13 @@ fn execute(
             unsafe {
                 libc::kill(group, libc::SIGINT);
             }
-            for _ in 0..30 {
-                if child.try_wait().ok().flatten().is_some() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
+            // A launcher can exit before its workers. Leave it unreaped until
+            // the last signal so this process group ID cannot be recycled.
+            std::thread::sleep(Duration::from_secs(2));
+            unsafe {
+                libc::kill(group, libc::SIGKILL);
             }
-            if matches!(child.try_wait(), Ok(None)) {
-                unsafe {
-                    libc::kill(group, libc::SIGKILL);
-                }
-                let _ = child.wait();
-            }
+            let _ = child.wait();
             return if cancel.load(Ordering::Acquire) {
                 Ok(false)
             } else {
@@ -336,5 +335,18 @@ fn execute(
             Err("安装程序已退出，仍无法读取镜像列表。请重新检测。".into())
         }
         _ => Ok(true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_headroom() {
+        assert!(space(56, 50_000_000_000).is_err());
+        assert!(space(57, 50_000_000_000).is_ok());
+        assert!(space(60, 50 * GIB).is_ok());
+        assert!(space(60, 50 * GIB + 1).is_err());
     }
 }
