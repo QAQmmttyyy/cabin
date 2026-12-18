@@ -33,6 +33,29 @@ jq -es 'map(.action)==["exec","dispatch"] and all(.[]; .caller=="cli" and .ok an
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cabin_dispatch","arguments":{"name":"one","prompt":"PRIVATE_PROMPT"}}}' | "$cli" mcp | jq -e '.result.content[0].text|fromjson|.exit_code==0' >/dev/null
 test "$(stat -f '%Lp' "$journal")" = 600
 if grep -Eq 'PRIVATE_PROMPT|hello|YQ==' "$journal"; then exit 1; fi
+# privateRotation: upgrade a full legacy journal without rewriting its contents.
+perl -e 'print "\n" x (2*1024*1024)' >> "$journal"
+cp "$journal" "$journal.1"; chmod 644 "$journal" "$journal.1"
+cp "$journal" "$t/original"
+test "$(run one)" = YQ==
+for file in "$journal.1" "$journal.2"; do
+  cmp "$file" "$t/original"
+  [[ $(stat -f '%Lp' "$file") == 600 ]] || { echo '❌ privateRotation：历史日志仍可被其他用户读取'; exit 1; }
+done
+# Never read through an archive link or chmod its target.
+printf '%s\n' '{"ts":1,"caller":"cli","action":"start","ok":true,"duration_ms":1,"summary":"UNRELATED"}' > "$t/foreign"
+chmod 644 "$t/foreign"
+for kind in symlink hardlink fifo; do
+  case $kind in
+    symlink) ln -s "$t/foreign" "$journal.3" ;;
+    hardlink) ln "$t/foreign" "$journal.3" ;;
+    fifo) mkfifo "$journal.3" ;;
+  esac
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"cabin://events"}}' | "$cli" mcp | jq -e '.result.contents[0].text|fromjson|.[0].summary=="退出码 0" and all(.[];.summary!="UNRELATED")' >/dev/null
+  test "$(stat -f '%Lp' "$t/foreign")" = 644
+  rm "$journal.3"
+done
+echo '    ✅ privateRotation：历史段内容不变、权限收紧，拒绝链接与管道，当前日志可读'
 if grep -qx -- '-A' "$t/args"; then exit 1; fi
 test "$("$cli" exec one -A -- true)" = YQ==
 grep -qx -- '-A' "$t/args"

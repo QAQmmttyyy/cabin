@@ -53,9 +53,24 @@ pub fn lock_events(paths: &CabinPaths) -> std::io::Result<fs::File> {
     lock_for(paths, std::time::Duration::from_millis(750))
 }
 
+// Check the descriptor before changing permissions. A FIFO must not stall the
+// desktop watcher, and a linked file is never ours to restrict or interpret.
+fn private_file(path: &std::path::Path, append: bool) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let file = OpenOptions::new().read(true).create(append).append(append).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    if meta.mode() & 0o077 != 0 { file.set_permissions(fs::Permissions::from_mode(meta.mode() & 0o600))?; }
+    Ok(file)
+}
+
 fn lock_for(paths: &CabinPaths, timeout: std::time::Duration) -> std::io::Result<fs::File> {
     fs::create_dir_all(paths.logs_dir())?;
-    let lock = OpenOptions::new().create(true).append(true).open(paths.logs_dir().join("events.lock"))?;
+    if !paths.logs_dir().symlink_metadata()?.is_dir() { return Err(std::io::ErrorKind::PermissionDenied.into()); }
+    let lock = private_file(&paths.logs_dir().join("events.lock"), true)?;
     let deadline = std::time::Instant::now() + timeout;
     loop {
         match lock.try_lock() {
@@ -79,22 +94,22 @@ impl EventWriter {
 
     fn with_guard(paths: &CabinPaths, guard: fs::File) -> std::io::Result<Self> {
         let log_path = paths.events_log();
-        if fs::metadata(&log_path).is_ok_and(|m| m.len() >= MAX_EVENTS_BYTES - MAX_RECORD) {
+        let mut file = private_file(&log_path, true)?;
+        if file.metadata()?.len() >= MAX_EVENTS_BYTES - MAX_RECORD {
+            // Validate all archives before the first rename, including its destination.
+            for i in 1..EVENT_SEGMENTS {
+                if let Err(e) = private_file(&log_path.with_extension(format!("jsonl.{i}")), false) {
+                    if e.kind() != std::io::ErrorKind::NotFound { return Err(e); }
+                }
+            }
             // Retention is independent of desktop liveness. Readers snapshot open
             // descriptors under this lock, then do all parsing outside the lock.
             for i in (1..EVENT_SEGMENTS).rev() {
                 let from = if i == 1 { log_path.clone() } else { log_path.with_extension(format!("jsonl.{}", i-1)) };
                 if from.try_exists()? { fs::rename(from, log_path.with_extension(format!("jsonl.{i}")))?; }
             }
+            file = private_file(&log_path, true)?;
         }
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-        let mut file = OpenOptions::new().create(true).read(true).append(true).mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW).open(log_path)?;
-        let meta = file.metadata()?;
-        if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } {
-            return Err(std::io::ErrorKind::PermissionDenied.into());
-        }
-        if meta.mode() & 0o077 != 0 { file.set_permissions(fs::Permissions::from_mode(0o600))?; }
         // A crashed writer can leave half a record. Isolate it from the next one.
         if file.metadata()?.len() != 0 {
             let mut last = [0];
@@ -187,12 +202,14 @@ pub fn event_files(paths: &CabinPaths) -> std::io::Result<Vec<(fs::File, u64)>> 
     for i in (0..EVENT_SEGMENTS).rev() {
         let mut path = paths.events_log();
         if i != 0 { path.set_extension(format!("jsonl.{i}")); }
-        match fs::File::open(path) {
+        match private_file(&path, false) {
             Ok(file) => {
                 let len = file.metadata()?.len();
                 files.push((file, len));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // An unsafe archive must not hide the current journal.
+            Err(e) if i > 0 && (e.kind() == std::io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(libc::ELOOP)) => {}
             Err(e) => return Err(e),
         }
     }
