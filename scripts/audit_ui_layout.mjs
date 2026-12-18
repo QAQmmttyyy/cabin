@@ -392,7 +392,13 @@ async function auditManualPreview(cdp) {
   assert.equal(await captures(), 0, '空闲、同步和接管不得自动截图');
   const step = async expression => {
     await run(expression + '; void 0');
-    await new Promise(r => setTimeout(r, 250));
+    // Button handlers use local IPC fixtures. Wait for the next two paints, not
+    // a quarter second per click. Keep real debounce and retry waits intact.
+    if (expression.endsWith('.click()')) {
+      await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    } else {
+      await new Promise(r => setTimeout(r, 250));
+    }
   };
   // screenPasswordOnDemand: no credential in ordinary status, refresh or connection notifications.
   assert.equal(await run(`calls.includes('read_screen_password')`), false);
