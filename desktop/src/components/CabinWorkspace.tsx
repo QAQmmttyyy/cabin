@@ -93,9 +93,47 @@ export interface CabinWorkspaceProps {
   onProbeHealth: () => void;
   onExecCommand: (command: string) => void;
   onClearTerminal: () => void;
+  onVerifyLogin: () => Promise<string>;
+  onReadPublicKey: () => Promise<string>;
   onReadPassword: () => Promise<string | undefined>;
   onCopyPassword: () => void;
   onCopyText?: (text: string, label: string) => void;
+}
+
+function LoginAccess({ cabin, onVerifyLogin, onReadPublicKey, onCopyText }: Pick<CabinWorkspaceProps, 'cabin' | 'onVerifyLogin' | 'onReadPublicKey' | 'onCopyText'>) {
+  const [pending, setPending] = useState(false);
+  const [check, setCheck] = useState<{ok: boolean; message: string}>();
+  const [publicKey, setPublicKey] = useState('');
+  async function run(action: 'verify' | 'key') {
+    setPending(true);
+    setCheck(undefined);
+    setPublicKey('');
+    try {
+      if (action === 'key') setPublicKey(await onReadPublicKey());
+      else setCheck({ok: true, message: `已通过新连接执行 id -un，返回账号 ${await onVerifyLogin()}。`});
+    } catch (e) {
+      setCheck({ok: false, message: String(e)});
+    } finally {
+      setPending(false);
+    }
+  }
+  return <div className="group-row login-access">
+    <div className="group-row-label">命令行登录 · {cabin.ssh_user}
+      <span className="group-row-hint" role="status" data-failed={check?.ok === false}>
+        {pending ? '正在检查…' : check?.message ?? (cabin.running ? '用新连接核对舱内账号，不会更改登录权限。' : '启动后可验证登录。创建密钥不代表已获授权。')}
+      </span>
+    </div>
+    <div className="group-row-value">
+      <button className="btn btn-sm" disabled={pending} onClick={() => publicKey ? setPublicKey('') : void run('key')}>{publicKey ? '收起公钥' : '查看登录公钥'}</button>
+      {cabin.running && <button className="btn btn-sm" disabled={pending} onClick={() => void run('verify')}>验证登录</button>}
+    </div>
+    {publicKey && <div className="login-guide">
+      <div>需要授权时，在可信的计算舱窗口中打开「系统设置 → 通用 → 共享 → 远程登录」，允许账号 {cabin.ssh_user} 登录。</div>
+      <div>用该账号将下面整行公钥追加到舱内 ~/.ssh/authorized_keys，保留已有内容。不要传输私钥。完成后点「验证登录」。</div>
+      <code>{publicKey}</code>
+      <button className="btn btn-sm" onClick={() => onCopyText?.(publicKey, '已复制登录公钥')}>复制公钥</button>
+    </div>}
+  </div>;
 }
 
 const activityLabels: Record<string, string> = {
@@ -196,6 +234,8 @@ export function CabinWorkspace({
   onProbeHealth,
   onExecCommand,
   onClearTerminal,
+  onVerifyLogin,
+  onReadPublicKey,
   onReadPassword,
   onCopyPassword,
   onCopyText,
@@ -630,7 +670,7 @@ export function CabinWorkspace({
                 <div className="group-row">
                   <span className="group-row-label">内网地址与外网状态</span>
                   <span className="group-row-value">
-                    <span className="mono">{cabin.ip || "未运行"}</span>
+                    <span className="mono">{cabin.ip || (cabin.running ? "等待分配地址" : "未运行")}</span>
                     {cabin.running && networkState && (
                       <>
                         <span
@@ -655,6 +695,8 @@ export function CabinWorkspace({
                     )}
                   </span>
                 </div>
+                <LoginAccess key={JSON.stringify([cabin.name, cabin.instance_key, cabin.running, cabin.running_pid, cabin.ip, cabin.ssh_user])}
+                  cabin={cabin} onVerifyLogin={onVerifyLogin} onReadPublicKey={onReadPublicKey} onCopyText={onCopyText} />
                 <div className="group-row">
                   <span className="group-row-label">
                     屏幕共享账号与密码

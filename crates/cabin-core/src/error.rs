@@ -38,6 +38,9 @@ pub enum CabinError {
     #[error("暂时无法取得计算舱的 SSH 主机密钥，请检查远程登录是否已开启。")]
     HostUnavailable,
 
+    #[error("{0}")]
+    Login(&'static str),
+
     #[error("等待计算舱就绪超时：{0}")]
     BootTimeout(String),
 

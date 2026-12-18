@@ -1729,6 +1729,44 @@ pub fn record_activity(
         self.target_at(rec, ip, forward_agent)
     }
 
+    pub fn verify_login(&self, name: &str, expected: Option<(&str, Option<i32>)>) -> Result<String> {
+        let before = self.lifecycle_status(name)?;
+        if !before.running { return Err(CabinError::NotRunning(name.into())); }
+        let changed = || CabinError::Login("计算舱或连接设置已变化，请重新验证。");
+        if expected.is_some_and(|(id, pid)| id != before.instance_key || pid != before.running_pid) {
+            return Err(changed());
+        }
+        if before.ip.is_none() { return Err(CabinError::Login("尚未取得计算舱地址，请稍后重试。")); }
+        self.verify_cabin_proxy_guard(name, "login-check")?;
+        let target = self.ssh_target(name, false)?;
+        if before.ip.as_ref() != Some(&target.host) || before.ssh_user != target.user { return Err(changed()); }
+        target.verify_login()?;
+        let after = self.lifecycle_status(name)?;
+        if !after.running || after.instance_key != before.instance_key || after.running_pid != before.running_pid
+            || after.ip != before.ip || after.ssh_user != target.user || self.ssh_target(name, false)?.key != target.key
+        { return Err(changed()); }
+        Ok(target.user)
+    }
+
+    /// Derive only the public half of the key actually used by this cabin. A sibling
+    /// .pub file can be stale, unrelated, or even contain private key material.
+    pub fn login_public_key(&self, name: &str, instance: &str) -> Result<String> {
+        let reg = Registry::load(&self.paths)?;
+        let rec = reg.cabins.get(name).ok_or_else(|| CabinError::NotFound(name.into()))?;
+        if self.instance_key(rec) != instance { return Err(CabinError::Login("计算舱已变化，请刷新后再试。")); }
+        let key = rec.ssh_key.clone().or_else(|| self.config.effective_ssh_key(&self.paths))
+            .filter(|k| Path::new(k).is_file()).ok_or(CabinError::Login("未找到本舱的登录密钥，请检查密钥配置。"))?;
+        let out = Command::new("/usr/bin/ssh-keygen").args(["-y", "-P", "", "-f", &key])
+            .stdin(std::process::Stdio::null()).output()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut fields = text.split_whitespace();
+        match (out.status.success(), fields.next(), fields.next()) {
+            (true, Some(kind), Some(body)) if kind.starts_with("ssh-") || kind.starts_with("ecdsa-") || kind.starts_with("sk-") =>
+                Ok(format!("{kind} {body}")),
+            _ => Err(CabinError::Login("无法读取公钥。若密钥已加密，请自行核对对应的公钥文件。")),
+        }
+    }
+
     pub fn ssh_terminal_command(&self, name: &str) -> Result<String> {
         let target = self.ssh_target(name, false)?;
         if !target.probe()? {

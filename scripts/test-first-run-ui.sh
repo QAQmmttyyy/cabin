@@ -130,6 +130,15 @@ has '4 KiB'; has '调用失败'
 if has 'qa-only' || has 'ignored' || has 'PRIVATE_BODY'; then exit 1; fi
 jq -e '[..|objects|select(.role=="button" and (.name=="查看日志" or .name=="在访达中查看"))|.bounds]|sort_by(.x)|length==2 and .[0].y==.[1].y and .[0].x+.[0].width<.[1].x' "$t/ax" >/dev/null
 shot digest
+# signedLoginKey: never return a sibling .pub file or the local key comment.
+key=$(ssh-keygen -y -P '' -f "$t/.cabin/id_ed25519" | awk '{print $1,$2}')
+printf 'PRIVATE_KEY_SENTINEL\n' > "$t/.cabin/id_ed25519.pub"
+if has "$key" || has 'PRIVATE_KEY_SENTINEL'; then exit 1; fi
+jq -e 'any(..|objects; .role=="button" and .name=="验证登录")|not' "$t/ax" >/dev/null
+press '查看登录公钥'; expect '复制公钥'; has "$key"; has 'authorized_keys'
+if has 'PRIVATE_KEY_SENTINEL' || has 'BEGIN OPENSSH'; then exit 1; fi
+shot login; press '收起公钥'; expect '查看登录公钥'
+if has "$key"; then exit 1; fi
 press '查看日志'; expect 'PRIVATE_BODY'; press '概览'; expect '显示密码'
 press '显示密码'; expect 'qa-only'; press '隐藏密码'; expect '显示密码'
 if has 'qa-only'; then exit 1; fi

@@ -1150,6 +1150,8 @@ export function App() {
             onClearTerminal={() =>
               setTermLogs((prev) => ({ ...prev, [activeCabin.name]: [] }))
             }
+            onVerifyLogin={() => invoke<string>("verify_login", {name: activeCabin.name, instance: activeCabin.instance_key, runningPid: activeCabin.running_pid})}
+            onReadPublicKey={() => invoke<string>("login_public_key", {name: activeCabin.name, instance: activeCabin.instance_key})}
             onReadPassword={() => readPassword(activeCabin)}
             onCopyPassword={() => void readPassword(activeCabin, true)}
             onCopyText={copyText}

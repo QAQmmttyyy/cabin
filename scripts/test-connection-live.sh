@@ -16,6 +16,10 @@ if [[ ${3:-} == --verify-host ]]; then
   tart exec "$vm" /bin/sh -c 'for f in /etc/ssh/ssh_host_*_key.pub; do /usr/bin/ssh-keygen -lf "$f"; done' | awk '{print $2}' | grep -Fx "$fingerprint" >/dev/null
   echo '    ✅ guestHostKey：独立客体通道读取的 SSH 主机公钥指纹与本机登记一致'
 fi
+# freshLogin: no existing master or proxy tunnel can satisfy this verification.
+login=$("$bin" login-check "$name" --json)
+jq -e --arg user "$("$bin" status "$name" --json | jq -er .ssh_user)" '.user==$user and .verified==true and (keys==["user","verified"])' <<<"$login" >/dev/null
+echo '    ✅ freshLogin：独立连接执行 id -un，核对实际账号，不返回密钥或命令原文'
 proof="cabin-live-$$-$RANDOM"
 "$bin" exec "$name" -- "printf '%s\\n' $proof" | grep -F "$proof" >/dev/null
 {

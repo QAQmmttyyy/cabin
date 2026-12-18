@@ -24,6 +24,7 @@ fn print_help() {
   blueprints                               列出内置使用场景模板
   list                                     列出所有计算舱
   status <name>                            查看单个计算舱详情
+  login-check <name>                       新建 SSH 连接核对真实账号，不授予权限
   check <name>                             体检运行中计算舱内的环境依赖（外网/VNC/Git/Node/Rust/Pi/声卡）
   net-sync <name>                          同步宿主机代理到舱内（浏览器与终端直通外网/Google）
   create <name> [--blueprint <id>]         按配方创建隔离计算舱
@@ -382,6 +383,15 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 print_json(&st)?;
             } else {
                 print_status_detail(&st);
+            }
+        }
+        "login-check" => {
+            let name = req_pos(rest, 0, "login-check <name>")?;
+            let user = mgr.verify_login(name, None).map_err(|e| e.to_string())?;
+            if as_json {
+                print_json(&serde_json::json!({"verified":true, "user":user}))?;
+            } else {
+                println!("已通过新连接验证登录：{user}（{name}）");
             }
         }
         "net-sync" => {

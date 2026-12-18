@@ -124,6 +124,8 @@ const baseArgs: CabinWorkspaceProps = {
   onProbeHealth: noop,
   onExecCommand: noop,
   onClearTerminal: noop,
+  onVerifyLogin: async () => "admin",
+  onReadPublicKey: async () => "ssh-ed25519 example",
   onReadPassword: async () => "example",
   onCopyPassword: noop,
 };

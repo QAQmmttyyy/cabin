@@ -315,6 +315,16 @@ async fn open_cabin_desktop(name: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn verify_login(name: String, instance: String, running_pid: Option<i32>) -> Result<String, String> {
+    run_blocking(move || open_manager()?.verify_login(&name, Some((&instance, running_pid))).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+async fn login_public_key(name: String, instance: String) -> Result<String, String> {
+    run_blocking(move || open_manager()?.login_public_key(&name, &instance).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
 async fn read_screen_password(name: String, instance: String) -> Result<String, String> {
     run_blocking(move || open_manager()?.screen_password(&name, &instance).map_err(|e| e.to_string())).await
 }
@@ -1047,6 +1057,8 @@ pub fn run() {
             open_cabin_desktop,
             focus_native_window,
             open_embedded_vnc,
+            verify_login,
+            login_public_key,
             read_screen_password,
             close_embedded_vnc,
             open_artifacts_folder,

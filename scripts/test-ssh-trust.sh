@@ -15,7 +15,7 @@ for peer in a b; do
   openssl rand 32 > "$t/$peer.seed"
   printf '%s' "$peer" > "$t/$peer.png"
 done
-printf '%s\n' '#!/bin/sh' 'case "$1" in --version) echo 2.43.0;; ip) echo "${ADDRESS:-192.0.2.1}";; *) exit 1;; esac' > "$t/tart"
+printf '%s\n' '#!/bin/sh' 'case "$1" in --version) echo 2.43.0;; ip) echo "${ADDRESS:-192.0.2.1}";; get) echo "{\"Running\":true}";; *) exit 1;; esac' > "$t/tart"
 printf '%s\n' '#!/bin/sh' 'exec "$HOME/guest" "$HOME/$PEER"' > "$t/peer"
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$@" >> "$HOME/args"' 'exec /usr/bin/ssh -o "ProxyCommand=$HOME/peer" -o ControlPersist=no -o IdentityAgent=none "$@"' > "$t/ssh"
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/scp -S "$HOME/ssh" "$@"' > "$t/scp"
@@ -45,6 +45,8 @@ blocked() {
   if "$cli" "$@" > "$t/unexpected" 2> "$t/message"; then exit 1; fi
   grep -q '主机身份' "$t/message" || { head -2 "$t/message" >&2; exit 1; }
 }
+ssh-keygen -q -t ed25519 -N '' -f "$CABIN_HOME/id_ed25519"
+blocked login-check one
 blocked push one "$t/a.png" /tmp/inert
 blocked pull one /tmp/inert --out "$t/out"
 test ! -e "$t/out"
@@ -56,6 +58,11 @@ if grep -Eq '^-N$|^-R$' "$t/args"; then exit 1; fi
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cabin_exec","arguments":{"name":"one","command":"true","timeout_secs":5}}}' | "$cli" mcp | jq -e '.result.isError and (.result.content[0].text|contains("主机身份"))' >/dev/null
 test "$sha" = "$(shasum -a256 "$pin")"
 PEER=a; test "$(run one)" = YQ==
+# loginMismatch: real SSH transport and success exit code do not prove the login account.
+if "$cli" login-check one > "$t/unexpected" 2> "$t/message"; then exit 1; fi
+test ! -s "$t/unexpected"; grep -q '未能核实登录账号' "$t/message"
+if grep -q 'YQ==' "$t/message"; then exit 1; fi
+grep -qx '/usr/bin/id -un' "$t/args"; grep -qx 'ControlMaster=no' "$t/args"
 test "$(<"$HOME/.ssh/known_hosts")" = untouched
 grep -q '^StrictHostKeyChecking=yes$' "$t/args"
 grep -q '^IdentitiesOnly=yes$' "$t/args"

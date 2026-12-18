@@ -904,7 +904,12 @@ input[type="checkbox"] {
   border-bottom: 1px solid var(--hairline);
 }
 
-.cli-delivery .group-row-hint { color: var(--ink-secondary); }
+.login-access { flex-wrap: wrap; gap: 8px; }
+.login-access .group-row-label { flex-basis: 220px; overflow-wrap: anywhere; }
+.login-access .group-row-hint, .cli-delivery .group-row-hint { color: var(--ink-secondary); }
+.login-access [data-failed="true"] { color: var(--status-warn); }
+.login-guide { flex-basis: 100%; min-width: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; user-select: text; }
+.login-guide code { display: block; padding: 8px; margin: 6px 0; background: var(--bg-hover); }
 .cli-delivery [data-stale="true"] { color: var(--status-warn); font-weight: 500; }
 
 .sharing-toggle {

@@ -68,6 +68,8 @@ cd desktop && npm install && npm run tauri build
 
 命令行首次使用先运行 `cabin doctor`。即使未安装 Tart，仍能查看独立的检查项。`inventory_available: false` 表示暂时无法确认运行状态，不代表没有计算舱。`cabin setup` 只准备本机，不安装 Tart、下载镜像或授权登录。新舱使用创建时指定的 `--ssh-key`、配置的 `default_ssh_key` 或 Cabin 专用密钥（按此顺序），不再主动选择其他项目的私钥。已有计算舱保留原设置。
 
+在「概览 → 查看登录公钥」核对该舱实际使用的公钥。启动后点「验证登录」或执行 `cabin login-check <name> --json`，通过独立 SSH 连接运行 `id -un` 核实登录账号。不会自动授权，也不代表外网可用。
+
 镜像须开启远程登录，且允许所选账号（默认 `admin`）使用相应公钥。使用专用密钥时，只将 `~/.cabin/id_ed25519.pub` 的内容添加到镜像中该账号的 `~/.ssh/authorized_keys`，不要复制私钥或覆盖已有授权。列表、状态和 MCP 普通响应不包含屏幕共享密码；如需使用，在概览中主动显示或复制。更新后请重新连接已有 MCP 服务。
 
 **SSH 主机身份**：初次连接采用首次信任（TOFU），先通过不带凭据的握手记录公钥，再严格验证。每舱单独保存在 `~/.cabin/known_hosts/<舱名>`，不写入个人 SSH 配置。IP 变化不会重置身份，停止或回滚也不会；删除计算舱会清除对应记录。只有 `exec -A` 或 `cabin_exec` 的 `forward_agent: true` 才转发 SSH Agent，派发任务默认不转发。未指定登录密钥的旧记录使用配置或 Cabin 专用密钥，不再尝试个人默认密钥。

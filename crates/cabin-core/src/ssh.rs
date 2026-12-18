@@ -173,7 +173,7 @@ impl SshTarget {
         cwd: Option<&str>,
         timeout_secs: Option<u64>,
     ) -> Result<ExecOutput> {
-        self.exec_bounded(shell_cmd, cwd, timeout_secs, None, None)
+        self.exec_bounded(shell_cmd, cwd, timeout_secs, None, None, true)
     }
 
     /// Feed sudo via a private pipe, never via a host or guest process argument.
@@ -181,7 +181,22 @@ impl SshTarget {
         if password.len() > 1024 || password.contains(['\n', '\r', '\0']) {
             return Err(CabinError::InvalidArgument("无法使用当前登录凭据".into()));
         }
-        self.exec_bounded(shell_cmd, None, Some(30), None, Some(password))
+        self.exec_bounded(shell_cmd, None, Some(30), None, Some(password), false)
+    }
+
+    pub(crate) fn verify_login(&self) -> Result<()> {
+        if !self.key.as_deref().is_some_and(|k| Path::new(k).is_file()) {
+            return Err(CabinError::InvalidArgument("未找到本舱的登录密钥，请检查密钥配置。".into()));
+        }
+        // No existing master or guest proxy setup can satisfy this check.
+        let result = self.exec_bounded("/usr/bin/id -un", None, Some(10), Some(4096), None, false)?;
+        match result.exit_code {
+            0 if result.stdout.trim() == self.user => Ok(()),
+            255 if result.stderr.contains("Permission denied") =>
+                Err(CabinError::Login("登录被拒绝。请检查账号是否允许远程登录，并核对已授权的公钥。")),
+            255 | 124 => Err(CabinError::Login("未能建立连接。请检查远程登录和网络后重试。")),
+            _ => Err(CabinError::Login("未能核实登录账号，请检查舱内账号和终端启动脚本。")),
+        }
     }
 
     fn exec_bounded(
@@ -191,6 +206,7 @@ impl SshTarget {
         timeout_secs: Option<u64>,
         capture_limit: Option<u64>,
         password: Option<&str>,
+        load_env: bool,
     ) -> Result<ExecOutput> {
         let direct = capture_limit.is_some() || password.is_some();
         let mut args = self.base_args(8, !direct)?;
@@ -207,7 +223,7 @@ impl SshTarget {
         let wrapped = format!(
             "[ -f \"$HOME/.cabin_proxy.sh\" ] && source \"$HOME/.cabin_proxy.sh\"; export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; {cd_prefix}{shell_cmd}"
         );
-        if password.is_some() {
+        if !load_env {
             args.push(shell_cmd.to_string());
         } else {
             args.push(wrapped);
@@ -281,6 +297,7 @@ impl SshTarget {
             .unwrap_or_default();
 
         if oversized.load(std::sync::atomic::Ordering::Acquire) {
+            if !load_env { return Err(CabinError::Login("登录返回内容异常，未能确认账号。")); }
             return Err(CabinError::InvalidArgument("截图传输超过大小限制".into()));
         }
         if timed_out {
@@ -355,7 +372,7 @@ impl SshTarget {
         let cmd = format!(r#"d=$(mktemp -d) || exit 1; img="$d/image.{}"; trap 'rm -f "$img"; rmdir "$d"' EXIT; {capture} && /usr/bin/base64 -i "$img""#, if thumbnail { "jpg" } else { "png" });
         // macOS base64 -i appends one LF even with line wrapping disabled.
         let max_encoded = Self::preview_limit(thumbnail).div_ceil(3) * 4 + 1;
-        let res = self.exec_bounded(&cmd, None, Some(30), Some(max_encoded as u64), None)?;
+        let res = self.exec_bounded(&cmd, None, Some(30), Some(max_encoded as u64), None, true)?;
         if res.exit_code != 0 {
             return Err(CabinError::CommandFailed {
                 cmd: "screencapture (guest)".into(),
