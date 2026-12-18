@@ -1,6 +1,6 @@
 [package]
 name = "cabin-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cabin — AI Agent 独立计算舱总控台"
 authors = ["cabin"]
 edition = "2021"

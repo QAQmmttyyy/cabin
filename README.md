@@ -33,6 +33,19 @@ Cabin 为每个项目分配一台后台运行的独立 macOS 虚拟机——屏�
 - **Agent 与 MCP**：内置端到端 stdio 握手验证（`2025-03-26`），可原子写入 Claude Code、Cursor、Claude Desktop、Codex 配置且保留原有条目，同时支持 `SKILL.md` 一键安装与引导 Prompt 复制。
 - **宿主机环境**：集中查看 `cabin doctor` 体检项、内存与磁盘余量，以及宿主机代理保护状态。
 
+## 下载安装
+
+[下载 macOS 安装盘（Apple Silicon）](https://github.com/QAQmmttyyy/cabin/releases/latest)。将 `Cabin.app` 拖入「应用程序」。使用 Agent 或命令行时，打开安装盘后在终端执行：
+
+```bash
+mkdir -p "$HOME/.local/bin"
+install -m 755 /Volumes/Cabin/cabin "$HOME/.local/bin/cabin"
+export PATH="$HOME/.local/bin:$PATH"
+cabin --version
+```
+
+仍需单独安装 [Tart](https://tart.run/) 并准备支持 SSH 登录的 macOS 基础镜像。安装盘不包含虚拟机或[可选独立窗口引擎](runtime/tart/README.md)。使用官方启动方式时，若需临时离开接管窗口，请最小化，不要直接关闭。升级时请同步替换桌面端和 CLI，再重新连接 MCP。
+
 ## 环境要求与构建
 
 前置依赖：Apple Silicon Mac（macOS 13+）、[Tart](https://tart.run/)（`brew install cirruslabs/cli/tart`）、Rust 工具链，以及本地准备好的 macOS 基础镜像；构建 `Cabin.app` 另需 Node.js 20+。

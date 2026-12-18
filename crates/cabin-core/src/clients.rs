@@ -355,7 +355,8 @@ pub fn test_mcp_stdio() -> McpProbeResult {
     };
 
     let reqs = [
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"cabin-probe","version":"0.1.0"}}}"#,
+        concat!(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"cabin-probe","version":""#,
+                env!("CARGO_PKG_VERSION"), r#""}}}"#),
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#,

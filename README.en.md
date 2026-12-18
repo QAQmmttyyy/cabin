@@ -35,7 +35,18 @@ Cabin gives each project its own headless macOS virtual machine—with separate 
 
 ## Requirements & Build
 
-Prerequisites: Apple Silicon Mac (macOS 13+), [Tart](https://tart.run/) (`brew install cirruslabs/cli/tart`), Rust toolchain, and a local macOS base VM image in Tart. Node.js 20+ is required to build `Cabin.app`.
+[Download the Apple Silicon disk image](https://github.com/QAQmmttyyy/cabin/releases/latest). Drag `Cabin.app` to Applications. For CLI and MCP, run the following with the disk image mounted:
+
+```bash
+mkdir -p "$HOME/.local/bin"
+install -m 755 /Volumes/Cabin/cabin "$HOME/.local/bin/cabin"
+export PATH="$HOME/.local/bin:$PATH"
+cabin --version
+```
+
+Install Tart separately and prepare an SSH-enabled macOS base image. Neither a VM nor the [optional window runtime](runtime/tart/README.md) is bundled. With a standard Tart window, minimize instead of closing to keep work running. Upgrade both binaries and reconnect MCP clients.
+
+Build prerequisites: Apple Silicon Mac (macOS 13+), [Tart](https://tart.run/) (`brew install cirruslabs/cli/tart`), Rust toolchain, and a local macOS base VM image in Tart. Node.js 20+ is required to build `Cabin.app`.
 
 ```bash
 # Install the Rust CLI (`cabin`)
