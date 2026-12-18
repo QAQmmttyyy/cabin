@@ -15,6 +15,17 @@ cabin doctor --json > "$root/before"
 "$jq" -e '(.checks|length)>=9 and any(.checks[];.id=="tart" and .status=="error" and .hint!=null) and any(.checks[];.id=="base_images" and .status=="warn" and .hint==null)' "$root/before" >/dev/null
 if cabin list --json >/dev/null 2>&1; then exit 1; fi
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cabin_doctor","arguments":{}}}' | cabin mcp | "$jq" -e '.result.content[0].text|fromjson|any(.checks[];.id=="tart" and .status=="error")' >/dev/null
+# skillUpgrade: malformed flags and help must never fan out to all clients.
+fly="$HOME/.flyagent/skills/cabin"
+mkdir -p "$fly"
+printf 'old' > "$fly/SKILL.md"
+printf '{}' > "$fly/mcp.json"
+cabin skill install --help >/dev/null
+if cabin skill install --dir >/dev/null 2>&1 || cabin skill install --typo >/dev/null 2>&1; then exit 1; fi
+test ! -e "$HOME/.agents/skills/cabin/SKILL.md"
+cabin skill install --json | "$jq" -e 'any(.[];.id=="flyagent-skills" and .up_to_date)' >/dev/null
+cabin skill show | cmp - "$fly/SKILL.md"
+test "$(<"$fly/mcp.json")" = '{}'
 cabin setup --json | "$jq" -e '.ok' >/dev/null
 key="$CABIN_HOME/id_ed25519"
 test -s "$key" && test -s "$key.pub" || exit 1

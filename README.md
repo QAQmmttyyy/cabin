@@ -44,7 +44,7 @@ export PATH="$HOME/.local/bin:$PATH"
 cabin --version
 ```
 
-仍需单独安装 [Tart](https://tart.run/) 并准备支持 SSH 登录的 macOS 基础镜像。安装盘不包含虚拟机或[可选独立窗口引擎](runtime/tart/README.md)。使用官方启动方式时，若需临时离开接管窗口，请最小化，不要直接关闭。升级时请同步替换桌面端和 CLI，再重新连接 MCP。
+仍需单独安装 [Tart](https://tart.run/) 并准备支持 SSH 登录的 macOS 基础镜像。安装盘不包含虚拟机或[可选独立窗口引擎](runtime/tart/README.md)。使用官方启动方式时，若需临时离开接管窗口，请最小化，不要直接关闭。升级时请同步替换桌面端和 CLI，再重新连接 MCP。`cabin skill install` 会更新各客户端的 Cabin 操作指南（包括已有的 FlyAgent 接入），不会改写 `mcp.json`；如手动定制过指南，请先备份。
 
 ## 环境要求与构建
 

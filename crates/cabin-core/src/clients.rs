@@ -444,7 +444,7 @@ fn inspect_skill_file(path: &Path) -> (bool, bool) {
 /// 扫描常见 Agent Skill 目录中的 Cabin Skill 安装与同步状态
 pub fn detect_skill_targets() -> Result<Vec<SkillTargetStatus>> {
     let home = home_dir()?;
-    let specs = [
+    let mut specs = vec![
         (
             "agents-standard",
             "通用 Agent Skills 目录",
@@ -464,6 +464,10 @@ pub fn detect_skill_targets() -> Result<Vec<SkillTargetStatus>> {
             "Pi 编码代理本地技能目录",
         ),
     ];
+    let fly = home.join(".flyagent/skills/cabin");
+    if fly.join("SKILL.md").is_file() || fly.join("mcp.json").is_file() {
+        specs.push(("flyagent-skills", "FlyAgent Skills", fly.join("SKILL.md"), "更新已有的 Cabin 操作指南，不更改 MCP 配置"));
+    }
 
     Ok(specs
         .into_iter()
@@ -485,9 +489,13 @@ fn write_skill_to_file(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("md.tmp");
-    fs::write(&tmp, EMBEDDED_SKILL_MD)?;
-    fs::rename(&tmp, path)?;
+    use std::io::Write;
+    let tmp = path.with_extension(format!("md.{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&tmp)?;
+    if let Err(err) = file.write_all(EMBEDDED_SKILL_MD.as_bytes()).and_then(|_| fs::rename(&tmp, path)) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
     Ok(())
 }
 

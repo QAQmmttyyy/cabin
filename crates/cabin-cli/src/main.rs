@@ -89,7 +89,9 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
         return Ok(ExitCode::SUCCESS);
     };
 
-    if matches!(cmd, "-h" | "--help" | "help") {
+    if matches!(cmd, "-h" | "--help" | "help")
+        || args.iter().skip(1).take_while(|a| *a != "--").any(|a| a == "-h" || a == "--help")
+    {
         print_help();
         return Ok(ExitCode::SUCCESS);
     }
@@ -125,10 +127,11 @@ fn run(raw: &[String]) -> Result<ExitCode, String> {
                 return Ok(ExitCode::SUCCESS);
             }
             "install" => {
-                let custom_dir = rest[1..]
-                    .windows(2)
-                    .find(|w| w[0] == "--dir")
-                    .map(|w| w[1].clone());
+                let custom_dir = match &rest[1..] {
+                    [] => None,
+                    [flag, dir] if flag == "--dir" && !dir.trim().is_empty() && !dir.starts_with('-') => Some(dir),
+                    _ => return Err("用法：cabin skill install [--dir PATH]".into()),
+                };
                 if let Some(dir) = custom_dir {
                     let dest =
                         install_cabin_skill_to_dir(&PathBuf::from(dir)).map_err(|e| e.to_string())?;

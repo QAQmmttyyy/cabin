@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`97` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`98` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -111,3 +111,4 @@
 | REQ-095 | 桌面隐私 | 登录凭据经标准输入而非命令行参数传递，注册表新写入仅所有者可读写 | `crates/cabin-core/src/ssh.rs` | `scripts/verify.sh::credential-pipe` | integration | covered |
 | REQ-096 | 初次使用 | 已授权运行舱实际执行 CLI/MCP 首条命令，状态无密码，运行实例不变 | `crates/cabin-core/src/mcp.rs` | `scripts/test-connection-live.sh::liveConnection` | live | covered |
 | REQ-097 | 生命周期 | MCP 未显式授权切换时，启动另一台计算舱不能中断占用配额的原实例 | `crates/cabin-core/src/mcp.rs` | `scripts/test_mcp_contract.py::defaultNoSwitch` | integration | covered |
+| REQ-098 | 初次使用 | Skill 更新已有 FlyAgent 指南但保留 MCP 配置，帮助和无效目录参数不触发全量安装 | `crates/cabin-core/src/clients.rs` | `scripts/test-first-run.sh::skillUpgrade` | integration | covered |
