@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`135` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`137` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -149,3 +149,5 @@
 | REQ-133 | 桌面隐私 | 隐藏后拒绝迟到的实时会话，不再加载旧画面 | `desktop/src/App.tsx` | `scripts/audit_ui_layout.mjs::lateView` | DOM | covered |
 | REQ-134 | 桌面隐私 | 签名应用实测合成 RFB 画面，同名重建、退出画面、导航和关窗断开 | `desktop/src-tauri/src/lib.rs` | `scripts/test-live-view.sh::signedLiveView` | live | covered |
 | REQ-135 | 版本交付 | Apple Silicon 标准盘只读挂载，核签名、版本、命令行副本一致、许可和空目录首装；正式模式另验 Apple 票据 | `scripts/package-macos.sh` | `scripts/test-release-dmg.sh::signedDiskImage` | live | covered |
+| REQ-136 | 版本交付 | 可选引擎独立封装、解压后验证开发者身份、权限、版本、来源声明和本机路径；默认另验装订与 Gatekeeper | `scripts/package-runtime.sh` | `scripts/check-runtime-bundle.sh::checkedRuntime` | live | covered |
+| REQ-137 | 版本交付 | 默认拒绝自签和未装订候选；临时目录实测切换、回退、目录链接和破坏签名不污染原选择 | `scripts/install-runtime.sh` | `scripts/test-runtime-delivery.sh::runtimeRollback` | integration | covered |

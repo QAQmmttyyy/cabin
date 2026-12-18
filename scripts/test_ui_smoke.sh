@@ -43,7 +43,7 @@ DRIVER
   if [[ ${1:-} == --window-only ]]; then
     # Probe the installed independent-window path. The sandbox has no disk or
     # NVRAM, and even the metadata driver can only issue read-only operations.
-    CABIN_HOME="$tmp" bash "$root/scripts/install-runtime.sh" "$HOME/.cabin/runtime/current/CabinRuntime.app" >/dev/null
+    CABIN_HOME="$tmp" bash "$root/scripts/install-runtime.sh" "$HOME/.cabin/runtime/current/CabinRuntime.app" --local-build >/dev/null
     [[ -L "$tmp/runtime/current" ]] || exit 1
     mkdir -p "$tmp/store/vms/cabin-$name"
     jq -n '{version:1,os:"darwin",arch:"arm64",diskFormat:"raw"}' > "$tmp/store/vms/cabin-$name/config.json"

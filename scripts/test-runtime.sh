@@ -11,7 +11,7 @@ vm=$TART_HOME/vms/cabin-probe
 mkdir -p "$vm" "$tmp/inbox"
 cp "$fixture/config.json" "$fixture/nvram.bin" "$vm/"
 mkfile -n 50g "$vm/disk.img"
-bash "$root/scripts/install-runtime.sh" "$app"
+bash "$root/scripts/install-runtime.sh" "$app" --local-build
 runner=$CABIN_HOME/runtime/current/CabinRuntime.app/Contents/MacOS/tart
 cmp "$runner" "$app/Contents/MacOS/tart"
 args=(validate --cabin-window --no-graphics --no-usb-accessories --no-audio --no-clipboard "--dir=inbox:$tmp/inbox" cabin-probe)

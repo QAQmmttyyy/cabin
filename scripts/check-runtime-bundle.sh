@@ -29,4 +29,4 @@ if [[ $mode == --release ]]; then
   xcrun stapler validate "$app"
   spctl -a -t exec -vv "$app"
 fi
-echo "✅ checkedRuntime：$mode，签名、权限、许可、版本和路径检查通过"
+echo "✅ checkedRuntime：${mode}，签名、权限、许可、版本和路径检查通过"
