@@ -222,8 +222,11 @@ SH
   before_pin=$(shasum -a256 "$pin")
   touch "$tmp/other-peer" "$home/registry.json"
   agent-desktop snapshot --window-id "$wid" --wait-for 'button:重新检查' --wait-timeout 6000 >/dev/null
-  agent-desktop snapshot --window-id "$wid" --compact > "$tmp/blocked-identity"
+  agent-desktop snapshot --window-id "$wid" --compact --include-bounds > "$tmp/blocked-identity"
   jq -e 'any(..|strings;contains("已阻止新的 SSH 连接")) and any(..|strings;contains("核对主机密钥")) and (any(..|objects;.name=="重新连接")|not)' "$tmp/blocked-identity" >/dev/null
+  jq -e 'first(..|objects|select(.role=="button" and .name=="重新检查")|.bounds) as $btn | first(..|objects|select(.role=="statictext" and ((.name//"")|contains("核对主机密钥")))|.bounds) as $hint | $hint.width>0 and $hint.x+$hint.width<=$btn.x and $btn.width>=48 and $btn.height>=20' "$tmp/blocked-identity" >/dev/null
+  swiftc -parse-as-library "$root/scripts/check_proxy_dialog.swift" -o "$tmp/capture-identity"
+  "$tmp/capture-identity" "${wid#w-}" "$pid" "$OUT_DIR/host-identity.png" --window-only
   retry=$(jq -er 'first(..|objects|select(.role=="button" and .name=="重新检查")|.ref_id)' "$tmp/blocked-identity")
   rm "$tmp/other-peer"
   agent-desktop click "$retry" >/dev/null
@@ -264,9 +267,10 @@ SH
   touch -t 203712312359 "$jpg"
   published=$(CABIN_HOME="$home" PATH="$tmp:$PATH" "$cli" screen "$target" --json | jq -er .preview_path)
   cmp "$tmp/fixture.png" "$published"
-  wait_image '128×128'
+  # Image publication and the watcher notice are asynchronous. Require both in one snapshot.
+  wait_image '128×128' "CLI 刚刚同步 · $target 截图"
   cmp "$tmp/fixture.png" "$png"
-  agent-desktop snapshot --window-id "$wid" --compact | jq -e --arg msg "CLI 刚刚同步 · $target 截图" 'any(..|strings; contains($msg))' >/dev/null
+  jq -e --arg msg "CLI 刚刚同步 · $target 截图" 'any(..|strings; contains($msg))' "$tmp/image-view.json" >/dev/null
   selection() { CABIN_HOME="$home" PATH="$tmp:$PATH" "$cli" status "$target" --json | jq -cer '[.preview_path,.preview_id]'; }
   verify_order() {
     local previous="$1" active="$2" size="$3" selected
@@ -581,6 +585,16 @@ PEER
   mkdir -p "$tmp/alternate/vms/cabin-$target" "$tmp/bin"
   printf '%s\n' '#!/bin/sh' 'if [ "$1" = ip ]; then echo 192.0.2.1; exit; fi' 'unset TART_HOME' 'exec "$REAL_TART" "$@"' > "$tmp/bin/tart"
   chmod 700 "$tmp/bin/tart"
+  # A different SSH key must now be refused before the preview layer sees any bytes.
+  local previous_selection
+  previous_selection=$(selection)
+  if REAL_TART=$(command -v tart) TART_HOME="$tmp/alternate" CABIN_HOME="$home" PATH="$tmp/bin:$tmp:$PATH" "$current" screen "$target" --json >"$tmp/refused" 2>"$tmp/key-error"; then exit 1; fi
+  grep -q '主机身份' "$tmp/key-error"
+  [[ $(selection) == "$previous_selection" && $(shasum -a256 "$pin") == "$before_pin" ]]
+  cmp "$tmp/fixture.png" "$png"
+  # A cloned disk can share a host key. Keep the pre-existing alternate-VM
+  # assertions with identical test-only host keys but different pixels/inodes.
+  cp "$tmp/fixture.seed" "$tmp/old.seed"
   REAL_TART=$(command -v tart) TART_HOME="$tmp/alternate" CABIN_HOME="$home" PATH="$tmp/bin:$tmp:$PATH" "$current" screen "$target" --json | jq -e --arg path "$png" '.preview_path==$path' >/dev/null
   # Replace both formats for the alternate identity, leaving the log in place.
   cmp "$tmp/old.png" "$png"
@@ -718,7 +732,7 @@ PEER
   agent-desktop click "$activity" >/dev/null
   sleep 1
   agent-desktop snapshot --window-id "$wid" --compact | jq -e 'any(..|strings;contains("before-gap")) and any(..|strings;contains("after-gap"))' >/dev/null
-  [[ $(wc -l < "$tmp/attempts") -eq 21 ]]
+  [[ $(wc -l < "$tmp/attempts") -eq 22 ]]
   echo "    ✅ ${target}：启动和空闲 10 秒零截图尝试；手动失败对照、JPEG/PNG 双向顺序、旧客户端隔离、新版 CLI/MCP 与活动日志通过"
 )
 
