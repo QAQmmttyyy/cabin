@@ -4,7 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dmg=${1:?absolute path to the signed Cabin disk image}
 mode=${2:---release}
-[[ $dmg = /* && ( $mode == --candidate || $mode == --release ) && $# -le 2 ]]
+[[ $dmg = /* && ( $mode == --candidate || $mode == --release ) && $# -le 3 ]]
+if [[ $# == 3 ]]; then [[ $3 = /* && -d $3 && ! -L $3 ]]; fi
 version=$(plutil -extract version raw desktop/src-tauri/tauri.conf.json)
 work=$(mktemp -d /tmp/cabin-dmg.XXXXXX)
 mnt=$work/volume
@@ -21,6 +22,10 @@ res=$app/Contents/Resources
 [[ $(readlink "$mnt/Applications") == /Applications && ! -L $app && ! -L $cli && ! -L $helper ]]
 [[ -x $helper ]] || { echo '缺少内置签名命令行，不能从应用安装或同步。' >&2; exit 1; }
 cmp "$helper" "$cli"
+if [[ $# == 3 ]]; then
+  diff -qr "$3" "$app"
+  echo '✅ sealedPayload：只读安装盘内应用、接管引擎及两份命令行与封盘前逐文件一致。'
+fi
 codesign --verify --deep --strict -R="$team and identifier \"com.cabin.desktop\"" "$app"
 codesign --verify --strict -R="$team and identifier \"com.cabin.cli\"" "$cli"
 for bin in "$app/Contents/MacOS/cabin-desktop" "$cli"; do

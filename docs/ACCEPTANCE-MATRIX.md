@@ -5,7 +5,7 @@
 
 ## 覆盖率棘轮基线
 
-- **基线下限（Ratchet Floor）**：`143` 条 `covered`（只升不降）
+- **基线下限（Ratchet Floor）**：`144` 条 `covered`（只升不降）
 - **允许未覆盖缺口（Allowed Gaps）**：`0`
 
 ---
@@ -157,3 +157,4 @@
 | REQ-141 | 代理安全 | 签名 CLI 真实测试舱拒绝转发时不下发代理配置，重试后同实例恢复 CLI、MCP 和外网 | `crates/cabin-core/src/net.rs` | `scripts/test-cold-start.sh::deniedTunnel` | live | covered |
 | REQ-142 | 版本交付 | 单盘内置引擎：全新目录中内置和同步的命令行及 MCP 无需独立安装；不支持的磁盘保留原路径，签名篡改拒启 | `crates/cabin-core/src/manager.rs` | `scripts/test-bundled-runtime.sh::bundledRuntime` | integration | covered |
 | REQ-143 | 初次使用 | 从签名安装盘应用同步的 CLI 在新建真实计算舱上启动内置接管引擎，核对运行文件、隔离及联网恢复 | `scripts/package-macos.sh` | `scripts/test-cold-start.sh::bundledBoot` | live | covered |
+| REQ-144 | 版本交付 | 从已签名的应用重封安装盘，仅签磁盘；挂载后与源应用、内置引擎和两份命令行逐文件比对，正式封盘拒绝未装订应用 | `scripts/seal-macos-dmg.sh` | `scripts/test-release-dmg.sh::sealedPayload` | live | covered |

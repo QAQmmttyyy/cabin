@@ -22,7 +22,13 @@
 
 ### 生成本地标准候选安装盘（维护者）
 
-在独立的 `git archive` 导出目录中，先按 README 用 `--locked` 构建 CLI (`cargo build --locked --release --bin cabin`) 和桌面包。设置 `RUSTFLAGS` 将主目录和导出目录（含真实物理路径）映射到 `/build` 和 `/src`。从相同源码以 `scripts/package-runtime.sh` 制备签名引擎，解压到独立目录后运行 `bash scripts/package-macos.sh /绝对路径/新输出目录 /绝对路径/CabinRuntime.app`。安装盘只交付一份内置引擎，核对嵌套及外层签名、许可、拒绝损坏副本。脚本对两套锁文件读取 macOS 依赖，生成许可及源码链接，使用维护者 Developer ID 依次签名 CLI、应用、安装盘，不改本机安装、不提交 Apple、不上传。依赖工作区缺少正文的例外：objc2 系列用[上游工作区声明](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md)；alloc-stdlib 0.3.0 使用与 [上游许可](https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE) 相同的同仓库 alloc-no-stdlib 3.0.0 正文。升级依赖时重核。先公证和装订内置引擎，再封签外层应用。应用公证后须装订并重新封盘、签名、公证、装订磁盘映像，最终文件必须跑默认正式模式。
+在独立的 `git archive` 导出目录中，先按 README 用 `--locked` 构建 CLI (`cargo build --locked --release --bin cabin`) 和桌面包。设置 `RUSTFLAGS` 将主目录和导出目录（含真实物理路径）映射到 `/build` 和 `/src`。从相同源码以 `scripts/package-runtime.sh` 制备签名引擎，解压到独立目录后运行 `bash scripts/package-macos.sh /绝对路径/新输出目录 /绝对路径/CabinRuntime.app`。安装盘只交付一份内置引擎，核对嵌套及外层签名、许可、拒绝损坏副本。脚本对两套锁文件读取 macOS 依赖，生成许可及源码链接，使用维护者 Developer ID 依次签名 CLI、应用、安装盘，不改本机安装、不提交 Apple、不上传。依赖工作区缺少正文的例外：objc2 系列用[上游工作区声明](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md)；alloc-stdlib 0.3.0 使用与 [上游许可](https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE) 相同的同仓库 alloc-no-stdlib 3.0.0 正文。升级依赖时重核。
+
+### 正式封盘（仅获发布授权后）
+
+1. 先公证并装订接管引擎，运行 `bash scripts/check-runtime-bundle.sh /绝对路径/CabinRuntime.app`。将它作为上面 `package-macos.sh` 的输入封签外层应用。此时的 DMG 仍是候选，不要上传为正式附件。
+2. 公证并装订外层应用后，运行 `bash scripts/seal-macos-dmg.sh /绝对路径/新目录 /绝对路径/Cabin.app`。正式入口先查引擎和应用票据、签名与命令行公证。只签 DMG，不重签应用；磁盘根目录命令行取自应用内的副本。不要再运行 `sign-macos.sh` 或重建应用。`--candidate` 仅供本地未公证试封。
+3. 公证并装订 DMG 后，运行 `bash scripts/test-release-dmg.sh /绝对路径/正式.dmg --release /绝对路径/Cabin.app`。只读挂载后与装订过的源应用逐文件对比，全部通过再计算最终摘要。公开下载后同样复验。
 
 ## 二、核心验收红线（严禁回退）
 
