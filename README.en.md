@@ -48,7 +48,7 @@ export PATH="$HOME/.local/bin:$PATH"
 cabin --version
 ```
 
-Install Tart separately and prepare an SSH-enabled macOS base image. Neither a VM nor the [optional window runtime](runtime/tart/README.md) is bundled. With a standard Tart window, minimize instead of closing to keep work running. Upgrade both binaries and reconnect MCP clients.
+Install Tart separately and prepare an SSH-enabled macOS base image. Cabin.app 0.2.1 includes the [window runtime](runtime/tart/README.md), not a VM. With a standard Tart window, minimize instead of closing to keep work running. Upgrade both binaries and reconnect MCP clients.
 
 Build prerequisites: Apple Silicon Mac (macOS 13+), [Tart](https://tart.run/) (`brew install cirruslabs/cli/tart`), Rust toolchain, and a local macOS base VM image in Tart. Node.js 20+ is required to build `Cabin.app`.
 
@@ -60,11 +60,11 @@ cargo install --locked --path crates/cabin-cli
 cd desktop && npm ci && npm run tauri build -- --bundles app -- --locked
 ```
 
-For on-demand takeover, install the [independent window runtime](runtime/tart/README.md). With `detachable:true`, closing the VM window leaves the guest running. `window_runtime` describes the next boot only. On legacy runners, minimize instead of closing and use explicit `--vnc` for headless guests.
+Compatible cabins automatically use the bundled window runtime. With `detachable:true`, closing the VM window leaves the guest running. `window_runtime` describes the next boot only. On legacy runners, minimize instead of closing and use explicit `--vnc` for headless guests.
 
 ## License
 
-Cabin’s original code is [MIT licensed](LICENSE). Third-party code retains its own terms. The standard disk image does not include Tart, the enhanced runtime or a macOS image. Tart 2.43.0 and derivative portions of the optional runtime remain under [FSL-1.1-ALv2](runtime/tart/LICENSE), not MIT. Non-commercial redistribution is permitted with a copy of or link to the terms and all copyright notices retained. The restriction concerns commercial competing uses as defined in that license. See the [runtime notes](runtime/tart/README.md).
+Cabin’s original code is [MIT licensed](LICENSE). Third-party code retains its own terms. The disk image does not include the full Tart management tool or a macOS image. Tart 2.43.0 and derivative portions of the bundled runtime remain under [FSL-1.1-ALv2](runtime/tart/LICENSE), not MIT. Non-commercial redistribution is permitted with a copy of or link to the terms and all copyright notices retained. The restriction concerns commercial competing uses as defined in that license. See the [runtime notes](runtime/tart/README.md).
 
 ## Quick Start
 

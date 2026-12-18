@@ -2,14 +2,15 @@ Cabin 0.2.1 · Apple Silicon · macOS 13+
 
 1. 将 Cabin.app 拖入 Applications（应用程序），再从应用程序打开。升级前先等任务结束、退出旧版管理程序。不要删除 ~/.cabin、镜像或现有计算舱。
 2. 需要终端或 Agent 时，在「Agent 与 MCP」安装或同步命令行。终端找不到 cabin 时，运行 export PATH="$HOME/.local/bin:$PATH"。升级后在客户端重新连接 Cabin MCP。磁盘根目录的 cabin 是同一份命令行，无需重复安装。
-3. 按首次使用提示检查环境。需单独安装 Tart，准备 macOS 镜像。使用已有 Homebrew 安装和下载镜像前请确认来源和空间。安装盘不含 Tart、可选独立窗口引擎、虚拟机或系统镜像。
-4. 使用专用测试账号和不含私人数据的镜像。首次需要授权时，点「启动计算舱 → 打开窗口，手动操作 → 启动并接管」。已安装独立窗口引擎时，启动后点「接管」。不用开启麦克风、共享剪贴板或屏幕共享。
+3. 按首次使用提示检查环境。需单独安装 Tart，准备 macOS 镜像。使用已有 Homebrew 安装和下载镜像前请确认来源和空间。接管引擎已内置，无需另装。安装盘不含完整的 Tart 管理工具、虚拟机或系统镜像。
+4. 使用专用测试账号和不含私人数据的镜像。首次授权时，点「启动计算舱」，启动后点「接管」。如果出现启动方式选择，则选「打开窗口，手动操作 → 启动并接管」。不用开启麦克风、共享剪贴板或屏幕共享。
    在舱内「系统设置 → 通用 → 共享」为目标账号开启远程登录。在 Cabin「概览 → 查看登录公钥」取得整行公钥，可用纯文本文件通过「收件箱」传入，在舱内 /Volumes/My Shared Files/inbox 打开并与原文核对。只追加该公钥到目标账号的 ~/.ssh/authorized_keys，不要覆盖已有授权或复制私钥。回到「概览」点「验证登录」，通过后可在「终端」执行 sw_vers。主机密钥变化时先独立核验，勿直接删除旧记录。
 5. 只有界面明确说明关窗后任务继续时，才可直接关闭接管窗口。否则请最小化，避免停舱。查看实时画面需要另行开启屏幕共享，不是执行命令的必需条件。当前版本可能在本机 ~/.cabin/registry.json 中明文保存屏幕共享凭据，请勿共享该文件或复用个人密码。
 
 English
 Drag Cabin.app to Applications and launch it there. Before upgrading, wait for active tasks to finish and quit the old manager. Keep existing cabins and ~/.cabin. Use Agent & MCP to install or sync the bundled CLI, add ~/.local/bin to PATH if needed, then reconnect MCP clients. The standalone CLI is identical.
-Tart, the optional window runtime and macOS images are not bundled. Review download size and source before confirming. Use a dedicated test account and image. For first-time authorization, choose the windowed launch option (or take over after starting with the optional runtime). Enable Remote Login inside the trusted guest. You can transfer the public key as plain text through the inbox at /Volumes/My Shared Files/inbox. Check it against the original, append only the displayed public key to the account's ~/.ssh/authorized_keys, then verify login and run sw_vers in Terminal. Check changed host keys independently. Minimize standard Tart windows to avoid stopping the guest. Screen Sharing is optional. Its credentials may be stored in plain text in ~/.cabin/registry.json. Do not share this file or reuse personal passwords.
+The window runtime is included. Install the full Tart management tool separately and prepare a macOS image. Review download size and source before confirming. Use a dedicated test account and image. For first-time authorization, start the cabin and take over. If prompted for a launch mode, choose the windowed option. Enable Remote Login inside the trusted guest. You can transfer the public key as plain text through the inbox at /Volumes/My Shared Files/inbox. Check it against the original, append only the displayed public key to the account's ~/.ssh/authorized_keys, then verify login and run sw_vers in Terminal. Check changed host keys independently. Minimize standard Tart windows to avoid stopping the guest. Screen Sharing is optional. Its credentials may be stored in plain text in ~/.cabin/registry.json. Do not share this file or reuse personal passwords.
 
 开源许可和第三方声明 / Licenses and source links: Cabin.app/Contents/Resources/LICENSE.txt, THIRD-PARTY.txt
+内置接管引擎 / Bundled runtime: modified Tart 2.43.0 (FSL-1.1-ALv2, not MIT). See Cabin.app/Contents/Helpers/CabinRuntime.app/Contents/Resources/ (upstream-LICENSE, CHANGES.txt, upstream.lock).
 https://github.com/QAQmmttyyy/cabin

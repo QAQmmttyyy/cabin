@@ -48,7 +48,7 @@ export PATH="$HOME/.local/bin:$PATH"
 cabin --version
 ```
 
-仍需单独安装 [Tart](https://tart.run/) 并准备支持 SSH 登录的 macOS 基础镜像。安装盘不包含虚拟机或[可选独立窗口引擎](runtime/tart/README.md)。使用官方启动方式时，若需临时离开接管窗口，请最小化，不要直接关闭。升级时请同步替换桌面端和 CLI，再重新连接 MCP。`cabin setup` 只补缺失的指南。显式执行 `cabin skill install` 会更新各客户端的 Cabin 操作指南（包括已有的 FlyAgent 接入），不会改写 `mcp.json`；如手动定制过指南，请先备份。
+仍需单独安装 [Tart](https://tart.run/) 并准备支持 SSH 登录的 macOS 基础镜像。0.2.1 的 Cabin.app 已内置[接管引擎](runtime/tart/README.md)，无需另装，不附带虚拟机。使用官方启动方式时，若需临时离开接管窗口，请最小化，不要直接关闭。升级时请同步替换桌面端和 CLI，再重新连接 MCP。`cabin setup` 只补缺失的指南。显式执行 `cabin skill install` 会更新各客户端的 Cabin 操作指南（包括已有的 FlyAgent 接入），不会改写 `mcp.json`；如手动定制过指南，请先备份。
 
 ## 环境要求与构建
 
@@ -64,7 +64,7 @@ cd desktop && npm ci && npm run tauri build -- --bundles app -- --locked
 
 ## 开源许可
 
-Cabin 自有代码采用 [MIT 许可](LICENSE)。第三方代码按各自许可提供。标准安装盘不含 Tart、增强引擎或 macOS 镜像。可选引擎使用的 Tart 2.43.0 及其衍生部分适用 [FSL-1.1-ALv2](runtime/tart/LICENSE)，不因 Cabin 采用 MIT 而改为 MIT。该许可允许非商业再分发，须附许可文本或链接并保留版权声明；限制的是许可中定义的商业竞争用途。详见[引擎说明](runtime/tart/README.md)。
+Cabin 自有代码采用 [MIT 许可](LICENSE)。第三方代码按各自许可提供。安装盘不含完整 Tart 管理工具或 macOS 镜像。内置接管引擎使用的 Tart 2.43.0 及其衍生部分适用 [FSL-1.1-ALv2](runtime/tart/LICENSE)，不因 Cabin 采用 MIT 而改为 MIT。该许可允许非商业再分发，须附许可文本或链接并保留版权声明；限制的是许可中定义的商业竞争用途。详见[引擎说明](runtime/tart/README.md)。
 
 ## 快速开始
 
@@ -113,7 +113,7 @@ cabin pull my-app-dev ~/project/dist/App.dmg
 
 ### 如何接管计算舱
 
-安装[独立窗口引擎](runtime/tart/README.md)后，点「启动计算舱」静默运行，随时点「接管」或执行 `cabin open my-app-dev`。红色关闭按钮、⌘W 和 ⌘Q 仅关闭接管窗口；要结束任务请在 Cabin 点「停止」。`cabin start my-app-dev --native` 仍可在启动时立即显示窗口。`--vnc` 是独立的屏幕共享连接，不是自动回退。
+在支持接管的计算舱上，点「启动计算舱」静默运行，随时点「接管」或执行 `cabin open my-app-dev`。红色关闭按钮、⌘W 和 ⌘Q 仅关闭接管窗口；要结束任务请在 Cabin 点「停止」。`cabin start my-app-dev --native` 仍可在启动时立即显示窗口。`--vnc` 是独立的屏幕共享连接，不是自动回退。
 
 `cabin status my-app-dev --json` 中 `detachable` 表示本次可随时接管，`window_runtime` 表示下次启动支持。升级不重启运行中的舱。旧窗口只能最小化，关闭会停止；旧后台舱本次仍使用屏幕共享。声音和剪贴板仍需下次启动才生效。
 

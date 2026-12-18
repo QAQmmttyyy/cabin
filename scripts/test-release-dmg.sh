@@ -31,7 +31,12 @@ for bin in "$app/Contents/MacOS/cabin-desktop" "$cli"; do
 done
 [[ $(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist") == "$version" ]]
 [[ $("$cli" --version) == "cabin $version" ]]
-[[ -z $(find "$mnt" \( -iname tart -o -iname CabinRuntime.app -o -iname '*.img' -o -iname '*.pem' -o -iname 'registry.json' \) -print -quit) ]]
+runtime=$app/Contents/Helpers/CabinRuntime.app
+[[ -d $runtime ]] || { echo '缺少内置接管引擎，首次安装后不能直接接管。' >&2; exit 1; }
+bash scripts/check-runtime-bundle.sh "$runtime" "$mode"
+[[ $(find "$mnt" -iname tart) == "$runtime/Contents/MacOS/tart" ]]
+[[ $(find "$mnt" -iname CabinRuntime.app) == "$runtime" ]]
+[[ -z $(find "$mnt" \( -iname '*.img' -o -iname '*.pem' -o -iname 'registry.json' \) -print -quit) ]]
 cmp LICENSE "$res/LICENSE.txt"
 cmp "$mnt/安装说明.txt" docs/INSTALL.txt
 grep -Fq "Cabin $version" "$mnt/安装说明.txt"
@@ -39,6 +44,7 @@ for text in 'https://registry.npmjs.org/@novnc/novnc/' 'Mozilla Public License' 
   grep -Fq "$text" "$res/THIRD-PARTY.txt"
 done
 bash scripts/test-first-run.sh "$cli"
+bash scripts/test-bundled-runtime.sh "$app"
 echo '✅ signedDiskImage：只读挂载、签名身份、版本、双份 CLI、许可、空目录首装通过。'
 if [[ $mode == --release ]]; then
   xcrun stapler validate "$app"

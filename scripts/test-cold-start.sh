@@ -35,9 +35,20 @@ echo "临时验收舱：$name · 隔离目录：$p"
 [[ -s $CABIN_HOME/id_ed25519 && ! -e $CABIN_HOME/known_hosts/$name ]]
 window=false
 if [[ $# == 5 ]]; then
-  # Only a locally built and signed candidate. Fail the first read-only probe, not the VM.
-  bash scripts/check-runtime-bundle.sh "$5" --candidate
-  bash scripts/install-runtime.sh "$5" --local-build
+  if [[ $5 == --bundled ]]; then
+    # Exercise the installed CLI/MCP path in a fresh home, not a preselected runtime.
+    app=${cli%/Contents/Helpers/cabin}
+    [[ $app != "$cli" && ! -e $CABIN_HOME/runtime ]]
+    codesign --verify --deep --strict "$app"
+    bash scripts/check-runtime-bundle.sh "$app/Contents/Helpers/CabinRuntime.app" --candidate
+    mkdir -p "$HOME/Applications" "$HOME/.local/bin"
+    ditto "$app" "$HOME/Applications/Cabin.app"
+    install -m755 "$cli" "$HOME/.local/bin/cabin"
+    cli=$HOME/.local/bin/cabin
+  else
+    bash scripts/check-runtime-bundle.sh "$5" --candidate
+    bash scripts/install-runtime.sh "$5" --local-build
+  fi
   window=true
   mkdir "$p/bin"
   printf '%s\n' '#!/bin/bash' \
@@ -58,6 +69,11 @@ start=$SECONDS
 "$cli" start "$name" --wait 75 --json >"$p/started"
 pid=$(jq -er '.running_pid|select(.>0)' "$p/started")
 jq -e --argjson w "$window" '.running and .detachable==$w and (.running_mode|.native==false and .isolate_audio and .isolate_clipboard)' "$p/started" >/dev/null
+if [[ ${5:-} == --bundled ]]; then
+  expected=$HOME/Applications/Cabin.app/Contents/Helpers/CabinRuntime.app/Contents/MacOS/tart
+  [[ $(ps -p "$pid" -o comm=) -ef $expected && ! -e $CABIN_HOME/runtime ]]
+  echo '✅ bundledBoot：空目录首装的命令行启动了应用内的接管引擎。'
+fi
 if [[ $window == true ]]; then [[ -d $p/interrupted && -s $CABIN_HOME/logs/$name-proxy.pid ]]; fi
 "$cli" login-check "$name" --json | jq -e '.verified and .user=="admin"' >/dev/null
 "$cli" exec "$name" -- /usr/bin/sw_vers -productVersion | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$'

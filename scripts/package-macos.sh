@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${1:?absolute path to a new output directory}
-[[ $out = /* && $(uname -m) == arm64 ]]
+runtime=${2:?absolute path to the signed CabinRuntime.app built from this source}
+[[ $out = /* && $(uname -m) == arm64 && $# == 2 ]]
+bash scripts/check-runtime-bundle.sh "$runtime" --candidate
 mkdir "$out"
 work=$(mktemp -d "$out/.package.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -19,7 +21,11 @@ done
 node scripts/release-notices.mjs "$work"/*.json >"$work/THIRD-PARTY.txt"
 install -m644 LICENSE "$res/LICENSE.txt"
 install -m644 "$work/THIRD-PARTY.txt" "$res/THIRD-PARTY.txt"
+embedded=$app/Contents/Helpers/CabinRuntime.app
+[[ ! -e $embedded && ! -L $embedded ]]
+ditto "$runtime" "$embedded"
 bash scripts/sign-macos.sh
+diff -qr "$runtime" "$embedded"
 vol=$work/volume
 mkdir "$vol"
 ditto "$app" "$vol/Cabin.app"

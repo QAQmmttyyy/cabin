@@ -982,13 +982,36 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         format!("{}:{node:?}", rec.created_at)
     }
 
+    // Desktop and helper follow their own app, including when it is renamed.
+    // Synced CLI/MCP look only in Applications, never in PATH or the working directory.
+    fn bundled_runner() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        let relative = "Contents/Helpers/CabinRuntime.app";
+        if dir.ends_with("Contents/MacOS") || dir.ends_with("Contents/Helpers") {
+            let runner = dir.parent()?.join("Helpers/CabinRuntime.app");
+            return runner.symlink_metadata().is_ok().then_some(runner);
+        }
+        if exe.starts_with("/Volumes") {
+            let runner = dir.join("Cabin.app").join(relative);
+            if runner.symlink_metadata().is_ok() { return Some(runner); }
+        }
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        if !home.is_absolute() || !dir.ends_with(".local/bin") { return None; }
+        [home.join("Applications/Cabin.app"), PathBuf::from("/Applications/Cabin.app")]
+            .into_iter().map(|app| app.join(relative)).find(|path| path.symlink_metadata().is_ok())
+    }
+
     // An explicit driver (including sandbox read-only wrappers) is authoritative.
     // Unsupported Tart features must stay on the full upstream runner.
-    fn window_runner(&self, rec: &CabinRecord) -> Option<PathBuf> {
-        let current = self.paths.root.join("runtime/current");
-        if self.config.tart_bin.is_some() || !current.is_symlink() || !rec.mounts.is_empty() {
+    fn window_runner(&self, rec: &CabinRecord) -> Option<(PathBuf, bool)> {
+        if self.config.tart_bin.is_some() || !rec.mounts.is_empty() {
             return None;
         }
+        let runner = Self::bundled_runner().map(|path| (path, true)).or_else(|| {
+            let current = self.paths.root.join("runtime/current");
+            current.is_symlink().then(|| (current.join("CabinRuntime.app"), false))
+        })?;
         let dir = self.paths.tart_vms().ok()?.join(&rec.vm_name);
         if dir.join("view.sock").as_os_str().len() >= 104
             || ["manifest.json", "overlay.asif", "state.vzvmsave"].iter().any(|p| dir.join(p).exists())
@@ -997,16 +1020,33 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
         if cfg["version"] != 1 || cfg["os"] != "darwin" || cfg["arch"] != "arm64" || cfg["diskFormat"] != "raw" {
             return None;
         }
-        Some(current.join("CabinRuntime.app"))
+        Some(runner)
     }
 
     fn checked_runner(&self, rec: &CabinRecord) -> Result<Option<PathBuf>> {
-        let Some(app) = self.window_runner(rec) else { return Ok(None) };
-        let app = app.canonicalize().map_err(|_| CabinError::InvalidArgument("运行引擎缺失，请重新安装或切回上一版。".into()))?;
-        let runtime = self.paths.root.join("runtime").canonicalize()?;
+        let Some((app, bundled)) = self.window_runner(rec) else { return Ok(None) };
+        let app = if bundled {
+            let desktop = app.ancestors().nth(3).ok_or_else(|| CabinError::InvalidArgument("无法定位 Cabin 应用。".into()))?;
+            if app.ancestors().take(4).any(Path::is_symlink) || !Command::new("/usr/bin/codesign")
+                .args(["--verify", "--deep", "--strict", r#"-R=anchor apple generic and identifier "com.cabin.desktop" and certificate leaf[subject.OU] = "KL987D7D2A" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#])
+                .arg(desktop).status()?.success()
+            {
+                return Err(CabinError::InvalidArgument("内置接管引擎已被替换，请重新安装 Cabin。".into()));
+            }
+            app
+        } else {
+            let app = app.canonicalize().map_err(|_| CabinError::InvalidArgument("运行引擎缺失，请重新安装或切回上一版。".into()))?;
+            if !app.starts_with(self.paths.root.join("runtime").canonicalize()?) {
+                return Err(CabinError::InvalidArgument("运行引擎不在安装目录内。".into()));
+            }
+            app
+        };
+        let requirement = if bundled {
+            r#"-R=anchor apple generic and identifier "dev.cabin.runtime" and certificate leaf[subject.OU] = "KL987D7D2A" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#
+        } else { "-R=identifier dev.cabin.runtime" };
         let bin = app.join("Contents/MacOS/tart");
-        if !app.starts_with(runtime) || !bin.is_file() || !Command::new("/usr/bin/codesign")
-            .args(["--verify", "--deep", "--strict", "-R=identifier dev.cabin.runtime"]).arg(&app).status()?.success()
+        if !bin.is_file() || bin.is_symlink() || !Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict", requirement]).arg(&app).status()?.success()
         {
             return Err(CabinError::InvalidArgument("运行引擎校验失败，未切换或重启计算舱。请重新安装或切回上一版。".into()));
         }
