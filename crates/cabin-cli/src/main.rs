@@ -32,7 +32,7 @@ fn print_help() {
                 [--share-audio] [--share-clipboard]
   proxy-check [--save-baseline FILE]       只读检查宿主机代理风险、校验基线连续性或刷新舱基线
               [--baseline-file FILE] [--phase NAME] [--refresh-cabin NAME]
-  start <name> [--switch] [--wait SEC]     默认后台，代理可达直接启动，不可达需确认
+  start <name> [--switch] [--wait SEC]     默认后台；--switch 仅在单舱配额下停止唯一受管舱，会中断任务
                [--allow-proxy-risk] [--native [--share-audio] [--share-clipboard]]
                                            --native 启动并接管；默认隔离声音和剪贴板，共享仅本次，音频含输入和输出
   stop <name>                              优雅停止计算舱，释放宿主机内存

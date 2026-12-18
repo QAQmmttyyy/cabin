@@ -156,7 +156,7 @@ async fn save_desktop_mode(name: String, instance: String, mode: cabin_core::Lau
 #[tauri::command]
 async fn start_cabin(
     name: String,
-    auto_switch: bool,
+    switch_from: Option<cabin_core::manager::SwitchFrom>,
     allow_proxy_risk: Option<bool>,
     mode: cabin_core::LaunchMode,
     instance: String,
@@ -173,7 +173,7 @@ async fn start_cabin(
         } else {
             StartProxyGuardOptions::from_env()
         };
-        let res = mgr.launch_desktop(&name, &instance, mode, restart_pid, auto_switch, guard);
+        let res = mgr.launch_desktop(&name, &instance, mode, restart_pid, switch_from, guard);
         mgr.record_activity(
             "desktop",
             if restart_pid.is_some() { "restart" } else { "start" },

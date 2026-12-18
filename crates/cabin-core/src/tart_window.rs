@@ -164,13 +164,25 @@ pub fn detachable(pid: i32, vm: &str) -> bool {
 #[cfg(not(target_os = "macos"))]
 pub fn detachable(_: i32, _: &str) -> bool { false }
 
+pub(crate) fn owns_disk(dir: &Path, pid: i32) -> bool {
+    use std::os::fd::AsRawFd;
+    let Ok(config) = std::fs::File::open(dir.join("config.json")) else { return false };
+    // Tart holds the whole-file POSIX write lock until the VM exits.
+    unsafe {
+        let mut lock: libc::flock = std::mem::zeroed();
+        lock.l_type = libc::F_RDLCK;
+        lock.l_whence = libc::SEEK_SET as i16;
+        libc::fcntl(config.as_raw_fd(), libc::F_GETLK, &mut lock) == 0
+            && lock.l_type == libc::F_WRLCK && lock.l_pid == pid
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn request_window(dir: &Path, pid: i32) -> std::io::Result<()> {
     use std::io::{Error, Read, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
-    let config = std::fs::File::open(dir.join("config.json"))?;
     let mut stream = UnixStream::connect(dir.join("view.sock"))?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -179,16 +191,11 @@ fn request_window(dir: &Path, pid: i32) -> std::io::Result<()> {
     let mut len = std::mem::size_of_val(&peer) as libc::socklen_t;
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: These descriptors and writable buffers live across each call.
-    // Tart holds a whole-file POSIX write lock from boot until process exit.
     unsafe {
-        let mut lock: libc::flock = std::mem::zeroed();
-        lock.l_type = libc::F_RDLCK;
-        lock.l_whence = libc::SEEK_SET as i16;
         if libc::getpeereid(fd, &mut uid, &mut gid) != 0 || uid != libc::geteuid()
             || libc::getsockopt(fd, libc::SOL_LOCAL, libc::LOCAL_PEERPID,
                 (&mut peer as *mut libc::pid_t).cast(), &mut len) != 0 || peer != pid
-            || libc::fcntl(config.as_raw_fd(), libc::F_GETLK, &mut lock) != 0
-            || lock.l_type != libc::F_WRLCK || lock.l_pid != pid
+            || !owns_disk(dir, pid)
         {
             return Err(Error::other("计算舱实例已更换"));
         }

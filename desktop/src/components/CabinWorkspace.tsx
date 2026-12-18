@@ -328,13 +328,13 @@ export function CabinWorkspace({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={isBusy}
+              disabled={isBusy || (activeCount >= maxActive && !runningOtherName)}
               onClick={start}
             >
               <IconPlay size={12} />
               {busyKey === `start-${cabin.name}`
                 ? "启动中…"
-                : activeCount >= maxActive
+                : activeCount >= maxActive && runningOtherName
                   ? "切换并启动"
                   : "启动计算舱"}
             </button>
@@ -458,8 +458,9 @@ export function CabinWorkspace({
               <div className="viewport-standby">
                 <div className="standby-title">计算舱已停止</div>
                 <div className="standby-sub">
-                  {activeCount >= maxActive && runningOtherName
-                    ? `当前宿主机活跃配额已满（${runningOtherName} 运行中）。切换前需确认停止旧舱。`
+                  {activeCount >= maxActive
+                    ? runningOtherName ? `运行配额已满（${runningOtherName} 运行中）。切换前需确认停止旧舱。`
+                      : "运行配额已满。请先保存工作，再单独停止不需要的虚拟机。"
                     : cabin.window_runtime ? "启动后在后台运行，需要操作桌面时点「接管」。" : "启动时可以选择手动操作或后台运行。"}
                 </div>
               </div>

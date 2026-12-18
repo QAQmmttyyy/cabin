@@ -622,10 +622,12 @@ export function App() {
   }
 
   async function handleStartCabin(cabin: CabinStatus, mode: LaunchMode, restartPid?: number) {
-    const runningOther = overview?.cabins.find(
-      (c) => c.running && c.name !== cabin.name
-    );
-    const needSwitch = !restartPid && activeCount >= maxActive && !!runningOther;
+    const runningOther = !restartPid && switchable?.name !== cabin.name ? switchable : undefined;
+    const needSwitch = !!runningOther;
+    if (!restartPid && activeCount >= maxActive && !runningOther) {
+      notify("err", "运行配额已满。请先保存工作，再单独停止不需要的计算舱。");
+      return;
+    }
 
     const executeStart = async (allowProxyRisk: boolean) => {
       setBusyKey(`start-${cabin.name}`);
@@ -633,7 +635,7 @@ export function App() {
       try {
         await invoke("start_cabin", {
           name: cabin.name,
-          autoSwitch: needSwitch,
+          switchFrom: runningOther ? {name: runningOther.name, instance: runningOther.instance_key, pid: runningOther.running_pid} : null,
           instance: cabin.instance_key,
           restartPid,
           mode,
@@ -704,6 +706,7 @@ export function App() {
         description: `需要先停止「${runningOther.name}」。正在运行的任务会中断，请先保存工作。`,
         detail: `这台 Mac 最多同时运行 ${maxActive} 个计算舱。已保存的文件和快照会保留。`,
         confirmLabel: "停止旧舱并启动",
+        danger: true,
         onConfirm: () => {
           setConfirmDialog(null);
           void executeStart(false);
@@ -954,8 +957,11 @@ export function App() {
     void navigator.clipboard.writeText(text).then(() => notify("ok", label), () => notify("err", "复制失败，请手动复制。"));
   };
 
-  const activeCount = overview?.cabins.filter((c) => c.running).length ?? 0;
+  const running = overview?.cabins.filter(c => c.running) ?? [];
+  const activeCount = Math.max(running.length, overview?.doctor.running_vms?.length ?? 0);
   const maxActive = overview?.doctor.max_active_cabins ?? 1;
+  const switchable = maxActive === 1 && activeCount === 1 && running[0]?.running_pid &&
+    overview?.doctor.running_vms?.[0] === running[0].vm_name ? running[0] : undefined;
   const envOkCount =
     overview?.doctor.checks.filter((c) => c.status === "ok").length ?? 0;
   const envTotal = overview?.doctor.checks.length ?? 0;
@@ -1027,11 +1033,7 @@ export function App() {
               thumbs[activeCabin.name]?.id === lastSyncNotice.id) ? lastSyncNotice?.text : null}
             activeCount={activeCount}
             maxActive={maxActive}
-            runningOtherName={
-              overview?.cabins.find(
-                (c) => c.running && c.name !== activeCabin.name
-              )?.name
-            }
+            runningOtherName={switchable?.name}
             thumbUrl={activeCabin.preview_unreadable ? undefined : thumbs[activeCabin.name]?.url}
             capturing={capturing[activeCabin.name] === true}
             liveTile={liveTiles[activeCabin.name]}

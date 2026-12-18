@@ -5,8 +5,9 @@ app=${1:-/Applications/Cabin.app}
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${2:-/tmp/cabin-ui-verify}
 t=$(mktemp -d /tmp/cabin-welcome.XXXXXX)
-pid=''
+pid='' holder=''
 cleanup() {
+  if [[ $holder && $(ps -p "$holder" -o comm=) == *"$t/tart" ]]; then kill -TERM "$holder"; fi
   if [[ $pid && $(ps -p "$pid" -o comm=) == *"$t/Cabin.app/Contents/MacOS/cabin-desktop" ]]; then kill -TERM "$pid"; fi
   rm -rf "$t"
 }
@@ -133,3 +134,59 @@ press '查看日志'; expect 'PRIVATE_BODY'; press '概览'; expect '显示密�
 press '显示密码'; expect 'qa-only'; press '隐藏密码'; expect '显示密码'
 if has 'qa-only'; then exit 1; fi
 echo '    ✅ signedFirstRun：缺少运行环境 → 恢复与重检 → 初始化 → 待授权镜像，显式显示、隐藏测试凭据通过'
+
+# signedSwitch: real process identity and disk lock, no VM. All driver writes stay inside $t.
+mkdir -p "$t/store/vms/cabin-old"
+clang -x c -o "$t/tart" - <<'C'
+#include <fcntl.h>
+#include <unistd.h>
+int main(void) {
+  alarm(80);
+  int fd = open("config.json", O_CREAT|O_RDWR, 0600);
+  if (fd < 0 || lockf(fd, F_TLOCK, 0)) return 1;
+  while (access("release", F_OK)) usleep(20000);
+  close(fd);
+  close(creat("released", 0600));
+}
+C
+(cd "$t/store/vms/cabin-old"; exec "$t/tart" run --no-graphics cabin-old) & holder=$!
+rm "$t/.local/bin/tart"
+tee "$t/.local/bin/tart" >/dev/null <<'DRIVER'
+#!/bin/bash
+set -eu
+cd "$HOME"
+case $1 in
+  --version) echo '2.43.0-test';;
+  list) running=true; if [[ -e released ]]; then running=false; fi
+    printf '[{"Name":"cabin-old","Running":%s},{"Name":"cabin-demo","Running":false}]\n' "$running";;
+  get) if [[ $2 == cabin-old && ! -e released ]]; then echo '{"Running":true}'; else echo '{}'; fi;;
+  stop) [[ $2 == cabin-old ]] || exit 2; echo "$2" >> stops
+    [[ ! -e fail-stop ]] || { echo 'STOP_REFUSED' >&2; exit 1; }
+    if [[ -e allow-stop ]]; then
+      touch store/vms/cabin-old/release
+      for _ in {1..30}; do [[ -e store/vms/cabin-old/released ]] && break; sleep .05; done
+      test -e store/vms/cabin-old/released && touch released
+    fi;;
+  run) echo "${!#}" >> starts; exit 1;;
+  *) exit 3;;
+esac
+DRIVER
+chmod 700 "$t/.local/bin/tart"
+reg="$t/.cabin/registry.json"
+jq --argjson pid "$holder" '.cabins.old=(.cabins.demo+{name:"old",vm_name:"cabin-old",daemon_pid:$pid})' "$reg" > "$reg.new"; mv "$reg.new" "$reg"
+printf '{"max_active_cabins":1,"tart_bin":"%s"}\n' "$t/.local/bin/tart" > "$t/.cabin/config.json"
+open_switch() {
+  expect '切换并启动'; press '切换并启动'; expect '启动并接管'; press '启动并接管'
+  expect '停止旧舱并启动'; has '「old」'; has '中断'
+}
+open_switch; shot switch; press '取消'; expect '切换并启动'; test ! -f "$t/stops"
+open_switch
+jq '.cabins.old.created_at+=1' "$reg" > "$reg.new"; mv "$reg.new" "$reg"
+press '停止旧舱并启动'; expect '无法确认要停止'; test ! -f "$t/stops"; test ! -f "$t/starts"
+touch "$t/fail-stop"; open_switch; press '停止旧舱并启动'; expect 'STOP_REFUSED'; test ! -f "$t/starts"
+rm "$t/fail-stop"; open_switch; press '停止旧舱并启动'; expect '尚未确认原计算舱已停止'; test ! -f "$t/starts"
+touch "$t/allow-stop"; open_switch; press '停止旧舱并启动'
+for _ in {1..30}; do [[ -s $t/starts ]] && break; sleep .2; done
+[[ $(<"$t/starts") == cabin-demo && $(sort -u "$t/stops") == cabin-old && $(wc -l < "$t/stops") -eq 3 ]]
+jq -e '.cabins.old.daemon_pid==null' "$reg" >/dev/null
+echo '    ✅ signedSwitch：取消、同名重建、停止失败和未释放配额均不启动；仅确认的单舱释放后允许启动'

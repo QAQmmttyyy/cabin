@@ -20,7 +20,7 @@ Cabin gives each project its own headless macOS virtual machine—with separate 
 
 - **Four-way hardware isolation by default**: Cabins boot headless with audio and clipboard disabled (`--no-graphics`, `--no-audio`, `--no-clipboard`). GUI clicks and audio playback inside a cabin never hijack host focus, cursor, or speakers.
 - **Agent execution, human supervision**: Agents drive cabins through the `cabin` CLI, standard stdio MCP (`cabin mcp`), or `SKILL.md`. The `Cabin.app` desktop console is for live monitoring, audit review, native Tart windows or explicit macOS Screen Sharing (`vnc://`), and collecting artifacts from `~/.cabin/artifacts/<name>/` (mounted in-guest at `/Volumes/My Shared Files/inbox`).
-- **APFS CoW snapshots & host quota guard**: Create and restore snapshots in seconds before risky changes (`cabin snapshot` / `cabin rollback`). Host active-VM quotas default to `1` on 16 GB Macs and `2` on 32 GB+ Macs, with `--switch` handling stop-and-start transitions.
+- **APFS CoW snapshots & host quota guard**: Create and restore snapshots in seconds before risky changes (`cabin snapshot` / `cabin rollback`). Host active-VM quotas default to `1` on 16 GB Macs and `2` on 32 GB+ Macs, but `--switch` only works at a quota of one with a single managed guest and verified process and disk lock. Multiple or external VMs require a separate decision.
 - **Proxy checks**: Start directly with no proxy or a reachable proxy, including loopback. Two failed retries prompt for confirmation. If a previously reachable endpoint changes or becomes unreachable, new exec/dispatch operations pause without stopping the VM. Guest internet access is checked separately.
 
 ## Desktop Console
@@ -64,6 +64,8 @@ For on-demand takeover, install the [independent window runtime](runtime/tart/RE
 
 ## Quick Start
 
+From 0.2.1 the desktop walkthrough can install Tart via an existing Homebrew and show estimated Cirrus Labs image size and available space. Installation and download require confirmation and can be cancelled; installed dependencies and cached data may remain. The download does not auto-prune, boot or grant access. Host Environment can check the official GitHub stable release and open a newer release page, not install updates automatically.
+
 Run `cabin doctor` even if Tart is missing. `inventory_available: false` means VM state is unknown, not that all guests stopped. `cabin setup` prepares local files only. It does not download a guest or grant login access. New cabins use an explicit `--ssh-key`, the configured `default_ssh_key`, or Cabin’s own key, in that order. Existing cabin records keep their selected keys.
 
 Enable Remote Login in the base image. For a Cabin-generated key, append only the contents of `~/.cabin/id_ed25519.pub` to `~/.ssh/authorized_keys` for the guest login account (default `admin`). Never transfer the private key. Ordinary status, list and MCP responses omit the screen sharing password. Use explicit reveal/copy in the desktop overview. Reconnect MCP clients after upgrading. `cabin skill install` also updates existing FlyAgent Cabin guides without touching `mcp.json`. Back up any customized guides first.
@@ -82,7 +84,7 @@ cabin doctor
 # 3. Create an isolated cabin (APFS clone; scene blueprints: macos-gui-audio | macos-dev)
 cabin create my-app-dev --blueprint macos-gui-audio --cpu 2 --memory 4096
 
-# 4. Boot silently in the background (use --switch to stop other cabins at quota)
+# 4. Boot silently in the background (only use --switch with permission to stop the sole managed guest)
 cabin start my-app-dev
 
 # 5. Run commands or dispatch an in-cabin agent

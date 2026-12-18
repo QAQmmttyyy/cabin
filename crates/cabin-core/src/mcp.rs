@@ -153,7 +153,7 @@ pub fn tool_definitions() -> Value {
                 "required": ["name"],
                 "properties": {
                     "name": { "type": "string" },
-                    "auto_switch": { "type": "boolean", "description": "默认不切换。仅用户明确同意停止其他运行中的计算舱时传 true，切换会中断其中的任务。", "default": false },
+                    "auto_switch": { "type": "boolean", "description": "默认不切换。仅限单舱配额且用户明确同意停止当前唯一运行的受管计算舱时传 true，切换会中断其中的任务。多舱或外部虚拟机不自动停止。", "default": false },
                     "wait_secs": { "type": "integer", "default": 90 },
                     "allow_proxy_risk": { "type": "boolean", "description": "代理可达时无需设置。仅在代理不可达且已明确同意继续启动时设为 true，不跳过运行期连接检查。", "default": false }
                 }

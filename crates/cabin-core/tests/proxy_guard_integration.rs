@@ -422,8 +422,8 @@ sys.exit(0)
         assert!(after.running && after.isolate_audio && after.isolate_clipboard);
         assert_eq!(after.desktop_mode, Some(next));
         let blocked = env.open_manager(|| loopback_snap(7890, false, vec!["FlClash"]));
-        assert!(matches!(blocked.launch_desktop("demo", &key, next, Some(99), false, StartProxyGuardOptions::default()), Err(CabinError::ProxyStartupBlocked(_))));
-        assert!(mgr.launch_desktop("demo", &key, next, Some(99), false, StartProxyGuardOptions::default()).is_err());
+        assert!(matches!(blocked.launch_desktop("demo", &key, next, Some(99), None, StartProxyGuardOptions::default()), Err(CabinError::ProxyStartupBlocked(_))));
+        assert!(mgr.launch_desktop("demo", &key, next, Some(99), None, StartProxyGuardOptions::default()).is_err());
         assert!(mgr.status("demo").unwrap().running);
     }
 

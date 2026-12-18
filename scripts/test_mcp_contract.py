@@ -288,6 +288,25 @@ else:
             assert not quota[0]['result'].get('isError') and quota[1]['result'].get('isError')
             guests = json.loads(quota[2]['result']['content'][0]['text'])
             assert {guest['name']:guest['running'] for guest in guests} == {'demo':True,'other':False}
+            # scopedSwitch: even an explicit switch cannot stop an external VM, multiple
+            # projects or a process whose ownership cannot be established.
+            with open(state_file) as f:
+                original = json.load(f)
+            for case in ('mixed', 'external', 'unverified'):
+                before = json.loads(json.dumps(original))
+                if case != 'unverified':
+                    before['vms']['personal'] = dict(before['vms']['test-gold'], running=True)
+                if case == 'external':
+                    before['vms']['cabin-demo']['running'] = False
+                with open(state_file, 'w') as f:
+                    json.dump(before, f)
+                result = send_batch(cabin_bin, tmp, [json.dumps({
+                    'jsonrpc':'2.0', 'id':4, 'method':'tools/call', 'params':{'name':'cabin_start',
+                    'arguments':{'name':'other','auto_switch':True,'wait_secs':1}},
+                })], extra_env)
+                with open(state_file) as f:
+                    assert json.load(f) == before, f'{case}: explicit switch stopped an unconfirmed VM'
+                assert result[0]['result'].get('isError'), case
             # multiSiteContinuity: an external check failing is not a broken SSH bridge.
             for scenario, online, expected in [('fallback',True,'外网正常'), ('dns',False,'域名解析'),
                                                 ('timeout',False,'两个站点'), ('ssh',False,'未能确认')]:

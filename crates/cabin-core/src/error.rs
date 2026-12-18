@@ -22,7 +22,7 @@ pub enum CabinError {
     #[error("基础底座镜像 '{0}' 不存在（请先通过 `tart list` 检查可用底座或指定 --base）")]
     BaseImageNotFound(String),
 
-    #[error("活跃计算舱配额已满（当前运行 {active}/{limit}：{running}）。请先停止其他舱，或使用 --switch 自动切换")]
+    #[error("活跃计算舱配额已满（当前运行 {active}/{limit}：{running}）。请先保存工作，再单独停止不需要的计算舱")]
     ActiveLimitReached {
         active: usize,
         limit: usize,

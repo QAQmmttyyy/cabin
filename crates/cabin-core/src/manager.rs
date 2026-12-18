@@ -65,6 +65,19 @@ pub struct CreateCabinRequest {
     pub isolate_clipboard: bool,
 }
 
+#[derive(serde::Deserialize)]
+pub struct SwitchFrom {
+    pub name: String,
+    pub instance: String,
+    pub pid: i32,
+}
+
+struct DesktopLaunch<'a> {
+    instance: &'a str,
+    restart: Option<i32>,
+    switch_from: Option<SwitchFrom>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CabinStatus {
     pub name: String,
@@ -1022,14 +1035,46 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
     pub fn launch_desktop(
         &self, name: &str, instance: &str, mode: crate::LaunchMode, restart_pid: Option<i32>,
-        auto_switch: bool, guard: StartProxyGuardOptions,
+        switch_from: Option<SwitchFrom>, guard: StartProxyGuardOptions,
     ) -> Result<CabinStatus> {
-        self.launch(name, auto_switch, 90, guard, Some(mode), Some((instance, restart_pid)))
+        let desktop = DesktopLaunch { instance, restart: restart_pid, switch_from };
+        self.launch(name, desktop.switch_from.is_some(), 90, guard, Some(mode), Some(desktop))
+    }
+
+    fn switch_out(&self, reg: &mut Registry, others: &[String], expected: Option<&SwitchFrom>) -> Result<()> {
+        let changed = || CabinError::InvalidArgument("无法确认要停止的计算舱。请刷新状态，确认工作已保存后单独停止。".into());
+        let [vm] = others else { return Err(changed()) };
+        let name = vm.strip_prefix("cabin-").ok_or_else(changed)?;
+        let old = reg.cabins.get_mut(name).ok_or_else(changed)?;
+        if self.config.max_active_cabins != 1 || old.vm_name != *vm || old.name != name {
+            return Err(changed());
+        }
+        let (pid, _) = crate::tart_window::running(vm).ok_or_else(changed)?;
+        if old.daemon_pid != Some(pid as u32)
+            || expected.is_some_and(|e| e.name != name || e.pid != pid || e.instance != self.instance_key(old))
+            || !crate::tart_window::owns_disk(&self.paths.tart_vms()?.join(vm), pid)
+        {
+            return Err(changed());
+        }
+        self.tart.stop(vm)?;
+        let inventory = self.tart.list()?;
+        if !inventory.iter().any(|v| v.name == *vm && !v.running) || inventory.iter().any(|v| v.running)
+            || crate::tart_window::owns_disk(&self.paths.tart_vms()?.join(vm), pid)
+        {
+            return Err(CabinError::InvalidArgument("尚未确认原计算舱已停止或配额已释放，未启动新舱。请重新检测。".into()));
+        }
+        old.daemon_pid = None;
+        reg.save(&self.paths)?;
+        stop_proxy_tunnel(&self.paths, name);
+        clear_proxy_baseline(&self.paths, name);
+        close_control_master(&self.paths.ssh_control_socket(name));
+        self.record_activity("switch", "stop", Some(name), true, 0, "已按切换请求停止原计算舱");
+        Ok(())
     }
 
     fn launch(
         &self, name: &str, auto_switch: bool, wait_ssh_secs: u64, guard: StartProxyGuardOptions,
-        mode: Option<crate::LaunchMode>, desktop: Option<(&str, Option<i32>)>,
+        mode: Option<crate::LaunchMode>, desktop: Option<DesktopLaunch<'_>>,
     ) -> Result<CabinStatus> {
         let (writer, mut reg) = Registry::for_update(&self.paths)?;
         let rec = reg
@@ -1040,8 +1085,8 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
         let vms = self.tart.list()?;
         let already_running = vms.iter().any(|v| v.name == rec.vm_name && v.running);
-        let restart = desktop.and_then(|(_, pid)| pid);
-        if desktop.is_some_and(|(key, _)| key != self.instance_key(&rec)) {
+        let restart = desktop.as_ref().and_then(|d| d.restart);
+        if desktop.as_ref().is_some_and(|d| d.instance != self.instance_key(&rec)) {
             return Err(CabinError::InvalidArgument("计算舱已更换，未启动。".into()));
         }
         let silent_desktop = desktop.is_some() && self.window_runner(&rec).is_some();
@@ -1073,6 +1118,19 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             return Err(CabinError::ProxyStartupBlocked(msg));
         }
 
+        let others: Vec<_> = vms.iter().filter(|v| v.running && v.name != rec.vm_name)
+            .map(|v| v.name.clone()).collect();
+        let full = !reuse && others.len() >= self.config.max_active_cabins;
+        if full && !auto_switch {
+            return Err(CabinError::ActiveLimitReached {
+                active: others.len(), limit: self.config.max_active_cabins, running: others.join(", "),
+            });
+        }
+        let confirmed = desktop.as_ref().and_then(|d| d.switch_from.as_ref());
+        if confirmed.is_some() && !full {
+            return Err(CabinError::InvalidArgument("运行状态已变化，请刷新后再启动。".into()));
+        }
+
         // An idempotent start must not silently acknowledge a proxy change.
         let existing = if reuse { load_proxy_baseline(&self.paths, name)? } else { None };
         let baseline = if let Some(base) = existing {
@@ -1089,26 +1147,12 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
 
         if !already_running || restart.is_some() {
             let runner = self.checked_runner(&rec)?;
-            let other_running: Vec<String> = vms
-                .iter()
-                .filter(|v| v.running && v.name != rec.vm_name)
-                .map(|v| v.name.clone())
-                .collect();
-
-            if other_running.len() >= self.config.max_active_cabins {
-                if auto_switch {
-                    for other_vm in &other_running {
-                        let _ = self.tart.stop(other_vm);
-                    }
-                    // 等旧 VM 优雅释放内存与锁
-                    thread::sleep(Duration::from_secs(2));
-                } else {
-                    return Err(CabinError::ActiveLimitReached {
-                        active: other_running.len(),
-                        limit: self.config.max_active_cabins,
-                        running: other_running.join(", "),
-                    });
+            if full {
+                if !vms.iter().any(|v| v.name == rec.vm_name && !v.running) {
+                    return Err(CabinError::InvalidArgument("找不到待启动的计算舱，未停止原计算舱。".into()));
                 }
+                self.switch_out(&mut reg, &others, confirmed)?;
+                self.verify_baseline_now(name, baseline.as_ref(), "switch")?;
             }
 
             if let Some(pid) = restart {
