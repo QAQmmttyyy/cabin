@@ -26,6 +26,34 @@ pub struct ExecOutput {
     pub stderr: String,
 }
 
+fn drain_until(
+    mut pipe: impl Read + std::os::fd::AsRawFd + Send + 'static,
+    deadline: Instant,
+    limit: Option<u64>,
+    oversized: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<Vec<u8>> {
+    use std::sync::atomic::Ordering;
+    std::thread::spawn(move || {
+        let mut fd = libc::pollfd { fd: pipe.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let mut data = Vec::new();
+        let mut block = [0; 16384];
+        while Instant::now() < deadline && !oversized.load(Ordering::Acquire) {
+            // Only this thread reads the pipe. POLLHUP may still carry final bytes.
+            let ready = unsafe { libc::poll(&mut fd, 1, 50) };
+            if ready == 0 || (ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted) { continue; }
+            if ready < 0 { break; }
+            let Ok(n) = pipe.read(&mut block) else { break };
+            if n == 0 { break; }
+            if limit.is_some_and(|max| (data.len() + n) as u64 > max) {
+                oversized.store(true, Ordering::Release);
+                return Vec::new();
+            }
+            data.extend_from_slice(&block[..n]);
+        }
+        data
+    })
+}
+
 // OpenSSH parses each -o value again, even when passed without a shell.
 fn config_path(path: &Path) -> Result<String> {
     let path = path.to_str().ok_or_else(|| CabinError::InvalidArgument("SSH 路径不是有效文本".into()))?;
@@ -239,6 +267,8 @@ impl SshTarget {
             });
         };
 
+        let deadline = Instant::now().checked_add(Duration::from_secs(limit_secs.max(1)))
+            .ok_or_else(|| CabinError::InvalidArgument("超时时间过长".into()))?;
         let mut child = Command::new("ssh")
             .args(&args)
             .stdin(if password.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -253,36 +283,24 @@ impl SshTarget {
                 return Err(e.into());
             }
         }
-        let deadline = Instant::now() + Duration::from_secs(limit_secs.max(1));
         let mut timed_out = false;
 
         // 并发抽取 stdout/stderr 避免大输出塞满管道死锁
         let oversized = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let drain = |pipe: Box<dyn Read + Send>, limit: Option<u64>| {
-            let exceeded = oversized.clone();
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                let max = limit.unwrap_or(u64::MAX);
-                let _ = pipe.take(max.saturating_add(1)).read_to_end(&mut buf);
-                if buf.len() as u64 > max {
-                    exceeded.store(true, std::sync::atomic::Ordering::Release);
-                    buf.clear();
-                }
-                buf
-            })
-        };
-        let stdout_handle = child.stdout.take().map(|r| drain(Box::new(r), capture_limit));
-        let stderr_handle = child.stderr.take().map(|r| drain(Box::new(r), capture_limit.map(|_| 65536)));
+        // The multiplex master can retain both write descriptors after the SSH
+        // passenger dies. Bound the readers too, without closing other sessions.
+        let stdout_handle = child.stdout.take().map(|r| drain_until(r, deadline, capture_limit, oversized.clone()));
+        let stderr_handle = child.stderr.take().map(|r| drain_until(r, deadline, capture_limit.map(|_| 65536), oversized.clone()));
 
         let status = loop {
-            if let Some(st) = child.try_wait()? {
-                break Some(st);
-            }
             if Instant::now() >= deadline || oversized.load(std::sync::atomic::Ordering::Acquire) {
                 timed_out = true;
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
+            }
+            if let Some(st) = child.try_wait()? {
+                break Some(st);
             }
             std::thread::sleep(Duration::from_millis(40));
         };
