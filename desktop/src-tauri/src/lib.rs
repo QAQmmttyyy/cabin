@@ -889,7 +889,7 @@ fn spawn_network_supervisor() {
                     if let Ok(cabins) = mgr.desktop_overview() {
                         for c in cabins.into_iter().filter(|c| c.running) {
                             if let Ok(state) = mgr.network_state(&c.name) {
-                                if !state.online {
+                                if state.mode == "tunnel_missing" {
                                     let t0 = Instant::now();
                                     let healed = mgr.ensure_network(&c.name);
                                     if let Ok(new_state) = healed {

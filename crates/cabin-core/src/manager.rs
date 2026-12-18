@@ -411,7 +411,6 @@ impl CabinManager {
         let target = self.ssh_target(name, false)?;
         let script = r#"
 echo "OS=$(sw_vers -productVersion 2>/dev/null || echo unknown)"
-curl -fsI --suppress-connect-headers --max-time 5 https://www.google.com >/dev/null 2>&1 && echo "GOOGLE=ok" || echo "GOOGLE=missing"
 nc -z -w 1 127.0.0.1 5900 >/dev/null 2>&1 && echo "VNC=ok" || echo "VNC=missing"
 command -v git >/dev/null 2>&1 && echo "GIT=$(git --version | awk '{print $3}')" || echo "GIT=missing"
 command -v node >/dev/null 2>&1 && echo "NODE=$(node -v)" || echo "NODE=missing"
@@ -456,14 +455,14 @@ command -v SwitchAudioSource >/dev/null 2>&1 && echo "AUDIO_CTL=ok" || echo "AUD
             }
         };
 
+        let network = probe_network_state(name, &target);
         let mut checks = vec![
-            mk_check(
-                "outer_net",
-                "外网连通性 (Google)",
-                get("GOOGLE"),
-                true,
-                "点击顶部「重新连接」或执行 cabin net-sync 桥接宿主机代理",
-            ),
+            EnvCheck {
+                id: "outer_net".into(), label: "外网连通性".into(),
+                status: if network.online { "ok" } else { "warn" }.into(),
+                detail: network.summary,
+                hint: (network.mode == "tunnel_missing").then(|| "请尝试重新连接舱内代理。".into()),
+            },
             mk_check(
                 "vnc",
                 "屏幕共享 (VNC 5900)",

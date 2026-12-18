@@ -135,15 +135,22 @@ elif a[0] == "ip":
         write_exec(
             fake_ssh,
             """#!/usr/bin/env python3
-import sys
+import sys, os, pathlib
 a = sys.argv[1:]
+probe = os.getenv('QA_NETWORK')
+if probe and '-N' in a:
+    (pathlib.Path(os.environ['CABIN_HOME'])/'unwanted-rebuild').touch()
 if ("-O" in a and "exit" in a) or ("-N" in a and "-R" in a): sys.exit(0)
 cmd = a[-1] if a else ""
 if "sw_vers -productVersion" in cmd:
     print("OS=15.4\\nGOOGLE=ok\\nVNC=ok\\nGIT=2.47.0\\nNODE=v22.0.0\\nRUST=1.85.0\\nPI=1.0.0\\nAUDIO_CTL=ok\\nBLACKHOLE=ok")
 elif "nc -z -w 1 127.0.0.1" in cmd and "echo OK" in cmd:
+    if probe == 'ssh': sys.exit(255)
     print("OK")
-elif "curl -sI" in cmd and "google.com" in cmd:
+elif "curl -sI" in cmd:
+    if probe == 'dns': sys.exit(6)
+    if probe == 'timeout' or (probe and 'google.com' in cmd): sys.exit(28)
+    if probe and 'github.com' not in cmd: sys.exit(1)
     print("HTTP/2 200")
 else:
     print(f"MCP_FAKE_SSH:{cmd}")
@@ -268,6 +275,16 @@ else:
                 base = json.load(f)
             assert base['had_active_proxy'] and base['proxy']['port']==listener.port, base
 
+            # multiSiteContinuity: an external check failing is not a broken SSH bridge.
+            for scenario, online, expected in [('fallback',True,'外网正常'), ('dns',False,'域名解析'),
+                                                ('timeout',False,'两个站点'), ('ssh',False,'未能确认')]:
+                result = send_batch(cabin_bin, tmp, [json.dumps({
+                    'jsonrpc':'2.0', 'id':8, 'method':'tools/call',
+                    'params':{'name':'cabin_net_sync','arguments':{'name':'demo'}},
+                })], {**extra_env, 'QA_NETWORK':scenario})
+                state = json.loads(result[0]['result']['content'][0]['text'])
+                assert state['online'] == online and expected in state['summary'], (scenario,state)
+                assert not os.path.exists(os.path.join(tmp, 'unwanted-rebuild'))
             # 2. 注入漂移基线 -> cabin_exec 拦截 -> cabin_check 可用 -> cabin_exec(acknowledge_proxy_change=true) 脱困
             guard_file = os.path.join(tmp, "logs", "demo-proxy-guard.json")
             with open(guard_file, "w", encoding="utf-8") as f:

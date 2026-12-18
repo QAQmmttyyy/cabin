@@ -137,7 +137,7 @@ const QUICK_COMMANDS = [
   { label: "ls -la", cmd: "ls -la" },
   { label: "df -h", cmd: "df -h /" },
   { label: "sw_vers", cmd: "sw_vers" },
-  { label: "测外网", cmd: "curl -sI --max-time 6 https://www.google.com | head -n 2" },
+  { label: "测外网", cmd: "(curl -sI --suppress-connect-headers --max-time 3 https://www.google.com || curl -sI --suppress-connect-headers --max-time 3 https://github.com) | head -n 2" },
 ];
 
 export function CabinWorkspace({
@@ -230,7 +230,9 @@ export function CabinWorkspace({
   }, [termEntries.length, tab]);
 
   const isBusy = busyKey !== null;
-  const isNetDegraded = cabin.running && networkState && !networkState.online;
+  const reconnect = networkState?.mode === "tunnel_missing";
+  const isNetDegraded = cabin.running && networkState && (reconnect || networkState.mode === "degraded");
+  const networkAction = busyKey === `net-${cabin.name}` ? "正在检查…" : reconnect ? "重新连接" : "重新检查";
   const scenario = getScenarioDisplay(cabin.blueprint);
   const diskText = formatDiskUsage(cabin.disk_size_gb, cabin.disk_quota_gb);
   const sshUser = cabin.ssh_user || "admin";
@@ -345,7 +347,7 @@ export function CabinWorkspace({
             <div className="net-alert-left">
               <span className="dot warn" />
               <div>
-                <div className="net-alert-title">舱内外网连接异常</div>
+                <div className="net-alert-title">{reconnect ? "舱内代理暂不可达" : "暂未确认外网可用"}</div>
                 <div className="net-alert-desc">{networkState.summary}</div>
               </div>
             </div>
@@ -356,7 +358,7 @@ export function CabinWorkspace({
               onClick={onHealNetwork}
             >
               <IconGlobe size={12} />
-              {busyKey === `net-${cabin.name}` ? "正在重连…" : "重新连接外网"}
+              {networkAction}
             </button>
           </div>
         </div>
@@ -611,7 +613,7 @@ export function CabinWorkspace({
                             disabled={busyKey === `net-${cabin.name}`}
                             onClick={onHealNetwork}
                           >
-                            {busyKey === `net-${cabin.name}` ? "重连中…" : "重新连接"}
+                            {networkAction}
                           </button>
                         )}
                       </>

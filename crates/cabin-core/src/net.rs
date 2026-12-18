@@ -14,7 +14,7 @@ pub struct HostProxy {
 #[derive(Debug, Clone, Serialize)]
 pub struct NetworkState {
     pub cabin: String,
-    /// "bridged" | "direct" | "degraded" | "stopped"
+    /// "bridged" | "direct" | "degraded" | "tunnel_missing" | "unknown" | "stopped"
     pub mode: String,
     pub online: bool,
     pub host_proxy_port: Option<u16>,
@@ -146,18 +146,14 @@ pub fn sync_guest_network(
 ) -> Result<NetSyncReport> {
     let Some(proxy) = detect_host_proxy() else {
         // 宿主机无本地代理，直接测外网
-        let ok = check_guest_outer_net(target, None);
+        let result = check_guest_outer_net(target, None);
         return Ok(NetSyncReport {
             cabin: cabin_name.to_string(),
             host_proxy: None,
             tunnel_started: false,
             system_proxy_applied: false,
-            outer_net_ok: ok,
-            detail: if ok {
-                "宿主机未启用本地代理，舱内直连外网正常".into()
-            } else {
-                "舱内直连 Google 的检查未通过".into()
-            },
+            outer_net_ok: result.is_ok(),
+            detail: result.unwrap_or_else(|e| e.into()),
         });
     };
 
@@ -256,19 +252,15 @@ echo "PROXY_CONFIGURED"
 
     let cfg_res = target.exec(&setup_script)?;
     let system_proxy_applied = cfg_res.stdout.contains("PROXY_CONFIGURED");
-    let outer_net_ok = check_guest_outer_net(target, Some(port));
+    let result = check_guest_outer_net(target, Some(port));
 
     Ok(NetSyncReport {
         cabin: cabin_name.to_string(),
         host_proxy: Some(proxy),
         tunnel_started: tunnel_ready,
         system_proxy_applied,
-        outer_net_ok,
-        detail: if outer_net_ok {
-            format!("外网正常（经宿主机代理 :{port}）")
-        } else {
-            format!("舱内通过代理 :{port} 访问 Google 的检查未通过")
-        },
+        outer_net_ok: result.is_ok(),
+        detail: result.unwrap_or_else(|e| e.into()),
     })
 }
 
@@ -277,49 +269,22 @@ pub fn probe_network_state(
     cabin_name: &str,
     target: &SshTarget,
 ) -> NetworkState {
-    let host_proxy = detect_host_proxy();
-    match host_proxy {
-        Some(p) => {
-            let tunnel_alive = target
-                .exec(&format!("nc -z -w 1 127.0.0.1 {} >/dev/null 2>&1 && echo OK", p.port))
-                .map(|o| o.stdout.contains("OK"))
-                .unwrap_or(false);
-            if !tunnel_alive {
-                return NetworkState {
-                    cabin: cabin_name.to_string(),
-                    mode: "degraded".into(),
-                    online: false,
-                    host_proxy_port: Some(p.port),
-                    summary: format!("尚未连通舱内代理端口 :{}", p.port),
-                };
-            }
-            let ok = check_guest_outer_net(target, Some(p.port));
-            NetworkState {
-                cabin: cabin_name.to_string(),
-                mode: if ok { "bridged".into() } else { "degraded".into() },
-                online: ok,
-                host_proxy_port: Some(p.port),
-                summary: if ok {
-                    format!("外网正常 · 代理 :{}", p.port)
-                } else {
-                    format!("舱内外网检查未通过 · 代理 :{}", p.port)
-                },
-            }
+    let port = detect_host_proxy().map(|p| p.port);
+    let state = |mode: &str, online, summary| NetworkState {
+        cabin: cabin_name.into(), mode: mode.into(), online, host_proxy_port: port, summary,
+    };
+    if let Some(p) = port {
+        let cmd = format!("nc -z -w 1 127.0.0.1 {p} >/dev/null 2>&1 && echo OK");
+        match target.exec_with_options(&cmd, None, Some(6)) {
+            Ok(out) if out.exit_code == 0 && out.stdout.trim() == "OK" => (),
+            Ok(out) if out.exit_code == 1 => return state("tunnel_missing", false, format!("尚未连通舱内代理端口 :{p}")),
+            _ => return state("unknown", false, UNKNOWN.into()),
         }
-        None => {
-            let ok = check_guest_outer_net(target, None);
-            NetworkState {
-                cabin: cabin_name.to_string(),
-                mode: if ok { "direct".into() } else { "degraded".into() },
-                online: ok,
-                host_proxy_port: None,
-                summary: if ok {
-                    "外网正常 · 直连".into()
-                } else {
-                    "舱内外网检查未通过 · 直连".into()
-                },
-            }
-        }
+    }
+    match check_guest_outer_net(target, port) {
+        Ok(summary) => state(if port.is_some() { "bridged" } else { "direct" }, true, summary),
+        Err(UNKNOWN) => state("unknown", false, UNKNOWN.into()),
+        Err(detail) => state("degraded", false, detail.into()),
     }
 }
 
@@ -331,7 +296,7 @@ pub fn ensure_guest_network(
     sudo_password: &str,
 ) -> Result<NetworkState> {
     let state = probe_network_state(cabin_name, target);
-    if state.online {
+    if state.mode != "tunnel_missing" {
         return Ok(state);
     }
     let report = sync_guest_network(paths, cabin_name, target, sudo_password)?;
@@ -356,17 +321,26 @@ pub fn ensure_guest_network(
     })
 }
 
-fn check_guest_outer_net(target: &SshTarget, proxy_port: Option<u16>) -> bool {
-    let cmd = match proxy_port {
-        Some(p) => format!(
-            "curl -sI --suppress-connect-headers --max-time 6 -x http://127.0.0.1:{p} https://www.google.com"
-        ),
-        None => "curl -sI --noproxy '*' --max-time 6 https://www.google.com".to_string(),
+const UNKNOWN: &str = "暂未能确认舱内网络状态";
+
+fn check_guest_outer_net(target: &SshTarget, port: Option<u16>) -> std::result::Result<String, &'static str> {
+    let route = match port {
+        Some(p) => format!("--noproxy '' -x http://127.0.0.1:{p}"),
+        None => "--noproxy '*'".into(),
     };
-    target
-        .exec(&cmd)
-        .map(|o| o.exit_code == 0 && o.stdout.starts_with("HTTP/"))
-        .unwrap_or(false)
+    let mut dns = true;
+    for site in ["https://www.google.com", "https://github.com"] {
+        let cmd = format!("curl -sI --suppress-connect-headers --max-time 3 {route} {site}");
+        match target.exec_with_options(&cmd, None, Some(6)) {
+            Ok(out) if out.exit_code == 0 && out.stdout.starts_with("HTTP/") => {
+                return Ok(port.map_or_else(|| "外网正常 · 直连".into(), |p| format!("外网正常 · 代理 :{p}")));
+            }
+            Ok(out) if out.exit_code == 6 => (),
+            Ok(out) if matches!(out.exit_code, 0..=99) => dns = false,
+            _ => return Err(UNKNOWN),
+        }
+    }
+    Err(if dns { "两个站点的域名解析均未成功" } else { "暂未收到两个站点（Google、GitHub）的有效响应" })
 }
 
 #[cfg(test)]
