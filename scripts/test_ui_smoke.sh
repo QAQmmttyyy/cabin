@@ -41,10 +41,10 @@ esac
 DRIVER
   chmod 700 "$tmp/read-only"
   if [[ ${1:-} == --window-only ]]; then
-    # Probe the installed independent-window path. The sandbox has no disk or
-    # NVRAM, and even the metadata driver can only issue read-only operations.
-    CABIN_HOME="$tmp" bash "$root/scripts/install-runtime.sh" "$HOME/.cabin/runtime/current/CabinRuntime.app" --local-build >/dev/null
-    [[ -L "$tmp/runtime/current" ]] || exit 1
+    # bundledDesktop: the installed app must offer takeover with no standalone
+    # runtime in this profile. No disk or NVRAM; the driver is read-only.
+    bash "$root/scripts/check-runtime-bundle.sh" "$APP/Contents/Helpers/CabinRuntime.app" --candidate
+    [[ ! -e $tmp/runtime && ! -L $tmp/runtime ]]
     mkdir -p "$tmp/store/vms/cabin-$name"
     jq -n '{version:1,os:"darwin",arch:"arm64",diskFormat:"raw"}' > "$tmp/store/vms/cabin-$name/config.json"
     # The desktop now counts external VMs too. Keep the live project VM outside
@@ -84,6 +84,10 @@ DRIVER
   press_button '取消'
   snapshot | jq -e 'any(..|objects; .name=="仍要启动")|not' >/dev/null
   [[ ! -e "$tmp/blocked" && ! -e "$tmp/logs/$name.log" ]]
+  if [[ ${1:-} == --window-only ]]; then
+    [[ ! -e $tmp/runtime && ! -L $tmp/runtime ]]
+    echo '    ✅ bundledDesktop：无独立引擎目录，签名应用直接支持接管。'
+  fi
   echo '    ✅ 签名应用：代理持续不可达的确认、像素及取消通过，未执行启动'
   # The driver refuses every mutation. Verify a healthy local listener reaches
   # the actual run boundary without a second confirmation or proxy override.

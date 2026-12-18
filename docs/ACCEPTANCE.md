@@ -15,6 +15,7 @@
 | **Tier 3 · 标准安装盘** | `bash scripts/test-release-dmg.sh /绝对路径/Cabin-0.2.1-macos-arm64.dmg` | 秒级 | 正式发布前和公开下载后 | 默认验证装订、公证和 Gatekeeper；仅本地候选可显式加 `--candidate`，不能作为正式通过。两种模式均只读挂载、验签、比对内置与独立 CLI、检查许可及空目录首装。 |
 | **Tier 3 · 首装与升级** | `bash scripts/test-first-run-ui.sh /Applications/Cabin.app /tmp/cabin-ui-verify --check-update --plan-image --exercise-pull --check-expiry` | 分钟级 | 首装、更新、登录、切舱或审计变更后 | 隔离 HOME、签名应用、GitHub 与 GHCR 真实元数据；用受控驱动验下载取消及切舱。不会实际安装 Homebrew 依赖、下载磁盘层、授权或启动新舱。 |
 | **Tier 3 · 只读实时画面** | `bash scripts/test-live-view.sh /Applications/Cabin.app /tmp/cabin-ui-verify` | 分钟级 | 实时流、授权、窗口生命周期变更后 | 仅绑定回环 5900，端口被占用时停止。验合成 RFB 图像像素、四种断连和不代授权；不访问真实计算舱画面。 |
+| **Tier 3 · 内置接管入口** | `bash scripts/test_ui_smoke.sh --window-only` | 秒级 | 单盘安装或引擎发现规则变更后 | 在与本机安装一致的签名构建目录运行。空白配置、不预装独立引擎，仅使用已停舱的只读元数据，核接管入口、共享设置与代理确认取消。不会启动项目舱。 |
 | **Tier 3 · 桌面 UI 冒烟门禁** | `./scripts/verify.sh --ui` | 含 Tier 1 | 改动桌面界面、签名打包安装后 | `codesign --verify --deep --strict`、窗口存活、全视图无障碍树遍历与交互（主工作台/活动日志/快照/体检/终端/Agent与MCP/宿主机环境/新建弹窗）、截图取证 |
 | **Tier 4 · 全状态视觉与 RTM 治理** | `docs/ACCEPTANCE-MATRIX.md` + `npm run storybook` | 实时 | 任意需求增改前后 | Story 双视口检查、生产工作台交互与 RTM 逐项追踪。实际数量以 `audit_ui_layout.mjs`、`check_acceptance_ratchet.py` 本轮结果为准；有证据入口不等同于本轮已执行所有实机场景。 |
 
